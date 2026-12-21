@@ -1,0 +1,150 @@
+import { useEffect, useState } from 'preact/hooks';
+
+import {
+  type Library,
+  type ServerInfo,
+  type User,
+  api,
+  hasToken,
+  needsServerUrl,
+  onUnauthorized,
+  setServerUrl,
+  setToken,
+} from './api';
+import { TopBar } from './components/TopBar';
+import { ErrorMessage, Spinner } from './components/ui';
+import { ConnectPage, LoginPage, SetupPage } from './pages/Auth';
+import { HomePage } from './pages/Home';
+import { ItemPage } from './pages/Item';
+import { LibraryPage } from './pages/Library';
+import { PlayerPage } from './pages/Player';
+import { SearchPage } from './pages/Search';
+import { SettingsPage } from './pages/Settings';
+import { navigate, useRoute } from './router';
+
+type Phase = 'loading' | 'connect' | 'setup' | 'login' | 'ready' | 'offline';
+
+export function App() {
+  const route = useRoute();
+  const [phase, setPhase] = useState<Phase>('loading');
+  const [server, setServer] = useState<ServerInfo | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [libraries, setLibraries] = useState<Library[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  const boot = async () => {
+    setPhase('loading');
+    if (needsServerUrl()) {
+      setPhase('connect');
+      return;
+    }
+    try {
+      const info = await api.server();
+      setServer(info);
+      if (info.setup_required) {
+        setPhase('setup');
+        return;
+      }
+      if (!hasToken()) {
+        setPhase('login');
+        return;
+      }
+      setUser(await api.me());
+      setPhase('ready');
+    } catch (err) {
+      if (!hasToken() && server) {
+        setPhase('login');
+        return;
+      }
+      setError((err as Error).message);
+      setPhase(hasToken() ? 'offline' : 'login');
+    }
+  };
+
+  useEffect(() => {
+    boot();
+    onUnauthorized(() => {
+      setUser(null);
+      setPhase('login');
+    });
+  }, []);
+
+  const loadLibraries = () => api.libraries().then(setLibraries).catch(() => undefined);
+  useEffect(() => {
+    if (phase === 'ready') loadLibraries();
+  }, [phase]);
+
+  const signedIn = (u: User) => {
+    setUser(u);
+    setPhase('ready');
+    navigate('/', true);
+  };
+
+  const signOut = async () => {
+    await api.logout().catch(() => undefined);
+    setToken(null);
+    setUser(null);
+    setPhase('login');
+  };
+
+  switch (phase) {
+    case 'loading':
+      return <Spinner />;
+    case 'connect':
+      return <ConnectPage onDone={boot} />;
+    case 'setup':
+      return <SetupPage onDone={signedIn} />;
+    case 'login':
+      return (
+        <LoginPage
+          serverName={server?.name || 'Watchip'}
+          onDone={signedIn}
+          onChangeServer={
+            window.location.protocol === 'file:'
+              ? () => {
+                  setServerUrl('');
+                  setPhase('connect');
+                }
+              : undefined
+          }
+        />
+      );
+    case 'offline':
+      return <ErrorMessage message={error || "Can't reach the server."} onRetry={boot} />;
+  }
+  if (!user) return null;
+
+  const [section, idText] = route.parts;
+  const id = Number(idText);
+
+  // The player takes over the whole screen.
+  if (section === 'play' && id) {
+    const t = route.query.get('t');
+    return <PlayerPage key={`${id}`} id={id} start={t !== null ? Number(t) : null} />;
+  }
+
+  let page;
+  let active = 'home';
+  if (section === 'library' && id) {
+    page = <LibraryPage key={id} id={id} />;
+    active = `library-${id}`;
+  } else if (section === 'item' && id) {
+    page = <ItemPage key={id} id={id} isAdmin={user.is_admin} />;
+    active = '';
+  } else if (section === 'search') {
+    page = <SearchPage />;
+    active = 'search';
+  } else if (section === 'settings') {
+    page = <SettingsPage user={user} onSignOut={signOut} onLibrariesChanged={loadLibraries} />;
+    active = 'settings';
+  } else {
+    page = <HomePage isAdmin={user.is_admin} />;
+  }
+
+  return (
+    <div class="shell">
+      <TopBar libraries={libraries} user={user} active={active} />
+      <main class="content">{page}</main>
+    </div>
+  );
+}

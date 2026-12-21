@@ -1,0 +1,251 @@
+//! Reading container, codec and stream details with ffprobe.
+
+use std::path::Path;
+use std::process::Stdio;
+use std::time::Duration;
+
+use anyhow::{Context, bail};
+use serde::{Deserialize, Serialize};
+
+use super::{background_command, ffmpeg_file_arg};
+use crate::db::items::FileInfo;
+
+const PROBE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// One stream of a media file, as stored in `media_files.streams`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StreamInfo {
+    pub index: i64,
+    /// "video", "audio", "subtitle", ...
+    pub kind: String,
+    pub codec: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub default: bool,
+    #[serde(default)]
+    pub forced: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channels: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pix_fmt: Option<String>,
+    /// "smpte2084" (HDR10/PQ) or "arib-std-b67" (HLG) for HDR video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_transfer: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProbeOutput {
+    #[serde(default)]
+    streams: Vec<ProbeStream>,
+    format: Option<ProbeFormat>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProbeFormat {
+    format_name: Option<String>,
+    duration: Option<String>,
+    bit_rate: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ProbeStream {
+    index: i64,
+    codec_type: Option<String>,
+    codec_name: Option<String>,
+    profile: Option<String>,
+    pix_fmt: Option<String>,
+    width: Option<i64>,
+    height: Option<i64>,
+    channels: Option<i64>,
+    color_transfer: Option<String>,
+    #[serde(default)]
+    disposition: Disposition,
+    #[serde(default)]
+    tags: Tags,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Disposition {
+    #[serde(default)]
+    default: i64,
+    #[serde(default)]
+    forced: i64,
+    #[serde(default)]
+    attached_pic: i64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct Tags {
+    language: Option<String>,
+    title: Option<String>,
+}
+
+pub async fn probe(ffprobe: &Path, file: &Path) -> anyhow::Result<FileInfo> {
+    let mut command = background_command(ffprobe);
+    command
+        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-i"])
+        .arg(ffmpeg_file_arg(file))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = tokio::time::timeout(PROBE_TIMEOUT, command.output())
+        .await
+        .context("ffprobe timed out")?
+        .context("running ffprobe")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("ffprobe failed: {}", stderr.trim());
+    }
+    let parsed: ProbeOutput =
+        serde_json::from_slice(&output.stdout).context("parsing ffprobe output")?;
+    Ok(to_file_info(parsed, file))
+}
+
+fn to_file_info(probe: ProbeOutput, file: &Path) -> FileInfo {
+    let streams: Vec<StreamInfo> = probe
+        .streams
+        .iter()
+        .filter(|s| s.disposition.attached_pic == 0)
+        .map(|s| StreamInfo {
+            index: s.index,
+            kind: s.codec_type.clone().unwrap_or_else(|| "unknown".to_string()),
+            codec: s.codec_name.clone(),
+            profile: s.profile.clone(),
+            language: s.tags.language.clone().filter(|l| l != "und"),
+            title: s.tags.title.clone(),
+            default: s.disposition.default != 0,
+            forced: s.disposition.forced != 0,
+            channels: s.channels,
+            width: s.width,
+            height: s.height,
+            pix_fmt: s.pix_fmt.clone(),
+            color_transfer: s.color_transfer.clone(),
+        })
+        .collect();
+
+    let video = streams.iter().find(|s| s.kind == "video");
+    let audio = default_audio_stream(&streams);
+    let format = probe.format.as_ref();
+
+    FileInfo {
+        container: format
+            .and_then(|f| f.format_name.as_deref())
+            .map(|name| normalize_container(name, file)),
+        duration_secs: format
+            .and_then(|f| f.duration.as_deref())
+            .and_then(|d| d.parse::<f64>().ok())
+            .filter(|d| d.is_finite() && *d > 0.0),
+        bitrate: format
+            .and_then(|f| f.bit_rate.as_deref())
+            .and_then(|b| b.parse().ok()),
+        video_codec: video.and_then(|v| v.codec.clone()),
+        video_profile: video.and_then(|v| v.profile.clone()),
+        pix_fmt: video.and_then(|v| v.pix_fmt.clone()),
+        width: video.and_then(|v| v.width),
+        height: video.and_then(|v| v.height),
+        audio_codec: audio.and_then(|a| a.codec.clone()),
+        audio_channels: audio.and_then(|a| a.channels),
+        streams_json: serde_json::to_string(&streams).ok(),
+        probe_error: None,
+        probed: true,
+    }
+}
+
+/// The audio stream played by default: the one flagged default, else the first.
+pub fn default_audio_stream(streams: &[StreamInfo]) -> Option<&StreamInfo> {
+    streams
+        .iter()
+        .filter(|s| s.kind == "audio")
+        .find(|s| s.default)
+        .or_else(|| streams.iter().find(|s| s.kind == "audio"))
+}
+
+/// Maps ffprobe's format names to the short names clients know.
+pub fn normalize_container(format_name: &str, file: &Path) -> String {
+    let ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let first = format_name.split(',').next().unwrap_or(format_name);
+    match first {
+        "mov" if ext == "mov" => "mov".to_string(),
+        "mov" => "mp4".to_string(),
+        "matroska" if ext == "webm" => "webm".to_string(),
+        "matroska" => "mkv".to_string(),
+        "mpegts" => "ts".to_string(),
+        "mpeg" => "mpeg".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Container name guessed from the file extension, for files that couldn't
+/// be probed.
+pub fn container_from_extension(file: &Path) -> Option<String> {
+    let ext = file.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match ext.as_str() {
+        "m4v" => "mp4".to_string(),
+        "m2ts" | "mts" => "ts".to_string(),
+        "mpg" => "mpeg".to_string(),
+        other => other.to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"{
+        "streams": [
+            {"index": 0, "codec_type": "video", "codec_name": "hevc", "profile": "Main 10",
+             "pix_fmt": "yuv420p10le", "width": 3840, "height": 2160, "color_transfer": "smpte2084",
+             "disposition": {"default": 1, "forced": 0, "attached_pic": 0}},
+            {"index": 1, "codec_type": "audio", "codec_name": "eac3", "channels": 6,
+             "disposition": {"default": 0}, "tags": {"language": "eng", "title": "Surround"}},
+            {"index": 2, "codec_type": "audio", "codec_name": "aac", "channels": 2,
+             "disposition": {"default": 1}, "tags": {"language": "swe"}},
+            {"index": 3, "codec_type": "subtitle", "codec_name": "subrip",
+             "disposition": {"default": 0, "forced": 1}, "tags": {"language": "und"}},
+            {"index": 4, "codec_type": "video", "codec_name": "mjpeg",
+             "disposition": {"attached_pic": 1}}
+        ],
+        "format": {"format_name": "matroska,webm", "duration": "5400.123", "bit_rate": "20000000"}
+    }"#;
+
+    #[test]
+    fn converts_probe_output() {
+        let probe: ProbeOutput = serde_json::from_str(SAMPLE).unwrap();
+        let info = to_file_info(probe, Path::new("/m/movie.mkv"));
+        assert_eq!(info.container.as_deref(), Some("mkv"));
+        assert_eq!(info.duration_secs, Some(5400.123));
+        assert_eq!(info.video_codec.as_deref(), Some("hevc"));
+        assert_eq!(info.pix_fmt.as_deref(), Some("yuv420p10le"));
+        assert_eq!(info.height, Some(2160));
+        // The stream flagged default wins over the first audio stream.
+        assert_eq!(info.audio_codec.as_deref(), Some("aac"));
+        assert_eq!(info.audio_channels, Some(2));
+        let streams: Vec<StreamInfo> =
+            serde_json::from_str(info.streams_json.as_deref().unwrap()).unwrap();
+        assert_eq!(streams.len(), 4, "cover art is dropped");
+        assert_eq!(streams[3].language, None, "'und' language is dropped");
+        assert!(streams[3].forced);
+    }
+
+    #[test]
+    fn normalizes_containers() {
+        let mp4 = Path::new("a.mp4");
+        assert_eq!(normalize_container("mov,mp4,m4a,3gp,3g2,mj2", mp4), "mp4");
+        assert_eq!(normalize_container("mov,mp4,m4a,3gp,3g2,mj2", Path::new("a.mov")), "mov");
+        assert_eq!(normalize_container("matroska,webm", Path::new("a.webm")), "webm");
+        assert_eq!(normalize_container("mpegts", Path::new("a.ts")), "ts");
+        assert_eq!(normalize_container("avi", Path::new("a.avi")), "avi");
+    }
+}

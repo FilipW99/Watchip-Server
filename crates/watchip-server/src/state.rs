@@ -1,0 +1,52 @@
+//! Shared application state handed to every request handler.
+
+use std::ops::Deref;
+use std::sync::Arc;
+use std::time::Duration;
+
+use sqlx::SqlitePool;
+
+use crate::config::{Config, Paths};
+use crate::library::LibraryTasks;
+use crate::media::ffmpeg::FfmpegInfo;
+use crate::playback::PlaybackManager;
+
+#[derive(Clone)]
+pub struct AppState(Arc<AppInner>);
+
+pub struct AppInner {
+    pub config: Config,
+    pub paths: Paths,
+    pub db: SqlitePool,
+    pub http: reqwest::Client,
+    pub ffmpeg: Option<FfmpegInfo>,
+    pub tasks: LibraryTasks,
+    pub playback: Arc<PlaybackManager>,
+}
+
+impl Deref for AppState {
+    type Target = AppInner;
+
+    fn deref(&self) -> &AppInner {
+        &self.0
+    }
+}
+
+impl AppState {
+    pub fn new(config: Config, paths: Paths, db: SqlitePool, ffmpeg: Option<FfmpegInfo>) -> anyhow::Result<Self> {
+        let http = reqwest::Client::builder()
+            .user_agent(concat!("Watchip/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(10))
+            .build()?;
+        let playback = Arc::new(PlaybackManager::new(paths.transcodes.clone()));
+        Ok(Self(Arc::new(AppInner {
+            config,
+            paths,
+            db,
+            http,
+            ffmpeg,
+            tasks: LibraryTasks::default(),
+            playback,
+        })))
+    }
+}

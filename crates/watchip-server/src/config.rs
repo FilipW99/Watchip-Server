@@ -1,0 +1,242 @@
+//! Server configuration.
+//!
+//! Values are layered: built-in defaults, then an optional TOML file, then
+//! environment variables and command-line flags (handled in `main.rs`).
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use anyhow::Context;
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub server: ServerConfig,
+    pub metadata: MetadataConfig,
+    pub transcode: TranscodeConfig,
+    pub scanner: ScannerConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ServerConfig {
+    /// Address and port to listen on.
+    pub bind: SocketAddr,
+    /// Where the database, caches and transcodes live. Defaults to the
+    /// platform's application data directory.
+    pub data_dir: Option<PathBuf>,
+    /// Directory containing the built web client (`web/dist`). When unset,
+    /// the server looks next to the executable and in the working directory.
+    pub web_dir: Option<PathBuf>,
+    /// Friendly name shown to clients.
+    pub name: String,
+}
+
+impl Default for ServerConfig {
+    fn default() -> Self {
+        Self {
+            bind: SocketAddr::from(([0, 0, 0, 0], 8460)),
+            data_dir: None,
+            web_dir: None,
+            name: "Watchip".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct MetadataConfig {
+    /// TMDB API key (v3) or Read Access Token (v4). When set here it takes
+    /// precedence over the key saved from the web client.
+    pub tmdb_api_key: Option<String>,
+    /// Language for titles and overviews, e.g. "en-US" or "sv-SE".
+    pub language: String,
+    /// Base URL of the TMDB API. Only changed for testing.
+    pub tmdb_api_url: String,
+    /// Base URL of the TMDB image CDN. Only changed for testing.
+    pub tmdb_image_url: String,
+}
+
+impl Default for MetadataConfig {
+    fn default() -> Self {
+        Self {
+            tmdb_api_key: None,
+            language: "en-US".to_string(),
+            tmdb_api_url: "https://api.themoviedb.org/3".to_string(),
+            tmdb_image_url: "https://image.tmdb.org/t/p".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TranscodeConfig {
+    /// Path to ffmpeg. Found on PATH when unset.
+    pub ffmpeg_path: Option<PathBuf>,
+    /// Path to ffprobe. Found next to ffmpeg or on PATH when unset.
+    pub ffprobe_path: Option<PathBuf>,
+    /// H.264 encoder: "libx264" (software), "h264_videotoolbox" (macOS),
+    /// "h264_nvenc" (NVIDIA), "h264_qsv" (Intel) or "auto".
+    pub video_encoder: String,
+    /// x264 speed preset when using libx264.
+    pub x264_preset: String,
+    /// x264 constant rate factor when using libx264 (lower is better quality).
+    pub x264_crf: u8,
+    /// Videos wider than this are scaled down when transcoding.
+    pub max_width: u32,
+    /// Cap on the transcoded video bitrate.
+    pub max_video_bitrate_kbps: u32,
+    /// AAC bitrate for transcoded audio.
+    pub audio_bitrate_kbps: u32,
+    /// Length of each HLS segment.
+    pub segment_seconds: u32,
+    /// Stop an ffmpeg process when its segments haven't been requested for
+    /// this long.
+    pub idle_timeout_secs: u64,
+    /// Where transcoded segments are written. Defaults to
+    /// `<data_dir>/transcodes`.
+    pub temp_dir: Option<PathBuf>,
+}
+
+impl Default for TranscodeConfig {
+    fn default() -> Self {
+        Self {
+            ffmpeg_path: None,
+            ffprobe_path: None,
+            video_encoder: "auto".to_string(),
+            x264_preset: "veryfast".to_string(),
+            x264_crf: 21,
+            max_width: 1920,
+            max_video_bitrate_kbps: 10_000,
+            audio_bitrate_kbps: 192,
+            segment_seconds: 6,
+            idle_timeout_secs: 60,
+            temp_dir: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ScannerConfig {
+    /// Rescan all libraries this often. 0 disables periodic scans.
+    pub interval_minutes: u64,
+    /// How many files are probed with ffprobe at the same time.
+    pub probe_concurrency: usize,
+}
+
+impl Default for ScannerConfig {
+    fn default() -> Self {
+        Self {
+            interval_minutes: 60,
+            probe_concurrency: 4,
+        }
+    }
+}
+
+impl Config {
+    /// Reads a TOML configuration file.
+    pub fn from_file(path: &Path) -> anyhow::Result<Self> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("reading config file {}", path.display()))?;
+        toml::from_str(&text).with_context(|| format!("parsing config file {}", path.display()))
+    }
+}
+
+/// Resolved filesystem locations used by the server.
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub data_dir: PathBuf,
+    pub database: PathBuf,
+    pub image_cache: PathBuf,
+    pub transcodes: PathBuf,
+    pub web_dir: Option<PathBuf>,
+}
+
+impl Paths {
+    pub fn resolve(config: &Config) -> anyhow::Result<Self> {
+        let data_dir = match &config.server.data_dir {
+            Some(dir) => dir.clone(),
+            None => default_data_dir()?,
+        };
+        let transcodes = config
+            .transcode
+            .temp_dir
+            .clone()
+            .unwrap_or_else(|| data_dir.join("transcodes"));
+        Ok(Self {
+            database: data_dir.join("watchip.db"),
+            image_cache: data_dir.join("cache").join("images"),
+            transcodes,
+            web_dir: config.server.web_dir.clone().or_else(find_web_dir),
+            data_dir,
+        })
+    }
+
+    pub fn create_dirs(&self) -> anyhow::Result<()> {
+        for dir in [&self.data_dir, &self.image_cache, &self.transcodes] {
+            std::fs::create_dir_all(dir)
+                .with_context(|| format!("creating directory {}", dir.display()))?;
+        }
+        Ok(())
+    }
+}
+
+pub fn default_data_dir() -> anyhow::Result<PathBuf> {
+    directories::ProjectDirs::from("", "", "Watchip")
+        .map(|dirs| dirs.data_dir().to_path_buf())
+        .context("could not determine a data directory; pass --data-dir")
+}
+
+/// Looks for a built web client in the usual places.
+fn find_web_dir() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("web"));
+            // Running from target/{debug,release} inside the repository.
+            candidates.push(dir.join("../../web/dist"));
+        }
+    }
+    candidates.push(PathBuf::from("web/dist"));
+    candidates
+        .into_iter()
+        .find(|dir| dir.join("index.html").is_file())
+        .and_then(|dir| dir.canonicalize().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_partial_config() {
+        let config: Config = toml::from_str(
+            r#"
+            [server]
+            bind = "127.0.0.1:9000"
+
+            [transcode]
+            video_encoder = "libx264"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(config.server.bind.port(), 9000);
+        assert_eq!(config.transcode.video_encoder, "libx264");
+        assert_eq!(config.transcode.segment_seconds, 6);
+        assert_eq!(config.metadata.language, "en-US");
+    }
+
+    #[test]
+    fn example_config_parses() {
+        let example = include_str!("../../../watchip.example.toml");
+        let config: Config = toml::from_str(example).unwrap();
+        assert_eq!(config.server.bind.port(), 8460);
+    }
+
+    #[test]
+    fn rejects_unknown_keys() {
+        assert!(toml::from_str::<Config>("[server]\nport = 1").is_err());
+    }
+}

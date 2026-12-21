@@ -1,0 +1,46 @@
+# Example Watchip configuration. Copy to watchip.toml in the data directory
+# (or pass --config) and change what you need. Every setting is optional.
+#
+# Environment variables override the file: WATCHIP_DATA_DIR, WATCHIP_BIND,
+# WATCHIP_WEB_DIR, WATCHIP_TMDB_API_KEY.
+
+[server]
+# Address and port to listen on. 0.0.0.0 makes the server reachable from
+# other devices on your network (TVs, phones).
+bind = "0.0.0.0:8460"
+# Where the database, image cache and transcodes are stored. Defaults to
+#   macOS:   ~/Library/Application Support/Watchip
+#   Linux:   ~/.local/share/watchip
+#   Windows: %APPDATA%\Watchip\data
+# data_dir = "/var/lib/watchip"
+# The built web client (web/dist). Found automatically in most setups.
+# web_dir = "/opt/watchip/web"
+name = "Watchip"
+
+[metadata]
+# TMDB API key (v3) or Read Access Token (v4). Can also be set from the web
+# client under Settings. Get one free at https://www.themoviedb.org/settings/api
+# tmdb_api_key = ""
+language = "en-US"
+
+[transcode]
+# Found on PATH when not set.
+# ffmpeg_path = "/usr/local/bin/ffmpeg"
+# ffprobe_path = "/usr/local/bin/ffprobe"
+# "auto" picks VideoToolbox on macOS and libx264 elsewhere. Other options:
+# "libx264", "h264_videotoolbox", "h264_nvenc" (NVIDIA), "h264_qsv" (Intel).
+video_encoder = "auto"
+x264_preset = "veryfast"
+x264_crf = 21
+max_width = 1920
+max_video_bitrate_kbps = 10000
+audio_bitrate_kbps = 192
+segment_seconds = 6
+# Stop ffmpeg when nobody has asked for a segment for this long.
+idle_timeout_secs = 60
+# temp_dir = "/fast/disk/watchip-transcodes"
+
+[scanner]
+# Rescan all libraries this often (minutes). 0 turns it off.
+interval_minutes = 60
+probe_concurrency = 4

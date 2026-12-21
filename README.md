@@ -1,0 +1,188 @@
+# Watchip
+
+Watchip is a self-hosted media server: point it at your movie and TV folders
+and watch them from a browser or, later, a TV app. It is an early-stage
+alternative to Plex and Jellyfin, written in Rust.
+
+**Status: v0.1, early development.** The basics work end to end; plenty is
+still missing (see [Roadmap](#roadmap)).
+
+## What works today
+
+- **Libraries** of movies or shows, scanned from one or more folders, with
+  periodic rescans. New, changed and deleted files are picked up; a folder that
+  goes missing (an unplugged drive) doesn't wipe the library.
+- **Media info** for every file via `ffprobe`: container, codecs, resolution,
+  HDR, audio and subtitle tracks.
+- **Metadata and artwork from TMDB**: titles, overviews, genres, ratings,
+  posters, backdrops, and season/episode details. Images are cached on the
+  server. Wrong matches can be fixed from the web client.
+- **Web client designed for TVs**: everything works with arrow keys, OK and
+  Back (as well as mouse and keyboard), so it can be packaged as an LG webOS
+  app. Home screen with *Continue watching* and *Recently added*, library
+  grids, show/season/episode pages, search, settings.
+- **Direct play** of files the client supports, with seeking (HTTP range
+  requests).
+- **On-the-fly transcoding** to H.264/AAC HLS with ffmpeg for everything else,
+  including instant seeking anywhere in the file. Uses VideoToolbox on macOS;
+  libx264, NVENC and Quick Sync are supported.
+- **Accounts**: an admin created on first run, plus additional users. Watch
+  progress, watched state, resume and *next episode* are per user.
+
+## Running it
+
+You need:
+
+- [Rust](https://rustup.rs) 1.85 or newer
+- [Node.js](https://nodejs.org) 20.19+ (only to build the web client)
+- [ffmpeg](https://ffmpeg.org) with `ffprobe` (`brew install ffmpeg`,
+  `apt install ffmpeg`, or a Windows build on `PATH`)
+
+```bash
+# 1. Build the web client
+cd web
+npm install
+npm run build
+cd ..
+
+# 2. Run the server
+cargo run --release
+```
+
+Open <http://localhost:8460>, create the admin account, then go to
+**Settings → Add library**.
+
+For titles and posters, create a free TMDB API key at
+<https://www.themoviedb.org/settings/api> and paste it under
+**Settings → Metadata**, then press **Refresh metadata** on your libraries.
+
+To reach Watchip from a TV or phone, use your computer's address on the
+local network, e.g. `http://192.168.1.20:8460`.
+
+### Command line
+
+```text
+watchip [OPTIONS] [COMMAND]
+
+Commands:
+  serve           Run the server (the default)
+  reset-password  Set a new password for a user
+
+Options:
+  -c, --config <CONFIG>             TOML config file        [env: WATCHIP_CONFIG]
+      --data-dir <DATA_DIR>         Database, caches, transcodes [env: WATCHIP_DATA_DIR]
+      --bind <BIND>                 e.g. 0.0.0.0:8460       [env: WATCHIP_BIND]
+      --web-dir <WEB_DIR>           Built web client        [env: WATCHIP_WEB_DIR]
+      --tmdb-api-key <KEY>          TMDB key                [env: WATCHIP_TMDB_API_KEY]
+```
+
+All settings are described in [`watchip.example.toml`](watchip.example.toml).
+Logging is controlled with `RUST_LOG`, e.g. `RUST_LOG=watchip_server=debug`.
+
+### Naming your files
+
+Watchip understands the same layout as Plex and Jellyfin:
+
+```text
+Movies/
+  Blade Runner (1982)/Blade Runner (1982).mkv
+  Arrival (2016).mp4
+Shows/
+  Severance (2022)/
+    Season 01/
+      Severance - S01E01 - Good News About Hell.mkv
+      Severance - S01E02.mkv
+```
+
+Scene-style names (`The.Matrix.1999.1080p.BluRay.x264.mkv`,
+`Show.Name.S01E02.720p.mkv`, `1x02`) work too. Folders named `Extras`,
+`Featurettes`, `Trailers` and files ending in `-trailer` or `-sample` are
+skipped. To force a match, put the TMDB id in the folder name:
+`Dune (2021) {tmdb-438631}`.
+
+## Development
+
+```bash
+# Server on http://localhost:8460
+cargo run
+
+# Web client with hot reload on http://localhost:5173 (proxies /api to :8460)
+cd web && npm run dev
+
+# Tests (the transcoding test runs only when ffmpeg is installed)
+cargo test
+cd web && npm run typecheck
+```
+
+### Layout
+
+```text
+crates/watchip-server/      The server (binary: watchip)
+  migrations/               SQLite schema, embedded in the binary
+  src/api/                  HTTP handlers (/api/...)
+  src/db/                   Database queries
+  src/library/              Folder scanning and file-name parsing
+  src/media/                Finding ffmpeg, ffprobe
+  src/metadata/             TMDB client and image cache
+  src/playback/             Direct play vs. transcode decision, HLS transcoder
+  tests/                    End-to-end API and transcoding tests
+web/                        Web client (Preact + TypeScript + Vite)
+  src/nav.ts                Arrow-key (spatial) navigation for TV remotes
+  src/pages/                Screens
+```
+
+### How playback works
+
+1. The client sends what it can play (containers, video and audio codecs,
+   detected with `canPlayType`) when starting playback.
+2. If the file fits, the client streams the original file directly.
+3. Otherwise the server creates an HLS session: a full VOD playlist with
+   6-second segments is generated up front from the file's duration, and
+   ffmpeg encodes segments with keyframes forced on every boundary. Seeking
+   to a segment that isn't ready restarts ffmpeg at that point with
+   timestamps offset to match the playlist, so seeking is immediate and the
+   player never notices the restart. ffmpeg is stopped when it gets far ahead
+   of playback or nobody is watching, and old segments are deleted.
+
+Stream URLs contain a random session id rather than the user's token, so
+`<video>` elements and native HLS players (Safari, TVs) can load them.
+
+### The LG webOS app (planned)
+
+The web client is built for it already:
+
+- All navigation works with the remote's arrow keys, OK and Back (key code
+  461), and the Magic Remote pointer.
+- The bundle targets Chromium 68 (webOS 5, 2020 TVs and newer), and the CSS
+  avoids features older TV browsers lack.
+- The client can talk to a server other than the one that served it (the
+  *Connect to your server* screen appears when loaded from a file), and the
+  API allows cross-origin requests with bearer tokens.
+
+Packaging means adding an `appinfo.json` and icon, then installing with LG's
+`ares` CLI and Developer Mode on the TV.
+
+## Distribution notes
+
+- Dependencies are limited to permissive licences (MIT, Apache-2.0, BSD, ISC,
+  Zlib and similar); [`deny.toml`](deny.toml) enforces this with
+  `cargo deny check`.
+- ffmpeg is never linked, only run as a separate program, so Watchip carries
+  no LGPL/GPL obligations of its own. If you ship an ffmpeg build alongside
+  Watchip, follow that build's licence.
+- TMDB: *This product uses the TMDB API but is not endorsed or certified by
+  TMDB.* TMDB's terms require this notice and their logo in an About/Credits
+  area, and a separate agreement for commercial use. Users bring their own
+  API key.
+- **Watchip doesn't have a licence yet.** Pick one before publishing the code.
+
+## Roadmap
+
+- Subtitles (text tracks to WebVTT, burn-in for image-based ones)
+- Remuxing without re-encoding when only the container or audio is
+  unsupported
+- HDR to SDR tone mapping (needs an ffmpeg build with `zscale`)
+- Up-next / autoplay of the next episode
+- LG webOS packaging
+- Filesystem watching instead of periodic scans
+- Docker image and release builds for macOS, Linux and Windows

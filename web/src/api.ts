@@ -1,0 +1,357 @@
+// Watchip API client and types.
+//
+// The client talks to the server it was loaded from, unless a server URL was
+// saved (the packaged TV app loads from the device, not from the server).
+
+export interface User {
+  id: number;
+  username: string;
+  is_admin: boolean;
+  created_at: number;
+}
+
+export interface ServerInfo {
+  name: string;
+  version: string;
+  setup_required: boolean;
+}
+
+export type LibraryKind = 'movies' | 'shows';
+
+export interface Library {
+  id: number;
+  name: string;
+  kind: LibraryKind;
+  created_at: number;
+  last_scan_at: number | null;
+  paths: string[];
+  task: { phase: 'scanning' | 'metadata'; started_at: number } | null;
+}
+
+export type ItemKind = 'movie' | 'show' | 'season' | 'episode';
+
+export interface WatchState {
+  item_id: number;
+  position_secs: number;
+  duration_secs: number | null;
+  watched: boolean;
+  play_count: number;
+  last_watched_at: number;
+}
+
+export interface Item {
+  id: number;
+  library_id: number;
+  kind: ItemKind;
+  parent_id: number | null;
+  title: string;
+  original_title: string | null;
+  year: number | null;
+  season_number: number | null;
+  episode_number: number | null;
+  overview: string | null;
+  tagline: string | null;
+  genres: string[];
+  rating: number | null;
+  runtime_minutes: number | null;
+  release_date: string | null;
+  poster_path: string | null;
+  backdrop_path: string | null;
+  still_path: string | null;
+  tmdb_id: number | null;
+  imdb_id: string | null;
+  metadata_status: 'pending' | 'matched' | 'unmatched' | 'error' | 'locked';
+  added_at: number;
+  watch: WatchState | null;
+  show_id?: number;
+  show_title?: string;
+  episodes?: { total: number; watched: number };
+}
+
+export interface StreamInfo {
+  index: number;
+  kind: string;
+  codec: string | null;
+  profile?: string;
+  language?: string;
+  title?: string;
+  default: boolean;
+  forced: boolean;
+  channels?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface MediaFile {
+  id: number;
+  path: string;
+  file_name: string;
+  size: number;
+  container: string | null;
+  duration_secs: number | null;
+  video_codec: string | null;
+  width: number | null;
+  height: number | null;
+  audio_codec: string | null;
+  audio_channels: number | null;
+  streams: StreamInfo[];
+  probe_error: string | null;
+}
+
+export interface ItemDetail extends Item {
+  files: MediaFile[];
+  children: Item[];
+  on_deck?: Item;
+}
+
+export interface Home {
+  continue_watching: Item[];
+  libraries: { library: Library; recently_added: Item[] }[];
+}
+
+export interface ItemsPage {
+  items: Item[];
+  total: number;
+  offset: number;
+}
+
+export interface Capabilities {
+  containers: string[];
+  video_codecs: string[];
+  audio_codecs: string[];
+  max_width?: number;
+  max_height?: number;
+}
+
+export interface PlayResponse {
+  session_id: string;
+  method: 'direct' | 'hls';
+  url: string;
+  duration_secs: number | null;
+  resume_secs: number | null;
+  reasons: string[];
+  file: MediaFile;
+  audio_streams: StreamInfo[];
+  subtitle_streams: StreamInfo[];
+  selected_audio: number | null;
+}
+
+export interface Settings {
+  server_name: string;
+  tmdb_api_key_set: boolean;
+  tmdb_api_key_from_config: boolean;
+  metadata_language: string;
+}
+
+export interface SystemStatus {
+  version: string;
+  data_dir: string;
+  ffmpeg: { ffmpeg: string; ffprobe: string; version: string; video_encoder: string } | null;
+  tasks: { library_id: number; phase: string }[];
+  sessions: { id: string; user_id: number; item_id: number; method: string }[];
+}
+
+export interface FsListing {
+  path: string | null;
+  parent: string | null;
+  entries: { name: string; path: string }[];
+}
+
+export interface MetadataCandidate {
+  tmdb_id: number;
+  title: string;
+  year: number | null;
+  overview: string | null;
+  poster_path: string | null;
+}
+
+const SERVER_KEY = 'watchip.server';
+const TOKEN_KEY = 'watchip.token';
+
+function storage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function store(key: string, value: string | null) {
+  try {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+  } catch {
+    // Storage may be unavailable (private mode); the session just won't persist.
+  }
+}
+
+let serverUrl = (storage(SERVER_KEY) || '').replace(/\/+$/, '');
+let token = storage(TOKEN_KEY);
+
+/** True when the page wasn't served by a Watchip server (e.g. a packaged app). */
+export function needsServerUrl(): boolean {
+  return !serverUrl && window.location.protocol === 'file:';
+}
+
+export function getServerUrl(): string {
+  return serverUrl;
+}
+
+export function setServerUrl(url: string) {
+  serverUrl = url.trim().replace(/\/+$/, '');
+  store(SERVER_KEY, serverUrl || null);
+}
+
+export function hasToken(): boolean {
+  return !!token;
+}
+
+export function setToken(value: string | null) {
+  token = value;
+  store(TOKEN_KEY, value);
+}
+
+/** Absolute URL for a server path such as /api/... */
+export function serverPath(path: string): string {
+  return serverUrl + path;
+}
+
+export function imageUrl(path: string | null | undefined, size: string): string | null {
+  return path ? serverPath(`/api/images/${size}${path}`) : null;
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+type Listener = () => void;
+const unauthorizedListeners: Listener[] = [];
+
+/** Called when the server rejects the saved token. */
+export function onUnauthorized(listener: Listener) {
+  unauthorizedListeners.push(listener);
+}
+
+export async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  let response: Response;
+  try {
+    response = await fetch(serverPath(path), {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new ApiError(0, "Can't reach the Watchip server.");
+  }
+  let data: unknown = null;
+  const text = await response.text();
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!response.ok) {
+    if (response.status === 401 && token) {
+      setToken(null);
+      unauthorizedListeners.forEach((listener) => listener());
+    }
+    const message =
+      data && typeof data === 'object' && 'error' in data
+        ? String((data as { error: unknown }).error)
+        : `Request failed (${response.status})`;
+    throw new ApiError(response.status, message);
+  }
+  return data as T;
+}
+
+export const api = {
+  server: () => request<ServerInfo>('GET', '/api/server'),
+  setup: (username: string, password: string) =>
+    request<{ token: string; user: User }>('POST', '/api/setup', { username, password, device_name: deviceName() }),
+  login: (username: string, password: string) =>
+    request<{ token: string; user: User }>('POST', '/api/auth/login', { username, password, device_name: deviceName() }),
+  logout: () => request<unknown>('POST', '/api/auth/logout'),
+  me: () => request<User>('GET', '/api/auth/me'),
+
+  home: () => request<Home>('GET', '/api/home'),
+  libraries: () => request<Library[]>('GET', '/api/libraries'),
+  library: (id: number) => request<Library>('GET', `/api/libraries/${id}`),
+  libraryItems: (id: number, sort: string, offset: number, limit: number) =>
+    request<ItemsPage>('GET', `/api/libraries/${id}/items?sort=${sort}&offset=${offset}&limit=${limit}`),
+  createLibrary: (name: string, kind: LibraryKind, paths: string[]) =>
+    request<Library>('POST', '/api/libraries', { name, kind, paths }),
+  updateLibrary: (id: number, name: string, paths: string[]) =>
+    request<Library>('PATCH', `/api/libraries/${id}`, { name, paths }),
+  deleteLibrary: (id: number) => request<unknown>('DELETE', `/api/libraries/${id}`),
+  scanLibrary: (id: number, refreshMetadata: boolean) =>
+    request<Library>('POST', `/api/libraries/${id}/scan`, { refresh_metadata: refreshMetadata }),
+
+  item: (id: number) => request<ItemDetail>('GET', `/api/items/${id}`),
+  children: (id: number) => request<Item[]>('GET', `/api/items/${id}/children`),
+  search: (q: string) => request<Item[]>('GET', `/api/search?q=${encodeURIComponent(q)}`),
+  setWatched: (id: number, watched: boolean) => request<Item>('PUT', `/api/items/${id}/watched`, { watched }),
+  progress: (id: number, position: number, duration: number | null) =>
+    request<WatchState>('POST', `/api/items/${id}/progress`, { position_secs: position, duration_secs: duration }),
+  metadataSearch: (kind: 'movie' | 'show', q: string) =>
+    request<MetadataCandidate[]>('GET', `/api/metadata/search?kind=${kind}&q=${encodeURIComponent(q)}`),
+  setMatch: (id: number, tmdbId: number) => request<unknown>('PUT', `/api/items/${id}/match`, { tmdb_id: tmdbId }),
+
+  play: (id: number, body: { capabilities: Capabilities; force_transcode?: boolean; audio_stream?: number; file_id?: number }) =>
+    request<PlayResponse>('POST', `/api/items/${id}/play`, body),
+  stopPlayback: (sessionId: string) => request<unknown>('DELETE', `/api/play/${sessionId}`),
+
+  settings: () => request<Settings>('GET', '/api/settings'),
+  updateSettings: (body: { tmdb_api_key?: string; metadata_language?: string }) =>
+    request<Settings>('PUT', '/api/settings', body),
+  status: () => request<SystemStatus>('GET', '/api/system/status'),
+  browse: (path: string | null) =>
+    request<FsListing>('GET', path ? `/api/fs?path=${encodeURIComponent(path)}` : '/api/fs'),
+  users: () => request<User[]>('GET', '/api/users'),
+  createUser: (username: string, password: string, isAdmin: boolean) =>
+    request<User>('POST', '/api/users', { username, password, is_admin: isAdmin }),
+  deleteUser: (id: number) => request<unknown>('DELETE', `/api/users/${id}`),
+  changePassword: (id: number, password: string, currentPassword?: string) =>
+    request<unknown>('PUT', `/api/users/${id}/password`, { password, current_password: currentPassword }),
+};
+
+/** Sends a progress report that survives the page closing. */
+export function sendProgressBeacon(id: number, position: number, duration: number | null) {
+  if (!token) return;
+  try {
+    fetch(serverPath(`/api/items/${id}/progress`), {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ position_secs: position, duration_secs: duration }),
+    }).catch(() => undefined);
+  } catch {
+    // Best effort.
+  }
+}
+
+export function stopPlaybackBeacon(sessionId: string) {
+  try {
+    fetch(serverPath(`/api/play/${sessionId}`), { method: 'DELETE', keepalive: true }).catch(() => undefined);
+  } catch {
+    // Best effort.
+  }
+}
+
+function deviceName(): string {
+  const ua = navigator.userAgent;
+  if (/Web0S|webOS/i.test(ua)) return 'LG TV';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/iPhone|iPad/i.test(ua)) return 'iOS';
+  if (/Macintosh/i.test(ua)) return 'Mac browser';
+  if (/Windows/i.test(ua)) return 'Windows browser';
+  return 'Web browser';
+}

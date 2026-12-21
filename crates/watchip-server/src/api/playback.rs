@@ -1,0 +1,234 @@
+//! Starting playback and serving direct streams and HLS.
+
+use std::sync::Arc;
+
+use axum::Json;
+use axum::body::Body;
+use axum::extract::{Path, Request, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
+
+use super::items::{FileView, file_view};
+use crate::auth::AuthUser;
+use crate::db::items::{self, ItemKind};
+use crate::db::watch;
+use crate::error::{ApiError, ApiResult};
+use crate::media::probe::{StreamInfo, default_audio_stream};
+use crate::playback::decision::{self, ClientCapabilities, PlayMethod};
+use crate::playback::hls::{self, TranscodePlan};
+use crate::playback::{NewSession, PlaySession};
+use crate::state::AppState;
+
+#[derive(Deserialize, Default)]
+pub struct PlayRequest {
+    /// Which version to play when an item has several files.
+    file_id: Option<i64>,
+    /// ffprobe stream index of the audio track to play.
+    audio_stream: Option<i64>,
+    #[serde(default)]
+    capabilities: ClientCapabilities,
+    /// Always transcode, e.g. when direct play failed on the client.
+    #[serde(default)]
+    force_transcode: bool,
+}
+
+#[derive(Serialize)]
+pub struct PlayResponse {
+    session_id: String,
+    method: PlayMethod,
+    /// Path (relative to the server) of the stream or HLS playlist.
+    url: String,
+    duration_secs: Option<f64>,
+    /// Where the user left off, if anywhere.
+    resume_secs: Option<f64>,
+    /// Why direct play wasn't possible.
+    reasons: Vec<String>,
+    file: FileView,
+    audio_streams: Vec<StreamInfo>,
+    subtitle_streams: Vec<StreamInfo>,
+    selected_audio: Option<i64>,
+}
+
+pub async fn start(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(item_id): Path<i64>,
+    body: Option<Json<PlayRequest>>,
+) -> ApiResult<Json<PlayResponse>> {
+    let request = body.map(|Json(b)| b).unwrap_or_default();
+    let item = items::get(&state.db, item_id).await?;
+    if !matches!(item.kind, ItemKind::Movie | ItemKind::Episode) {
+        return Err(ApiError::bad_request("only movies and episodes can be played"));
+    }
+    let files = items::files_for_item(&state.db, item_id).await?;
+    let file = match request.file_id {
+        Some(id) => files.into_iter().find(|f| f.id == id).ok_or(ApiError::NotFound)?,
+        None => files.into_iter().next().ok_or(ApiError::NotFound)?,
+    };
+
+    let streams: Vec<StreamInfo> = file
+        .streams
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_default();
+    let default_audio = default_audio_stream(&streams);
+    let selected_audio = match request.audio_stream {
+        Some(index) => Some(
+            streams
+                .iter()
+                .find(|s| s.index == index && s.kind == "audio")
+                .ok_or_else(|| ApiError::bad_request("no such audio stream"))?,
+        ),
+        None => default_audio,
+    };
+
+    let mut decision = decision::decide(&file, &request.capabilities, selected_audio, default_audio);
+    if request.force_transcode && decision.method == PlayMethod::Direct {
+        decision.method = PlayMethod::Hls;
+        decision.reasons.push("the client asked for a transcode".into());
+    }
+
+    let hls_setup = if decision.method == PlayMethod::Hls {
+        let Some(ffmpeg) = &state.ffmpeg else {
+            return Err(ApiError::Unavailable(format!(
+                "this file needs transcoding ({}), but ffmpeg isn't installed on the server",
+                decision.reasons.join("; ")
+            )));
+        };
+        let Some(duration) = file.duration_secs else {
+            return Err(ApiError::Unavailable(
+                "this file needs transcoding, but its duration is unknown".into(),
+            ));
+        };
+        let video = streams.iter().find(|s| s.kind == "video");
+        let hdr = video
+            .and_then(|v| v.color_transfer.as_deref())
+            .is_some_and(|t| t == "smpte2084" || t == "arib-std-b67");
+        let config = &state.config.transcode;
+        let max_width = request
+            .capabilities
+            .max_width
+            .map_or(config.max_width as i64, |w| w.min(config.max_width as i64))
+            .max(320);
+        let plan = TranscodePlan {
+            encoder: ffmpeg.video_encoder.clone(),
+            x264_preset: config.x264_preset.clone(),
+            x264_crf: config.x264_crf,
+            segment_secs: config.segment_seconds.clamp(2, 10),
+            video_stream: video.map(|v| v.index),
+            audio_stream: selected_audio.map(|a| a.index),
+            source_width: file.width,
+            source_height: file.height,
+            max_width,
+            max_video_bitrate_kbps: config.max_video_bitrate_kbps,
+            audio_bitrate_kbps: config.audio_bitrate_kbps,
+            tonemap: hdr && ffmpeg.supports_tonemapping(),
+        };
+        Some((plan, duration, ffmpeg.ffmpeg.clone()))
+    } else {
+        None
+    };
+
+    let session = state.playback.create(NewSession {
+        user_id: auth.user.id,
+        item_id,
+        file_id: file.id,
+        file_path: file.path.clone().into(),
+        hls: hls_setup,
+    });
+    let url = match session.method {
+        PlayMethod::Direct => format!("/api/play/{}/stream", session.id),
+        PlayMethod::Hls => format!("/api/play/{}/hls/master.m3u8", session.id),
+    };
+    let resume_secs = watch::for_items(&state.db, auth.user.id, &[item_id])
+        .await?
+        .get(&item_id)
+        .filter(|w| !w.watched && w.position_secs > 0.0)
+        .map(|w| w.position_secs);
+
+    Ok(Json(PlayResponse {
+        session_id: session.id.clone(),
+        method: session.method,
+        url,
+        duration_secs: file.duration_secs,
+        resume_secs,
+        reasons: decision.reasons,
+        audio_streams: streams.iter().filter(|s| s.kind == "audio").cloned().collect(),
+        subtitle_streams: streams.iter().filter(|s| s.kind == "subtitle").cloned().collect(),
+        selected_audio: selected_audio.map(|a| a.index),
+        file: file_view(file, auth.user.is_admin),
+    }))
+}
+
+fn session(state: &AppState, id: &str) -> ApiResult<Arc<PlaySession>> {
+    state.playback.get(id).ok_or(ApiError::NotFound)
+}
+
+pub async fn stop(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+    // The session id is the capability; no further auth is needed to stop it.
+    let stopped = state.playback.stop(&id).await;
+    Ok(Json(serde_json::json!({ "ok": stopped })))
+}
+
+/// The original file, with HTTP range support for seeking.
+pub async fn stream(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> ApiResult<Response> {
+    let session = session(&state, &id)?;
+    let response = ServeFile::new(&session.file_path)
+        .oneshot(request)
+        .await
+        .map_err(|err| anyhow::anyhow!("serving file: {err}"))?;
+    Ok(response.map(Body::new))
+}
+
+fn playlist_response(body: String) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("application/vnd.apple.mpegurl")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+pub async fn master_playlist(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let session = session(&state, &id)?;
+    let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
+    Ok(playlist_response(hls::master_playlist(&hls.plan)))
+}
+
+pub async fn media_playlist(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Response> {
+    let session = session(&state, &id)?;
+    let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
+    hls.touch();
+    Ok(playlist_response(hls::media_playlist(
+        hls.duration,
+        hls.plan.segment_secs,
+    )))
+}
+
+pub async fn segment(
+    State(state): State<AppState>,
+    Path((id, segment)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let index: u32 = segment
+        .strip_suffix(".ts")
+        .and_then(|n| n.parse().ok())
+        .ok_or(ApiError::NotFound)?;
+    let session = session(&state, &id)?;
+    let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
+    let path = hls.segment(index).await?;
+    let bytes = tokio::fs::read(&path).await?;
+    Ok((
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static("video/mp2t")),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
+        ],
+        bytes,
+    )
+        .into_response())
+}

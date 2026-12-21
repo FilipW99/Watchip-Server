@@ -1,0 +1,65 @@
+//! The JSON API under `/api`.
+
+mod auth;
+mod fs;
+mod images;
+mod items;
+mod libraries;
+mod playback;
+mod settings;
+mod system;
+mod users;
+
+use axum::Router;
+use axum::routing::{delete, get, post, put};
+use tower_http::cors::CorsLayer;
+use tower_http::trace::TraceLayer;
+
+use crate::error::ApiError;
+use crate::state::AppState;
+
+pub fn router(state: AppState) -> Router {
+    let api = Router::new()
+        .route("/server", get(system::info))
+        .route("/setup", post(auth::setup))
+        .route("/auth/login", post(auth::login))
+        .route("/auth/logout", post(auth::logout))
+        .route("/auth/me", get(auth::me))
+        .route("/users", get(users::list).post(users::create))
+        .route("/users/{id}", delete(users::delete))
+        .route("/users/{id}/password", put(users::set_password))
+        .route("/settings", get(settings::get).put(settings::update))
+        .route("/system/status", get(system::status))
+        .route("/fs", get(fs::browse))
+        .route("/libraries", get(libraries::list).post(libraries::create))
+        .route(
+            "/libraries/{id}",
+            get(libraries::get).patch(libraries::update).delete(libraries::delete),
+        )
+        .route("/libraries/{id}/scan", post(libraries::scan))
+        .route("/libraries/{id}/items", get(libraries::items))
+        .route("/home", get(items::home))
+        .route("/search", get(items::search))
+        .route("/metadata/search", get(items::metadata_search))
+        .route("/items/{id}", get(items::get))
+        .route("/items/{id}/children", get(items::children))
+        .route("/items/{id}/progress", post(items::progress))
+        .route("/items/{id}/watched", put(items::set_watched))
+        .route("/items/{id}/match", put(items::set_match))
+        .route("/items/{id}/play", post(playback::start))
+        .route("/play/{session}", delete(playback::stop))
+        .route("/play/{session}/stream", get(playback::stream))
+        .route("/play/{session}/hls/master.m3u8", get(playback::master_playlist))
+        .route("/play/{session}/hls/main.m3u8", get(playback::media_playlist))
+        .route("/play/{session}/hls/{segment}", get(playback::segment))
+        .route("/images/{size}/{file}", get(images::get))
+        .fallback(|| async { ApiError::NotFound })
+        .with_state(state);
+
+    // CORS lets the packaged TV app (loaded from the device, not from this
+    // server) call the API. Auth uses bearer tokens, never cookies.
+    Router::new()
+        .nest("/api", api)
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http())
+}
