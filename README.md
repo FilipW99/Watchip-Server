@@ -174,7 +174,12 @@ Packaging means adding an `appinfo.json` and icon, then installing with LG's
   TMDB.* TMDB's terms require this notice and their logo in an About/Credits
   area, and a separate agreement for commercial use. Users bring their own
   API key.
-- **Watchip doesn't have a licence yet.** Pick one before publishing the code.
+
+## Licence
+
+Watchip is free software under the [GNU Affero General Public License
+v3.0 or later](LICENSE). If you run a modified version for other people,
+including as a hosted service, you must offer them its source code.
 
 ## Roadmap
 

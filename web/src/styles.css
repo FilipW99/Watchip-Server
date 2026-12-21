@@ -88,6 +88,16 @@ p {
   color: var(--muted);
 }
 
+.text-link {
+  color: var(--accent);
+  border-radius: 0.25rem;
+}
+.text-link:focus,
+.text-link:hover {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
 /* No outline on focus by default; focusable elements draw their own. */
 .focusable:focus {
   outline: none;

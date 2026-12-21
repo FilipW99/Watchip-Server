@@ -6,6 +6,8 @@ import { type FsListing, type Library, type LibraryKind, type User, api } from '
 import { Button, Dialog, ErrorMessage, Spinner, TextField } from '../components/ui';
 import { useAsync, useInterval, usePageFocus } from '../hooks';
 
+const SOURCE_URL = 'https://github.com/FilipW99/Watchip-Server';
+
 export function SettingsPage({ user, onSignOut, onLibrariesChanged }: {
   user: User;
   onSignOut: () => void;
@@ -22,6 +24,12 @@ export function SettingsPage({ user, onSignOut, onLibrariesChanged }: {
       {user.is_admin && <StatusSection />}
       <section class="settings-section">
         <h2>About</h2>
+        <p class="muted">
+          Watchip is free software under the GNU Affero General Public License v3.0. Source code:{' '}
+          <a class="text-link focusable" href={SOURCE_URL} target="_blank" rel="noopener noreferrer">
+            {SOURCE_URL.replace('https://', '')}
+          </a>
+        </p>
         <p class="muted">
           Watchip uses metadata and images from TMDB. This product uses the TMDB API but is not endorsed or certified
           by TMDB.

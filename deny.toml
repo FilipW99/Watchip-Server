@@ -27,6 +27,11 @@ allow = [
     "OpenSSL",
 ]
 
+# Watchip's own crates (AGPL-3.0-or-later) aren't published, so they're
+# exempt from the dependency allow-list.
+[licenses.private]
+ignore = true
+
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"

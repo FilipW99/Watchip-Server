@@ -15,9 +15,9 @@ that doubles as the future LG webOS TV app. See README.md for the overview.
 
 ## Rules
 
-- **Licences**: the project will be distributed. Only add crates/npm packages
-  with permissive licences (see `deny.toml`). Never link ffmpeg; run it as a
-  process.
+- **Licences**: Watchip is AGPL-3.0-or-later and will be distributed. Only
+  add crates/npm packages with permissive licences (see `deny.toml`) so the
+  project can be relicensed later. Never link ffmpeg; run it as a process.
 - **Cross-platform**: no Unix-only APIs without a fallback (process control
   uses tokio `Child::kill`, not signals; paths via `PathBuf`; data dir via
   the `directories` crate).
