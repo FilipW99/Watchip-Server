@@ -62,9 +62,9 @@ fn clean_paths(paths: &[String]) -> ApiResult<Vec<String>> {
         if !path.is_dir() {
             return Err(ApiError::bad_request(format!("{trimmed} is not a folder the server can read")));
         }
-        // Store the canonical form so files are matched consistently.
-        let canonical = path
-            .canonicalize()
+        // Store the canonical form so files are matched consistently. dunce
+        // avoids Windows' \\?\ prefix, which ffmpeg doesn't understand.
+        let canonical = dunce::canonicalize(path)
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| trimmed.to_string());
         if !cleaned.contains(&canonical) {

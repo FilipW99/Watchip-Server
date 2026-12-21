@@ -6,8 +6,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/check-compat.mjs",
     "typecheck": "tsc --noEmit",
+    "check-compat": "node scripts/check-compat.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -15,7 +16,11 @@
     "preact": "^11.3.0"
   },
   "devDependencies": {
+    "acorn": "^8.19.2",
     "typescript": "^7.1.2",
     "vite": "^8.4.5"
+  },
+  "engines": {
+    "node": ">=20.19"
   }
 }

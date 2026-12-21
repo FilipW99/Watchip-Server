@@ -1,5 +1,8 @@
 # Watchip
 
+[![CI](https://github.com/FilipW99/Watchip-Server/actions/workflows/ci.yml/badge.svg)](https://github.com/FilipW99/Watchip-Server/actions/workflows/ci.yml)
+[![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue.svg)](LICENSE)
+
 Watchip is a self-hosted media server: point it at your movie and TV folders
 and watch them from a browser or, later, a TV app. It is an early-stage
 alternative to Plex and Jellyfin, written in Rust.
@@ -30,6 +33,29 @@ still missing (see [Roadmap](#roadmap)).
   progress, watched state, resume and *next episode* are per user.
 
 ## Running it
+
+### With Docker
+
+```bash
+docker run -d --name watchip -p 8460:8460 \
+  -v watchip-data:/data \
+  -v /path/to/media:/media:ro \
+  ghcr.io/filipw99/watchip-server:latest
+```
+
+Images are published for every tagged release. The image includes ffmpeg
+and runs on x86_64 and arm64 (Raspberry Pi 4/5,
+most NAS boxes). See [`docker/compose.yml`](docker/compose.yml) for a
+Compose file. Add libraries for folders under `/media` in Settings.
+
+### From a release download
+
+Download the archive for your system from
+[Releases](https://github.com/FilipW99/Watchip-Server/releases), unpack it,
+install ffmpeg, and run `./watchip` (or `watchip.exe`). The web client is in
+the `web` folder next to the binary and is found automatically.
+
+### From source
 
 You need:
 
@@ -109,10 +135,15 @@ cargo run
 # Web client with hot reload on http://localhost:5173 (proxies /api to :8460)
 cd web && npm run dev
 
-# Tests (the transcoding test runs only when ffmpeg is installed)
+# Checks that CI runs (the transcoding test needs ffmpeg)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
 cargo test
-cd web && npm run typecheck
+cd web && npm run build   # type check, build, Chromium 68 syntax check
 ```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and how releases are
+made.
 
 ### Layout
 
@@ -190,4 +221,3 @@ including as a hosted service, you must offer them its source code.
 - Up-next / autoplay of the next episode
 - LG webOS packaging
 - Filesystem watching instead of periodic scans
-- Docker image and release builds for macOS, Linux and Windows

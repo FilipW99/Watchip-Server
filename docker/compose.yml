@@ -1,0 +1,19 @@
+# Example Docker Compose setup:
+#   docker compose -f docker/compose.yml up -d
+# then open http://<this machine>:8460.
+services:
+  watchip:
+    image: ghcr.io/filipw99/watchip-server:latest
+    container_name: watchip
+    restart: unless-stopped
+    ports:
+      - "8460:8460"
+    volumes:
+      - watchip-data:/data
+      # Your media, read-only. Add libraries for /media/movies etc. in Settings.
+      - /path/to/media:/media:ro
+    # environment:
+    #   WATCHIP_TMDB_API_KEY: your-key
+
+volumes:
+  watchip-data:

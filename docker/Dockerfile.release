@@ -1,0 +1,30 @@
+# Runtime image for releases. The release workflow builds the binaries
+# natively for each architecture and copies them in here, which is much
+# faster than compiling Rust under emulation:
+#   context/bin/<amd64|arm64>/watchip   context/web/
+# To build from source instead, use the Dockerfile in the repository root.
+
+FROM debian:trixie-slim
+
+ARG TARGETARCH
+
+# Debian's ffmpeg includes zscale, so HDR videos can be tone-mapped.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates tini \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --uid 1000 --user-group --home-dir /data --no-create-home watchip \
+    && mkdir -p /data \
+    && chown watchip:watchip /data
+
+COPY bin/${TARGETARCH}/watchip /usr/local/bin/watchip
+COPY web /usr/share/watchip/web
+
+ENV WATCHIP_DATA_DIR=/data \
+    WATCHIP_BIND=0.0.0.0:8460 \
+    WATCHIP_WEB_DIR=/usr/share/watchip/web
+
+VOLUME ["/data"]
+EXPOSE 8460
+USER watchip
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/watchip"]

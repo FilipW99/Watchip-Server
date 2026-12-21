@@ -203,7 +203,7 @@ fn find_web_dir() -> Option<PathBuf> {
     candidates
         .into_iter()
         .find(|dir| dir.join("index.html").is_file())
-        .and_then(|dir| dir.canonicalize().ok())
+        .and_then(|dir| dunce::canonicalize(dir).ok())
 }
 
 #[cfg(test)]

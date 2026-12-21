@@ -1,0 +1,178 @@
+name: Release
+
+# Pushing a tag like v0.2.0 builds every platform, publishes a GitHub
+# release with the archives, and pushes the Docker image to
+# ghcr.io/<owner>/watchip-server. Other triggers only build, to check that
+# releasing still works.
+
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
+      - docker/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+
+jobs:
+  web:
+    name: Build web client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web
+          path: web/dist
+          if-no-files-found: error
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Linux builds run on Ubuntu 22.04 so the binaries work with
+          # glibc 2.35 and newer (Debian 12, Ubuntu 22.04, most NAS systems).
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            docker_arch: amd64
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            docker_arch: arm64
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            exe: .exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked --package watchip-server --target ${{ matrix.target }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: web-dist
+      - name: Package
+        shell: bash
+        run: |
+          if [ "$IS_RELEASE" = "true" ]; then version="${GITHUB_REF_NAME#v}"; else version="dev-${GITHUB_SHA::7}"; fi
+          name="watchip-${version}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp "target/${{ matrix.target }}/release/watchip${{ matrix.exe }}" "dist/$name/"
+          cp -R web-dist "dist/$name/web"
+          cp README.md LICENSE CHANGELOG.md watchip.example.toml "dist/$name/"
+          cd dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a -tzip "$name.zip" "$name" > /dev/null
+          else
+            tar -czf "$name.tar.gz" "$name"
+          fi
+          rm -rf "$name"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+      - name: Keep the Linux binary for the Docker image
+        if: matrix.docker_arch
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-${{ matrix.docker_arch }}
+          path: target/${{ matrix.target }}/release/watchip
+          if-no-files-found: error
+
+  docker:
+    name: Docker image
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: docker/context/web
+      - uses: actions/download-artifact@v8
+        with:
+          name: docker-amd64
+          path: docker/context/bin/amd64
+      - uses: actions/download-artifact@v8
+        with:
+          name: docker-arm64
+          path: docker/context/bin/arm64
+      - run: chmod +x docker/context/bin/*/watchip
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        if: env.IS_RELEASE == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/watchip-server
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ env.IS_RELEASE == 'true' && !contains(github.ref_name, '-') }}
+            type=sha,enable=${{ env.IS_RELEASE != 'true' }}
+      - uses: docker/build-push-action@v7
+        with:
+          context: docker/context
+          file: docker/Dockerfile.release
+          platforms: linux/amd64,linux/arm64
+          push: ${{ env.IS_RELEASE == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  publish:
+    name: Publish GitHub release
+    needs: [build, docker]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

@@ -10,6 +10,9 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/FilipW99/Watchip-Server"
 publish = false
 
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
 [profile.release]
 lto = "thin"
 codegen-units = 1

@@ -1,0 +1,64 @@
+# Contributing to Watchip
+
+Thanks for helping. Watchip is early, so it's worth opening an issue to talk
+about a larger change before writing it.
+
+## Setup
+
+You need Rust 1.85+, Node.js 20.19+ and ffmpeg. Then:
+
+```bash
+cd web && npm install && npm run build && cd ..
+cargo run
+```
+
+The server runs on <http://localhost:8460>. For web client work, also run
+`npm run dev` in `web/` and open <http://localhost:5173>, which reloads on
+save and proxies API calls to the server.
+
+## Before opening a pull request
+
+```bash
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cd web && npm run build
+```
+
+CI runs the same checks on Linux, macOS and Windows, plus a licence check
+of all dependencies (`cargo deny check`).
+
+## Guidelines
+
+- **TV first.** Every screen must be usable with only arrow keys, OK and
+  Back. Give interactive elements the `focusable` class; see the comments
+  at the top of `web/src/nav.ts`.
+- **Old TV browsers.** The web client must run on Chromium 68 (LG webOS 5).
+  `npm run build` rejects JavaScript syntax it can't parse; for CSS and
+  browser APIs, see the list in `CLAUDE.md`.
+- **Cross-platform.** The server runs on Linux, macOS and Windows. Avoid
+  platform-specific APIs, or add a fallback.
+- **Dependencies** must have permissive licences (MIT, Apache-2.0, BSD,
+  ISC, Zlib and similar). `deny.toml` lists what's allowed. ffmpeg is only
+  ever run as a separate process, never linked.
+- **Database changes** go in a new numbered migration in
+  `crates/watchip-server/migrations/`. Never edit one that has been released.
+- Note user-visible changes under *Unreleased* in `CHANGELOG.md`.
+
+## Licence
+
+Watchip is licensed under the AGPL-3.0-or-later. By submitting a
+contribution you agree that it is licensed under the same terms.
+
+## Releasing
+
+1. Update the version in `Cargo.toml` (workspace) and `web/package.json`,
+   and run `cargo check` so `Cargo.lock` follows.
+2. Move the *Unreleased* notes in `CHANGELOG.md` under the new version.
+3. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+
+The release workflow builds Linux (x86_64, arm64), macOS (Apple Silicon,
+Intel) and Windows archives, publishes them on the GitHub release with
+checksums, and pushes the Docker image to
+`ghcr.io/filipw99/watchip-server`. Tags with a hyphen, such as
+`v0.2.0-beta.1`, are published as pre-releases and don't move `latest`.
