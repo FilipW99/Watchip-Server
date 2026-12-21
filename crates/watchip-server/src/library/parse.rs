@@ -370,7 +370,8 @@ pub fn guess_episode(path: &Path, root: &Path) -> Option<EpisodeGuess> {
             &stem[whole.end()..],
             &stem[..whole.start()],
         )
-    } else if let Some(c) = EPISODE_ONLY.captures(stem) {
+    } else {
+        let c = EPISODE_ONLY.captures(stem)?;
         let whole = c.get(0)?;
         let episode: i64 = c.get(1)?.as_str().parse().ok()?;
         (
@@ -380,8 +381,6 @@ pub fn guess_episode(path: &Path, root: &Path) -> Option<EpisodeGuess> {
             &stem[whole.end()..],
             &stem[..whole.start()],
         )
-    } else {
-        return None;
     };
 
     // The show is the top folder under the library root, unless the files

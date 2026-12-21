@@ -192,12 +192,12 @@ pub fn default_data_dir() -> anyhow::Result<PathBuf> {
 /// Looks for a built web client in the usual places.
 fn find_web_dir() -> Option<PathBuf> {
     let mut candidates = Vec::new();
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("web"));
-            // Running from target/{debug,release} inside the repository.
-            candidates.push(dir.join("../../web/dist"));
-        }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("web"));
+        // Running from target/{debug,release} inside the repository.
+        candidates.push(dir.join("../../web/dist"));
     }
     candidates.push(PathBuf::from("web/dist"));
     candidates

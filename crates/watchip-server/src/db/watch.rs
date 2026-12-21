@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use serde::Serialize;
-use sqlx::SqlitePool;
+use sqlx::{AssertSqlSafe, SqlitePool};
 
 use crate::util::now;
 
@@ -35,7 +35,7 @@ pub async fn for_items(
         "SELECT item_id, position_secs, duration_secs, watched, play_count, last_watched_at
          FROM watch_state WHERE user_id = ? AND item_id IN ({placeholders})"
     );
-    let mut query = sqlx::query_as::<_, WatchState>(&sql).bind(user_id);
+    let mut query = sqlx::query_as::<_, WatchState>(AssertSqlSafe(sql)).bind(user_id);
     for id in item_ids {
         query = query.bind(id);
     }
@@ -213,7 +213,8 @@ pub async fn episode_counts(
         ),
     ];
     for sql in &queries {
-        let mut query = sqlx::query_as::<_, (i64, i64, i64)>(sql).bind(user_id);
+        let mut query =
+            sqlx::query_as::<_, (i64, i64, i64)>(AssertSqlSafe(sql.as_str())).bind(user_id);
         for id in parent_ids {
             query = query.bind(id);
         }

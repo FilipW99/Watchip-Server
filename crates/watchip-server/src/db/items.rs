@@ -1,7 +1,11 @@
 //! Items (movies, shows, seasons, episodes) and the media files behind them.
+//!
+//! Queries marked `AssertSqlSafe` are built with `format!`, but only ever
+//! splice in constant column lists, ORDER BY clauses chosen from an enum and
+//! `?` placeholders. Values always go through `.bind()`.
 
 use serde::{Deserialize, Serialize, Serializer};
-use sqlx::SqlitePool;
+use sqlx::{AssertSqlSafe, SqlitePool};
 
 use crate::util::{now, sort_title};
 
@@ -153,10 +157,12 @@ pub async fn upsert_item(pool: &SqlitePool, item: &NewItem<'_>) -> sqlx::Result<
 }
 
 pub async fn get(pool: &SqlitePool, id: i64) -> sqlx::Result<Item> {
-    sqlx::query_as(&format!("SELECT {ITEM_COLUMNS} FROM items WHERE id = ?"))
-        .bind(id)
-        .fetch_one(pool)
-        .await
+    sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {ITEM_COLUMNS} FROM items WHERE id = ?"
+    )))
+    .bind(id)
+    .fetch_one(pool)
+    .await
 }
 
 pub async fn get_many(pool: &SqlitePool, ids: &[i64]) -> sqlx::Result<Vec<Item>> {
@@ -165,7 +171,7 @@ pub async fn get_many(pool: &SqlitePool, ids: &[i64]) -> sqlx::Result<Vec<Item>>
     }
     let placeholders = vec!["?"; ids.len()].join(",");
     let sql = format!("SELECT {ITEM_COLUMNS} FROM items WHERE id IN ({placeholders})");
-    let mut query = sqlx::query_as(&sql);
+    let mut query = sqlx::query_as(AssertSqlSafe(sql));
     for id in ids {
         query = query.bind(id);
     }
@@ -173,10 +179,10 @@ pub async fn get_many(pool: &SqlitePool, ids: &[i64]) -> sqlx::Result<Vec<Item>>
 }
 
 pub async fn children(pool: &SqlitePool, parent_id: i64) -> sqlx::Result<Vec<Item>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {ITEM_COLUMNS} FROM items WHERE parent_id = ?
          ORDER BY season_number, episode_number, sort_title"
-    ))
+    )))
     .bind(parent_id)
     .fetch_all(pool)
     .await
@@ -206,11 +212,11 @@ pub async fn list_top_level(
         SortOrder::Year => "year DESC, sort_title ASC",
         SortOrder::Rating => "rating DESC, sort_title ASC",
     };
-    let items = sqlx::query_as(&format!(
+    let items = sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {ITEM_COLUMNS} FROM items
          WHERE library_id = ? AND kind IN ('movie', 'show')
          ORDER BY {order} LIMIT ? OFFSET ?"
-    ))
+    )))
     .bind(library_id)
     .bind(limit)
     .bind(offset)
@@ -231,7 +237,7 @@ pub async fn recently_added(
     library_id: i64,
     limit: i64,
 ) -> sqlx::Result<Vec<Item>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {ITEM_COLUMNS} FROM items i
          WHERE i.library_id = ? AND i.kind IN ('movie', 'show')
          ORDER BY CASE WHEN i.kind = 'show' THEN
@@ -240,7 +246,7 @@ pub async fn recently_added(
            ELSE i.added_at END DESC,
            i.id DESC
          LIMIT ?"
-    ))
+    )))
     .bind(library_id)
     .bind(limit)
     .fetch_all(pool)
@@ -253,12 +259,12 @@ pub async fn search(pool: &SqlitePool, query: &str, limit: i64) -> sqlx::Result<
         .replace('%', "\\%")
         .replace('_', "\\_");
     let pattern = format!("%{escaped}%");
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {ITEM_COLUMNS} FROM items
          WHERE kind IN ('movie', 'show')
            AND (title LIKE ? ESCAPE '\\' OR original_title LIKE ? ESCAPE '\\')
          ORDER BY sort_title LIMIT ?"
-    ))
+    )))
     .bind(&pattern)
     .bind(&pattern)
     .bind(limit)
@@ -268,11 +274,11 @@ pub async fn search(pool: &SqlitePool, query: &str, limit: i64) -> sqlx::Result<
 
 /// Movies and shows that still need automatic metadata matching.
 pub async fn pending_metadata(pool: &SqlitePool, library_id: i64) -> sqlx::Result<Vec<Item>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {ITEM_COLUMNS} FROM items
          WHERE library_id = ? AND kind IN ('movie', 'show') AND metadata_status = 'pending'
          ORDER BY id"
-    ))
+    )))
     .bind(library_id)
     .fetch_all(pool)
     .await
@@ -283,7 +289,7 @@ pub async fn shows_with_pending_children(
     pool: &SqlitePool,
     library_id: i64,
 ) -> sqlx::Result<Vec<Item>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {ITEM_COLUMNS} FROM items sh
          WHERE sh.library_id = ? AND sh.kind = 'show' AND sh.metadata_status IN ('matched', 'locked')
            AND sh.tmdb_id IS NOT NULL
@@ -292,7 +298,7 @@ pub async fn shows_with_pending_children(
              WHERE s.parent_id = sh.id
                AND (s.metadata_status = 'pending' OR e.metadata_status = 'pending'))
          ORDER BY sh.id"
-    ))
+    )))
     .bind(library_id)
     .fetch_all(pool)
     .await
@@ -443,18 +449,18 @@ pub async fn known_files(pool: &SqlitePool, library_id: i64) -> sqlx::Result<Vec
 }
 
 pub async fn files_for_item(pool: &SqlitePool, item_id: i64) -> sqlx::Result<Vec<MediaFile>> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {FILE_COLUMNS} FROM media_files WHERE item_id = ? ORDER BY height DESC, size DESC"
-    ))
+    )))
     .bind(item_id)
     .fetch_all(pool)
     .await
 }
 
 pub async fn get_file(pool: &SqlitePool, id: i64) -> sqlx::Result<MediaFile> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {FILE_COLUMNS} FROM media_files WHERE id = ?"
-    ))
+    )))
     .bind(id)
     .fetch_one(pool)
     .await

@@ -11,6 +11,16 @@ follow [Semantic Versioning](https://semver.org/).
 - CI on Linux, macOS and Windows; release builds for five platforms and a
   Docker image published on version tags.
 
+### Changed
+
+- Minimum supported Rust is now 1.94.
+
+### Security
+
+- Updated SQLite (via sqlx 0.9) for CVE-2026-119375 / RUSTSEC-2026-0459,
+  and `ctutils` for RUSTSEC-2026-0385 (timing side channel in a dependency
+  of the password hashing).
+
 ## [0.1.0]
 
 First version.

@@ -5,7 +5,7 @@ about a larger change before writing it.
 
 ## Setup
 
-You need Rust 1.85+, Node.js 20.19+ and ffmpeg. Then:
+You need Rust 1.94+, Node.js 20.19+ and ffmpeg. Then:
 
 ```bash
 cd web && npm install && npm run build && cd ..

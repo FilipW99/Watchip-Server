@@ -100,19 +100,19 @@ pub fn decide(
         }
     }
 
-    if let (Some(max), Some(width)) = (caps.max_width, file.width) {
-        if width > max {
-            reasons.push(format!(
-                "width {width} is above the client's limit of {max}"
-            ));
-        }
+    if let (Some(max), Some(width)) = (caps.max_width, file.width)
+        && width > max
+    {
+        reasons.push(format!(
+            "width {width} is above the client's limit of {max}"
+        ));
     }
-    if let (Some(max), Some(height)) = (caps.max_height, file.height) {
-        if height > max {
-            reasons.push(format!(
-                "height {height} is above the client's limit of {max}"
-            ));
-        }
+    if let (Some(max), Some(height)) = (caps.max_height, file.height)
+        && height > max
+    {
+        reasons.push(format!(
+            "height {height} is above the client's limit of {max}"
+        ));
     }
 
     Decision {

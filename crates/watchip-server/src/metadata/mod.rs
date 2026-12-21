@@ -79,10 +79,10 @@ pub async fn refresh_library(state: &AppState, library_id: i64) -> anyhow::Resul
 
     // New seasons or episodes of shows that were already matched.
     for show in items::shows_with_pending_children(&state.db, library_id).await? {
-        if let Some(tmdb_id) = show.tmdb_id {
-            if let Err(err) = update_seasons(state, &tmdb, &show, tmdb_id).await {
-                tracing::warn!("updating seasons of {:?} failed: {err:#}", show.title);
-            }
+        if let Some(tmdb_id) = show.tmdb_id
+            && let Err(err) = update_seasons(state, &tmdb, &show, tmdb_id).await
+        {
+            tracing::warn!("updating seasons of {:?} failed: {err:#}", show.title);
         }
     }
     Ok(())

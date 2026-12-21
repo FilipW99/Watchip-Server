@@ -59,7 +59,7 @@ the `web` folder next to the binary and is found automatically.
 
 You need:
 
-- [Rust](https://rustup.rs) 1.85 or newer
+- [Rust](https://rustup.rs) 1.94 or newer
 - [Node.js](https://nodejs.org) 20.19+ (only to build the web client)
 - [ffmpeg](https://ffmpeg.org) with `ffprobe` (`brew install ffmpeg`,
   `apt install ffmpeg`, or a Windows build on `PATH`)

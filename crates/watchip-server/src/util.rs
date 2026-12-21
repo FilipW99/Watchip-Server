@@ -28,10 +28,10 @@ pub fn random_id(bytes: usize) -> String {
 pub fn sort_title(title: &str) -> String {
     let lower = title.trim().to_lowercase();
     for article in ["the ", "a ", "an "] {
-        if let Some(rest) = lower.strip_prefix(article) {
-            if !rest.is_empty() {
-                return rest.to_string();
-            }
+        if let Some(rest) = lower.strip_prefix(article)
+            && !rest.is_empty()
+        {
+            return rest.to_string();
         }
     }
     lower

@@ -74,11 +74,11 @@ jobs:
           done
 
   msrv:
-    name: Minimum supported Rust (1.85)
+    name: Minimum supported Rust (1.94)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.85
+      - uses: dtolnay/rust-toolchain@1.94
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets --locked
 
