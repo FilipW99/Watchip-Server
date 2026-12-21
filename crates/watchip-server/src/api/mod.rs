@@ -34,7 +34,9 @@ pub fn router(state: AppState) -> Router {
         .route("/libraries", get(libraries::list).post(libraries::create))
         .route(
             "/libraries/{id}",
-            get(libraries::get).patch(libraries::update).delete(libraries::delete),
+            get(libraries::get)
+                .patch(libraries::update)
+                .delete(libraries::delete),
         )
         .route("/libraries/{id}/scan", post(libraries::scan))
         .route("/libraries/{id}/items", get(libraries::items))
@@ -49,8 +51,14 @@ pub fn router(state: AppState) -> Router {
         .route("/items/{id}/play", post(playback::start))
         .route("/play/{session}", delete(playback::stop))
         .route("/play/{session}/stream", get(playback::stream))
-        .route("/play/{session}/hls/master.m3u8", get(playback::master_playlist))
-        .route("/play/{session}/hls/main.m3u8", get(playback::media_playlist))
+        .route(
+            "/play/{session}/hls/master.m3u8",
+            get(playback::master_playlist),
+        )
+        .route(
+            "/play/{session}/hls/main.m3u8",
+            get(playback::media_playlist),
+        )
         .route("/play/{session}/hls/{segment}", get(playback::segment))
         .route("/images/{size}/{file}", get(images::get))
         .fallback(|| async { ApiError::NotFound })

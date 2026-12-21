@@ -14,7 +14,13 @@ const MATCH_CONCURRENCY: usize = 4;
 
 /// The configured TMDB client, if an API key is set.
 pub async fn client(state: &AppState) -> anyhow::Result<Option<TmdbClient>> {
-    let key = match state.config.metadata.tmdb_api_key.clone().filter(|k| !k.trim().is_empty()) {
+    let key = match state
+        .config
+        .metadata
+        .tmdb_api_key
+        .clone()
+        .filter(|k| !k.trim().is_empty())
+    {
         Some(key) => Some(key),
         None => settings::get(&state.db, settings::TMDB_API_KEY).await?,
     };
@@ -176,7 +182,8 @@ async fn update_seasons(
         let Some(details) = tmdb.season(tmdb_id, number).await? else {
             items::set_metadata_status(&state.db, season.id, MetadataStatus::Unmatched).await?;
             for episode in &episodes {
-                items::set_metadata_status(&state.db, episode.id, MetadataStatus::Unmatched).await?;
+                items::set_metadata_status(&state.db, episode.id, MetadataStatus::Unmatched)
+                    .await?;
             }
             continue;
         };
@@ -189,7 +196,8 @@ async fn update_seasons(
             ..Default::default()
         };
         if season.metadata_status != MetadataStatus::Locked {
-            items::apply_metadata(&state.db, season.id, &season_meta, MetadataStatus::Matched).await?;
+            items::apply_metadata(&state.db, season.id, &season_meta, MetadataStatus::Matched)
+                .await?;
         }
         for episode in episodes {
             if episode.metadata_status == MetadataStatus::Locked {
@@ -211,10 +219,12 @@ async fn update_seasons(
                         still_path: e.still_path.clone(),
                         ..Default::default()
                     };
-                    items::apply_metadata(&state.db, episode.id, &meta, MetadataStatus::Matched).await?;
+                    items::apply_metadata(&state.db, episode.id, &meta, MetadataStatus::Matched)
+                        .await?;
                 }
                 None => {
-                    items::set_metadata_status(&state.db, episode.id, MetadataStatus::Unmatched).await?;
+                    items::set_metadata_status(&state.db, episode.id, MetadataStatus::Unmatched)
+                        .await?;
                 }
             }
         }
@@ -225,19 +235,26 @@ async fn update_seasons(
 /// Picks the search result whose year matches, else the first result.
 fn best_movie(results: &[tmdb::MovieResult], year: Option<i64>) -> Option<i64> {
     pick_by_year(
-        results.iter().map(|r| (r.id, year_of(r.release_date.as_deref()))),
+        results
+            .iter()
+            .map(|r| (r.id, year_of(r.release_date.as_deref()))),
         year,
     )
 }
 
 fn best_show(results: &[tmdb::TvResult], year: Option<i64>) -> Option<i64> {
     pick_by_year(
-        results.iter().map(|r| (r.id, year_of(r.first_air_date.as_deref()))),
+        results
+            .iter()
+            .map(|r| (r.id, year_of(r.first_air_date.as_deref()))),
         year,
     )
 }
 
-fn pick_by_year(candidates: impl Iterator<Item = (i64, Option<i64>)>, year: Option<i64>) -> Option<i64> {
+fn pick_by_year(
+    candidates: impl Iterator<Item = (i64, Option<i64>)>,
+    year: Option<i64>,
+) -> Option<i64> {
     let candidates: Vec<(i64, Option<i64>)> = candidates.collect();
     if let Some(year) = year {
         for tolerance in [0, 1] {
@@ -265,9 +282,18 @@ mod tests {
     #[test]
     fn prefers_results_from_the_right_year() {
         let candidates = vec![(1, Some(2019)), (2, Some(1982)), (3, Some(1983))];
-        assert_eq!(pick_by_year(candidates.clone().into_iter(), Some(1982)), Some(2));
-        assert_eq!(pick_by_year(candidates.clone().into_iter(), Some(1984)), Some(3));
-        assert_eq!(pick_by_year(candidates.clone().into_iter(), Some(2000)), Some(1));
+        assert_eq!(
+            pick_by_year(candidates.clone().into_iter(), Some(1982)),
+            Some(2)
+        );
+        assert_eq!(
+            pick_by_year(candidates.clone().into_iter(), Some(1984)),
+            Some(3)
+        );
+        assert_eq!(
+            pick_by_year(candidates.clone().into_iter(), Some(2000)),
+            Some(1)
+        );
         assert_eq!(pick_by_year(candidates.into_iter(), None), Some(1));
         assert_eq!(pick_by_year(std::iter::empty(), Some(1)), None);
     }

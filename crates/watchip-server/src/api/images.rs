@@ -22,10 +22,12 @@ pub async fn get(
     if !ALLOWED_SIZES.contains(&size.as_str()) || !valid_file_name(&file) {
         return Err(ApiError::NotFound);
     }
-    let path = images::cached_image(&state, &size, &file).await.map_err(|err| {
-        tracing::debug!("image {size}/{file} unavailable: {err:#}");
-        ApiError::NotFound
-    })?;
+    let path = images::cached_image(&state, &size, &file)
+        .await
+        .map_err(|err| {
+            tracing::debug!("image {size}/{file} unavailable: {err:#}");
+            ApiError::NotFound
+        })?;
     let mut response = ServeFile::new(path)
         .oneshot(request)
         .await

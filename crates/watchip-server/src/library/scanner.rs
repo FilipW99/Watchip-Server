@@ -130,8 +130,13 @@ pub async fn scan_library(state: &AppState, library_id: i64) -> anyhow::Result<S
 
     // Files that disappeared from folders we could read.
     for (path, file) in &known {
-        let under_available_root = available_roots.iter().any(|root| Path::new(path).starts_with(root));
-        let still_in_library = library.paths.iter().any(|root| Path::new(path).starts_with(root));
+        let under_available_root = available_roots
+            .iter()
+            .any(|root| Path::new(path).starts_with(root));
+        let still_in_library = library
+            .paths
+            .iter()
+            .any(|root| Path::new(path).starts_with(root));
         if !seen.contains(path) && (under_available_root || !still_in_library) {
             items::delete_file(&state.db, file.id).await?;
             report.files_removed += 1;
@@ -150,11 +155,14 @@ fn walk(root: &Path) -> Option<Vec<FoundFile>> {
         return None;
     }
     let mut files = Vec::new();
-    let walker = WalkDir::new(root).follow_links(true).into_iter().filter_entry(|entry| {
-        entry.depth() == 0
-            || !entry.file_type().is_dir()
-            || !parse::is_ignored_dir(&entry.file_name().to_string_lossy())
-    });
+    let walker = WalkDir::new(root)
+        .follow_links(true)
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !entry.file_type().is_dir()
+                || !parse::is_ignored_dir(&entry.file_name().to_string_lossy())
+        });
     for entry in walker {
         let entry = match entry {
             Ok(entry) => entry,
@@ -185,7 +193,11 @@ fn walk(root: &Path) -> Option<Vec<FoundFile>> {
 
 /// Finds or creates the item a file belongs to. `None` when the file name
 /// can't be understood (e.g. an episode without a number).
-async fn assign_item(state: &AppState, library: &Library, file: &FoundFile) -> anyhow::Result<Option<i64>> {
+async fn assign_item(
+    state: &AppState,
+    library: &Library,
+    file: &FoundFile,
+) -> anyhow::Result<Option<i64>> {
     match library.kind {
         LibraryKind::Movies => {
             let guess = guess_movie(&file.path, &file.root);

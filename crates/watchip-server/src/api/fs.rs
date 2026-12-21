@@ -54,7 +54,9 @@ pub async fn browse(
 fn list_dir(path: &Path) -> ApiResult<Listing> {
     let read = std::fs::read_dir(path).map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound => ApiError::NotFound,
-        std::io::ErrorKind::PermissionDenied => ApiError::bad_request("the server can't read that folder"),
+        std::io::ErrorKind::PermissionDenied => {
+            ApiError::bad_request("the server can't read that folder")
+        }
         _ => ApiError::Internal(err.into()),
     })?;
     let mut entries: Vec<Entry> = read

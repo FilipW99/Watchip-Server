@@ -82,7 +82,8 @@ pub fn decide(
     if let Some(codec) = file.video_codec.as_deref() {
         if !ClientCapabilities::has(&caps.video_codecs, codec) {
             reasons.push(format!("video codec {codec} isn't supported"));
-        } else if codec == "h264" && is_high_bit_depth(file.pix_fmt.as_deref()) && !caps.h264_10bit {
+        } else if codec == "h264" && is_high_bit_depth(file.pix_fmt.as_deref()) && !caps.h264_10bit
+        {
             reasons.push("10-bit H.264 isn't supported".to_string());
         }
     }
@@ -101,12 +102,16 @@ pub fn decide(
 
     if let (Some(max), Some(width)) = (caps.max_width, file.width) {
         if width > max {
-            reasons.push(format!("width {width} is above the client's limit of {max}"));
+            reasons.push(format!(
+                "width {width} is above the client's limit of {max}"
+            ));
         }
     }
     if let (Some(max), Some(height)) = (caps.max_height, file.height) {
         if height > max {
-            reasons.push(format!("height {height} is above the client's limit of {max}"));
+            reasons.push(format!(
+                "height {height} is above the client's limit of {max}"
+            ));
         }
     }
 
@@ -183,9 +188,19 @@ mod tests {
     #[test]
     fn direct_plays_compatible_files() {
         let a = audio(1, "aac");
-        let d = decide(&file("mp4", "h264", "yuv420p"), &browser(), Some(&a), Some(&a));
+        let d = decide(
+            &file("mp4", "h264", "yuv420p"),
+            &browser(),
+            Some(&a),
+            Some(&a),
+        );
         assert_eq!(d.method, PlayMethod::Direct, "{:?}", d.reasons);
-        let d = decide(&file("mov", "h264", "yuv420p"), &browser(), Some(&a), Some(&a));
+        let d = decide(
+            &file("mov", "h264", "yuv420p"),
+            &browser(),
+            Some(&a),
+            Some(&a),
+        );
         assert_eq!(d.method, PlayMethod::Direct);
     }
 
@@ -194,19 +209,43 @@ mod tests {
         let aac = audio(1, "aac");
         let ac3 = audio(1, "ac3");
         assert_eq!(
-            decide(&file("mkv", "h264", "yuv420p"), &browser(), Some(&aac), Some(&aac)).method,
+            decide(
+                &file("mkv", "h264", "yuv420p"),
+                &browser(),
+                Some(&aac),
+                Some(&aac)
+            )
+            .method,
             PlayMethod::Hls
         );
         assert_eq!(
-            decide(&file("mp4", "hevc", "yuv420p"), &browser(), Some(&aac), Some(&aac)).method,
+            decide(
+                &file("mp4", "hevc", "yuv420p"),
+                &browser(),
+                Some(&aac),
+                Some(&aac)
+            )
+            .method,
             PlayMethod::Hls
         );
         assert_eq!(
-            decide(&file("mp4", "h264", "yuv420p"), &browser(), Some(&ac3), Some(&ac3)).method,
+            decide(
+                &file("mp4", "h264", "yuv420p"),
+                &browser(),
+                Some(&ac3),
+                Some(&ac3)
+            )
+            .method,
             PlayMethod::Hls
         );
         assert_eq!(
-            decide(&file("mp4", "h264", "yuv420p10le"), &browser(), Some(&aac), Some(&aac)).method,
+            decide(
+                &file("mp4", "h264", "yuv420p10le"),
+                &browser(),
+                Some(&aac),
+                Some(&aac)
+            )
+            .method,
             PlayMethod::Hls
         );
     }
@@ -215,7 +254,12 @@ mod tests {
     fn transcodes_for_non_default_audio() {
         let first = audio(1, "aac");
         let second = audio(2, "aac");
-        let d = decide(&file("mp4", "h264", "yuv420p"), &browser(), Some(&second), Some(&first));
+        let d = decide(
+            &file("mp4", "h264", "yuv420p"),
+            &browser(),
+            Some(&second),
+            Some(&first),
+        );
         assert_eq!(d.method, PlayMethod::Hls);
     }
 
@@ -224,9 +268,15 @@ mod tests {
         let mut unprobed = file("mp4", "h264", "yuv420p");
         unprobed.probed_at = None;
         unprobed.video_codec = None;
-        assert_eq!(decide(&unprobed, &browser(), None, None).method, PlayMethod::Direct);
+        assert_eq!(
+            decide(&unprobed, &browser(), None, None).method,
+            PlayMethod::Direct
+        );
         unprobed.container = Some("mkv".into());
-        assert_eq!(decide(&unprobed, &browser(), None, None).method, PlayMethod::Hls);
+        assert_eq!(
+            decide(&unprobed, &browser(), None, None).method,
+            PlayMethod::Hls
+        );
     }
 
     #[test]

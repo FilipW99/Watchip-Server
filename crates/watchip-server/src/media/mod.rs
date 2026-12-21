@@ -23,7 +23,9 @@ pub fn ffmpeg_file_arg(path: &Path) -> OsString {
 /// its handle is dropped.
 pub fn background_command(program: &Path) -> Command {
     let mut command = Command::new(program);
-    command.kill_on_drop(true).stdin(std::process::Stdio::null());
+    command
+        .kill_on_drop(true)
+        .stdin(std::process::Stdio::null());
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;

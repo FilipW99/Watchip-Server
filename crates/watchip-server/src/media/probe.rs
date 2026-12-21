@@ -92,7 +92,15 @@ struct Tags {
 pub async fn probe(ffprobe: &Path, file: &Path) -> anyhow::Result<FileInfo> {
     let mut command = background_command(ffprobe);
     command
-        .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-i"])
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+            "-i",
+        ])
         .arg(ffmpeg_file_arg(file))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -116,7 +124,10 @@ fn to_file_info(probe: ProbeOutput, file: &Path) -> FileInfo {
         .filter(|s| s.disposition.attached_pic == 0)
         .map(|s| StreamInfo {
             index: s.index,
-            kind: s.codec_type.clone().unwrap_or_else(|| "unknown".to_string()),
+            kind: s
+                .codec_type
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string()),
             codec: s.codec_name.clone(),
             profile: s.profile.clone(),
             language: s.tags.language.clone().filter(|l| l != "und"),
@@ -243,8 +254,14 @@ mod tests {
     fn normalizes_containers() {
         let mp4 = Path::new("a.mp4");
         assert_eq!(normalize_container("mov,mp4,m4a,3gp,3g2,mj2", mp4), "mp4");
-        assert_eq!(normalize_container("mov,mp4,m4a,3gp,3g2,mj2", Path::new("a.mov")), "mov");
-        assert_eq!(normalize_container("matroska,webm", Path::new("a.webm")), "webm");
+        assert_eq!(
+            normalize_container("mov,mp4,m4a,3gp,3g2,mj2", Path::new("a.mov")),
+            "mov"
+        );
+        assert_eq!(
+            normalize_container("matroska,webm", Path::new("a.webm")),
+            "webm"
+        );
         assert_eq!(normalize_container("mpegts", Path::new("a.ts")), "ts");
         assert_eq!(normalize_container("avi", Path::new("a.avi")), "avi");
     }

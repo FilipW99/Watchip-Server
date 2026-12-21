@@ -27,7 +27,10 @@ pub async fn create(
     Json(body): Json<NewUser>,
 ) -> ApiResult<Json<User>> {
     validate_credentials(&body.username, &body.password)?;
-    if users::find_with_hash(&state.db, body.username.trim()).await?.is_some() {
+    if users::find_with_hash(&state.db, body.username.trim())
+        .await?
+        .is_some()
+    {
         return Err(ApiError::Conflict("that username is taken".into()));
     }
     let hash = hash_password(body.password).await?;

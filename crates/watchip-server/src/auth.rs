@@ -33,7 +33,11 @@ pub async fn hash_password(password: String) -> anyhow::Result<String> {
 pub async fn verify_password(password: String, hash: String) -> bool {
     tokio::task::spawn_blocking(move || {
         PasswordHash::new(&hash)
-            .map(|parsed| Argon2::default().verify_password(password.as_bytes(), &parsed).is_ok())
+            .map(|parsed| {
+                Argon2::default()
+                    .verify_password(password.as_bytes(), &parsed)
+                    .is_ok()
+            })
             .unwrap_or(false)
     })
     .await
@@ -57,7 +61,9 @@ pub fn validate_credentials(username: &str, password: &str) -> Result<(), ApiErr
         return Err(ApiError::bad_request("username must be 1 to 64 characters"));
     }
     if username.chars().any(|c| c.is_control()) {
-        return Err(ApiError::bad_request("username contains invalid characters"));
+        return Err(ApiError::bad_request(
+            "username contains invalid characters",
+        ));
     }
     if password.chars().count() < MIN_PASSWORD_LEN {
         return Err(ApiError::bad_request(format!(
@@ -90,7 +96,10 @@ fn bearer_token(parts: &Parts) -> Option<&str> {
 impl FromRequestParts<AppState> for AuthUser {
     type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         let token = bearer_token(parts).ok_or(ApiError::Unauthorized)?;
         let token_hash = hash_token(token);
         let user = users::user_for_session(&state.db, &token_hash)
@@ -103,7 +112,10 @@ impl FromRequestParts<AppState> for AuthUser {
 impl FromRequestParts<AppState> for AdminUser {
     type Rejection = ApiError;
 
-    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
         let auth = AuthUser::from_request_parts(parts, state).await?;
         if !auth.user.is_admin {
             return Err(ApiError::Forbidden);

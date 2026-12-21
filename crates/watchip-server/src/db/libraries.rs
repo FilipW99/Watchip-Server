@@ -51,10 +51,11 @@ pub async fn get(pool: &SqlitePool, id: i64) -> sqlx::Result<Library> {
     .bind(id)
     .fetch_one(pool)
     .await?;
-    library.paths = sqlx::query_scalar("SELECT path FROM library_paths WHERE library_id = ? ORDER BY path")
-        .bind(id)
-        .fetch_all(pool)
-        .await?;
+    library.paths =
+        sqlx::query_scalar("SELECT path FROM library_paths WHERE library_id = ? ORDER BY path")
+            .bind(id)
+            .fetch_all(pool)
+            .await?;
     Ok(library)
 }
 

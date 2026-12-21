@@ -56,17 +56,70 @@ const IGNORED_SUFFIXES: &[&str] = &[
 
 /// Release tags that end the title part of a scene-style name.
 const JUNK_TOKENS: &[&str] = &[
-    "2160p", "1080p", "1080i", "720p", "576p", "480p", "4k", "uhd", "bluray", "blu-ray", "bdrip",
-    "brrip", "bdremux", "remux", "webrip", "web-dl", "webdl", "web", "hdtv", "hdrip", "dvdrip",
-    "dvd", "dvdscr", "x264", "x265", "h264", "h265", "h.264", "h.265", "hevc", "avc", "xvid",
-    "divx", "hdr", "hdr10", "hdr10+", "dv", "dovi", "sdr", "10bit", "8bit", "proper", "repack",
-    "extended", "unrated", "uncut", "remastered", "imax", "dts", "dts-hd", "ac3", "eac3", "aac",
-    "atmos", "truehd", "ddp5", "dd5", "multi", "subbed", "dubbed",
+    "2160p",
+    "1080p",
+    "1080i",
+    "720p",
+    "576p",
+    "480p",
+    "4k",
+    "uhd",
+    "bluray",
+    "blu-ray",
+    "bdrip",
+    "brrip",
+    "bdremux",
+    "remux",
+    "webrip",
+    "web-dl",
+    "webdl",
+    "web",
+    "hdtv",
+    "hdrip",
+    "dvdrip",
+    "dvd",
+    "dvdscr",
+    "x264",
+    "x265",
+    "h264",
+    "h265",
+    "h.264",
+    "h.265",
+    "hevc",
+    "avc",
+    "xvid",
+    "divx",
+    "hdr",
+    "hdr10",
+    "hdr10+",
+    "dv",
+    "dovi",
+    "sdr",
+    "10bit",
+    "8bit",
+    "proper",
+    "repack",
+    "extended",
+    "unrated",
+    "uncut",
+    "remastered",
+    "imax",
+    "dts",
+    "dts-hd",
+    "ac3",
+    "eac3",
+    "aac",
+    "atmos",
+    "truehd",
+    "ddp5",
+    "dd5",
+    "multi",
+    "subbed",
+    "dubbed",
 ];
 
-static TMDB_TAG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)[\[{(]\s*tmdb(?:id)?\s*[-=:]\s*(\d+)\s*[\]})]").unwrap()
-});
+static TMDB_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)[\[{(]\s*tmdb(?:id)?\s*[-=:]\s*(\d+)\s*[\]})]").unwrap());
 static OTHER_ID_TAG: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)[\[{(]\s*(?:imdb|tvdb)(?:id)?\s*[-=:]\s*\w+\s*[\]})]").unwrap()
 });
@@ -77,9 +130,8 @@ static SXXEYY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[^a-z0-9])s(\d{1,3})[\s._-]*e(\d{1,4})(?:[\s._]*(?:-[\s._]*e?|e)(\d{1,3}))?(?:$|[^0-9])")
         .unwrap()
 });
-static NXNN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(?:^|[^0-9a-z])(\d{1,2})x(\d{2,3})(?:$|[^0-9])").unwrap()
-});
+static NXNN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:^|[^0-9a-z])(\d{1,2})x(\d{2,3})(?:$|[^0-9])").unwrap());
 static EPISODE_ONLY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[\s._-])(?:e|ep|episode)[\s._-]?(\d{1,4})(?:$|[^0-9])").unwrap()
 });
@@ -107,7 +159,9 @@ pub fn is_ignored_file(path: &Path) -> bool {
     let lower = stem.to_lowercase();
     stem.starts_with('.')
         || lower == "sample"
-        || IGNORED_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
+        || IGNORED_SUFFIXES
+            .iter()
+            .any(|suffix| lower.ends_with(suffix))
 }
 
 /// The result of cleaning up a file or folder name.
@@ -234,7 +288,10 @@ impl MovieGuess {
 /// Guesses a movie's title from its file name, or its folder's name when the
 /// folder is better named.
 pub fn guess_movie(path: &Path, root: &Path) -> MovieGuess {
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or_default();
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
     let from_file = clean_name(stem);
     let dirs = relative_dirs(path, root);
     let from_dir = dirs.last().map(|dir| clean_name(dir));
@@ -282,7 +339,10 @@ pub fn guess_episode(path: &Path, root: &Path) -> Option<EpisodeGuess> {
     let stem = path.file_stem().and_then(|s| s.to_str())?;
     let dirs = relative_dirs(path, root);
 
-    let season_from_dir = dirs.iter().rev().find_map(|dir| season_number_from_dir(dir));
+    let season_from_dir = dirs
+        .iter()
+        .rev()
+        .find_map(|dir| season_number_from_dir(dir));
 
     let (season, episode, episode_end, rest, before) = if let Some(c) = SXXEYY.captures(stem) {
         let whole = c.get(0)?;
@@ -292,12 +352,24 @@ pub fn guess_episode(path: &Path, root: &Path) -> Option<EpisodeGuess> {
             .get(3)
             .and_then(|m| m.as_str().parse::<i64>().ok())
             .filter(|end| *end > episode && *end <= episode + 20);
-        (season, episode, end, &stem[whole.end()..], &stem[..whole.start()])
+        (
+            season,
+            episode,
+            end,
+            &stem[whole.end()..],
+            &stem[..whole.start()],
+        )
     } else if let Some(c) = NXNN.captures(stem) {
         let whole = c.get(0)?;
         let season: i64 = c.get(1)?.as_str().parse().ok()?;
         let episode: i64 = c.get(2)?.as_str().parse().ok()?;
-        (season, episode, None, &stem[whole.end()..], &stem[..whole.start()])
+        (
+            season,
+            episode,
+            None,
+            &stem[whole.end()..],
+            &stem[..whole.start()],
+        )
     } else if let Some(c) = EPISODE_ONLY.captures(stem) {
         let whole = c.get(0)?;
         let episode: i64 = c.get(1)?.as_str().parse().ok()?;
@@ -393,7 +465,10 @@ mod tests {
 
     #[test]
     fn cleans_plex_style_names() {
-        assert_eq!(name("Blade Runner (1982)"), ("Blade Runner".into(), Some(1982)));
+        assert_eq!(
+            name("Blade Runner (1982)"),
+            ("Blade Runner".into(), Some(1982))
+        );
         assert_eq!(name("Alien [1979]"), ("Alien".into(), Some(1979)));
         assert_eq!(name("Mr. Robot (2015)"), ("Mr. Robot".into(), Some(2015)));
     }
@@ -404,7 +479,10 @@ mod tests {
             name("The.Matrix.1999.1080p.BluRay.x264-GROUP"),
             ("The Matrix".into(), Some(1999))
         );
-        assert_eq!(name("Inception_2010_720p"), ("Inception".into(), Some(2010)));
+        assert_eq!(
+            name("Inception_2010_720p"),
+            ("Inception".into(), Some(2010))
+        );
         assert_eq!(name("Heat 1080p BluRay"), ("Heat".into(), None));
     }
 
@@ -456,7 +534,10 @@ mod tests {
             Path::new("/media/movies/misc/The.Thing.1982.720p.mkv"),
             root,
         );
-        assert_eq!((guess.title.as_str(), guess.year), ("The Thing", Some(1982)));
+        assert_eq!(
+            (guess.title.as_str(), guess.year),
+            ("The Thing", Some(1982))
+        );
     }
 
     #[test]
@@ -485,16 +566,14 @@ mod tests {
     #[test]
     fn parses_scene_episode_names() {
         let root = Path::new("/tv");
-        let guess = guess_episode(
-            Path::new("/tv/The.Office.US.S03E10.720p.WEB-DL.mkv"),
-            root,
-        )
-        .unwrap();
+        let guess =
+            guess_episode(Path::new("/tv/The.Office.US.S03E10.720p.WEB-DL.mkv"), root).unwrap();
         assert_eq!(guess.show_title, "The Office US");
         assert_eq!((guess.season, guess.episode), (3, 10));
         assert_eq!(guess.title, None);
 
-        let guess = guess_episode(Path::new("/tv/Lost/Lost - 2x05 - ...And Found.avi"), root).unwrap();
+        let guess =
+            guess_episode(Path::new("/tv/Lost/Lost - 2x05 - ...And Found.avi"), root).unwrap();
         assert_eq!((guess.season, guess.episode), (2, 5));
         assert_eq!(guess.title.as_deref(), Some("And Found"));
     }
@@ -502,18 +581,24 @@ mod tests {
     #[test]
     fn parses_multi_episode_files() {
         let root = Path::new("/tv");
-        let guess = guess_episode(Path::new("/tv/Show/Season 1/Show S01E01-E02.mkv"), root).unwrap();
+        let guess =
+            guess_episode(Path::new("/tv/Show/Season 1/Show S01E01-E02.mkv"), root).unwrap();
         assert_eq!((guess.episode, guess.episode_end), (1, Some(2)));
     }
 
     #[test]
     fn uses_season_folder_for_bare_episode_numbers() {
         let root = Path::new("/tv");
-        let guess = guess_episode(Path::new("/tv/Planet Earth/Season 2/Episode 04.mkv"), root).unwrap();
+        let guess =
+            guess_episode(Path::new("/tv/Planet Earth/Season 2/Episode 04.mkv"), root).unwrap();
         assert_eq!(guess.show_title, "Planet Earth");
         assert_eq!((guess.season, guess.episode), (2, 4));
 
-        let guess = guess_episode(Path::new("/tv/Doctor Who/Specials/Doctor Who S00E03.mkv"), root).unwrap();
+        let guess = guess_episode(
+            Path::new("/tv/Doctor Who/Specials/Doctor Who S00E03.mkv"),
+            root,
+        )
+        .unwrap();
         assert_eq!(guess.season, 0);
     }
 

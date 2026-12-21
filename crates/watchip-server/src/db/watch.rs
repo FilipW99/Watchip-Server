@@ -90,7 +90,12 @@ pub async fn report_progress(
 
 /// Marks an item (and, for shows and seasons, every episode below it) as
 /// watched or unwatched.
-pub async fn set_watched(pool: &SqlitePool, user_id: i64, item_id: i64, watched: bool) -> sqlx::Result<()> {
+pub async fn set_watched(
+    pool: &SqlitePool,
+    user_id: i64,
+    item_id: i64,
+    watched: bool,
+) -> sqlx::Result<()> {
     let now = now();
     sqlx::query(
         "WITH RECURSIVE tree(id) AS (
@@ -117,7 +122,11 @@ pub async fn set_watched(pool: &SqlitePool, user_id: i64, item_id: i64, watched:
 }
 
 /// Items with resumable progress, most recent first.
-pub async fn continue_watching(pool: &SqlitePool, user_id: i64, limit: i64) -> sqlx::Result<Vec<i64>> {
+pub async fn continue_watching(
+    pool: &SqlitePool,
+    user_id: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<i64>> {
     sqlx::query_scalar(
         "SELECT w.item_id FROM watch_state w JOIN items i ON i.id = w.item_id
          WHERE w.user_id = ? AND w.watched = 0 AND w.position_secs > 0

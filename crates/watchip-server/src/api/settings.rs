@@ -60,7 +60,9 @@ pub async fn update(
         let language = language.trim();
         let valid = language.len() <= 10
             && !language.is_empty()
-            && language.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            && language
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-');
         if !valid {
             return Err(ApiError::bad_request("language should look like en-US"));
         }

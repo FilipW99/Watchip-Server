@@ -70,8 +70,8 @@ impl TranscodePlan {
         let height = self.output_size().map(|(_, h)| h).unwrap_or(1080);
         let by_resolution = match height {
             ..=480 => 2_000,
-            ..=720 => 4_000,
-            ..=1080 => 8_000,
+            481..=720 => 4_000,
+            721..=1080 => 8_000,
             _ => 16_000,
         };
         by_resolution.min(self.max_video_bitrate_kbps)
@@ -119,21 +119,36 @@ impl TranscodePlan {
                 args.extend(rate("-b:v", kbps));
                 args.extend(rate("-maxrate", kbps));
                 args.extend(rate("-bufsize", kbps * 2));
-                args.extend(["-profile:v".into(), "high".into(), "-allow_sw".into(), "1".into()]);
+                args.extend([
+                    "-profile:v".into(),
+                    "high".into(),
+                    "-allow_sw".into(),
+                    "1".into(),
+                ]);
             }
             "h264_nvenc" => {
                 args.extend(["-preset".into(), "p4".into(), "-rc".into(), "vbr".into()]);
                 args.extend(rate("-b:v", kbps));
                 args.extend(rate("-maxrate", kbps));
                 args.extend(rate("-bufsize", kbps * 2));
-                args.extend(["-profile:v".into(), "high".into(), "-forced-idr".into(), "1".into()]);
+                args.extend([
+                    "-profile:v".into(),
+                    "high".into(),
+                    "-forced-idr".into(),
+                    "1".into(),
+                ]);
             }
             "h264_qsv" => {
                 args.extend(["-preset".into(), "medium".into()]);
                 args.extend(rate("-b:v", kbps));
                 args.extend(rate("-maxrate", kbps));
                 args.extend(rate("-bufsize", kbps * 2));
-                args.extend(["-profile:v".into(), "high".into(), "-forced_idr".into(), "1".into()]);
+                args.extend([
+                    "-profile:v".into(),
+                    "high".into(),
+                    "-forced_idr".into(),
+                    "1".into(),
+                ]);
             }
             _ => {
                 args.extend(rate("-b:v", kbps));
@@ -240,7 +255,11 @@ pub fn media_playlist(duration: f64, segment_secs: u32) -> String {
     );
     for i in 0..count {
         let start = i as f64 * seg;
-        let length = if i + 1 == count { duration - start } else { seg };
+        let length = if i + 1 == count {
+            duration - start
+        } else {
+            seg
+        };
         let _ = write!(out, "#EXTINF:{length:.6},\n{i}.ts\n");
     }
     out.push_str("#EXT-X-ENDLIST\n");
@@ -283,7 +302,13 @@ pub struct HlsStream {
 }
 
 impl HlsStream {
-    pub fn new(dir: PathBuf, input: PathBuf, plan: TranscodePlan, duration: f64, ffmpeg: PathBuf) -> Self {
+    pub fn new(
+        dir: PathBuf,
+        input: PathBuf,
+        plan: TranscodePlan,
+        duration: f64,
+        ffmpeg: PathBuf,
+    ) -> Self {
         let total_segments = segment_count(duration, plan.segment_secs);
         Self {
             dir,
@@ -535,7 +560,13 @@ mod tests {
         assert!(joined.contains("-force_key_frames expr:gte(t,n_forced*6)"));
         assert!(joined.contains("-output_ts_offset 60"));
         assert!(joined.contains("-start_number 10"));
-        assert!(joined.ends_with("/t/abc/%d.ts /t/abc/ffmpeg.m3u8"));
+        let out = Path::new("/t/abc");
+        let expected_end = format!(
+            "{} {}",
+            out.join("%d.ts").display(),
+            out.join("ffmpeg.m3u8").display()
+        );
+        assert!(joined.ends_with(&expected_end), "{joined}");
     }
 
     #[test]

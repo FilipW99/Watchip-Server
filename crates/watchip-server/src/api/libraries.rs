@@ -27,7 +27,10 @@ fn view(state: &AppState, library: Library) -> LibraryView {
     LibraryView { library, task }
 }
 
-pub async fn list(State(state): State<AppState>, _auth: AuthUser) -> ApiResult<Json<Vec<LibraryView>>> {
+pub async fn list(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+) -> ApiResult<Json<Vec<LibraryView>>> {
     let list = libraries::list(&state.db).await?;
     Ok(Json(list.into_iter().map(|l| view(&state, l)).collect()))
 }
@@ -57,10 +60,14 @@ fn clean_paths(paths: &[String]) -> ApiResult<Vec<String>> {
         }
         let path = FsPath::new(trimmed);
         if !path.is_absolute() {
-            return Err(ApiError::bad_request(format!("{trimmed} is not an absolute path")));
+            return Err(ApiError::bad_request(format!(
+                "{trimmed} is not an absolute path"
+            )));
         }
         if !path.is_dir() {
-            return Err(ApiError::bad_request(format!("{trimmed} is not a folder the server can read")));
+            return Err(ApiError::bad_request(format!(
+                "{trimmed} is not a folder the server can read"
+            )));
         }
         // Store the canonical form so files are matched consistently. dunce
         // avoids Windows' \\?\ prefix, which ffmpeg doesn't understand.
@@ -80,7 +87,9 @@ fn clean_paths(paths: &[String]) -> ApiResult<Vec<String>> {
 fn clean_name(name: &str) -> ApiResult<String> {
     let name = name.trim();
     if name.is_empty() || name.len() > 100 {
-        return Err(ApiError::bad_request("library name must be 1 to 100 characters"));
+        return Err(ApiError::bad_request(
+            "library name must be 1 to 100 characters",
+        ));
     }
     Ok(name.to_string())
 }

@@ -75,7 +75,9 @@ pub async fn detect(config: &TranscodeConfig) -> Option<FfmpegInfo> {
 fn choose_encoder(requested: &str, available: &BTreeSet<String>) -> String {
     if requested != "auto" {
         if !available.contains(requested) {
-            tracing::warn!("configured video encoder {requested} isn't available in this ffmpeg build");
+            tracing::warn!(
+                "configured video encoder {requested} isn't available in this ffmpeg build"
+            );
         }
         return requested.to_string();
     }
@@ -100,7 +102,7 @@ fn parse_encoders(output: &str) -> BTreeSet<String> {
             (flags.len() == 6
                 && flags.chars().all(|c| c.is_ascii_alphabetic() || c == '.')
                 && is_name(name))
-                .then(|| name.to_string())
+            .then(|| name.to_string())
         })
         .collect()
 }
@@ -116,14 +118,17 @@ fn parse_filters(output: &str) -> BTreeSet<String> {
             let name = parts.next()?;
             let io = parts.next()?;
             let flags_ok = (2..=3).contains(&flags.len())
-                && flags.chars().all(|c| matches!(c, 'T' | 'S' | 'C' | 'A' | '.' | '|'));
+                && flags
+                    .chars()
+                    .all(|c| matches!(c, 'T' | 'S' | 'C' | 'A' | '.' | '|'));
             (flags_ok && io.contains("->") && is_name(name)).then(|| name.to_string())
         })
         .collect()
 }
 
 fn is_name(text: &str) -> bool {
-    text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    text.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 fn find_binary(name: &str) -> Option<PathBuf> {

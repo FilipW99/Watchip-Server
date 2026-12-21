@@ -139,8 +139,14 @@ async fn full_flow() {
     let shows = media.path().join("Shows");
     write_file(&movies.join("Heat (1995)/Heat (1995).mp4"), 4096);
     write_file(&movies.join("Heat (1995)/Heat (1995)-trailer.mp4"), 10);
-    write_file(&shows.join("Severance (2022)/Season 01/Severance - S01E01.mkv"), 100);
-    write_file(&shows.join("Severance (2022)/Season 01/Severance - S01E02.mkv"), 100);
+    write_file(
+        &shows.join("Severance (2022)/Season 01/Severance - S01E01.mkv"),
+        100,
+    );
+    write_file(
+        &shows.join("Severance (2022)/Season 01/Severance - S01E02.mkv"),
+        100,
+    );
 
     let mut config = Config::default();
     config.server.data_dir = Some(data.path().to_path_buf());
@@ -160,10 +166,15 @@ async fn full_flow() {
 
     // First run: setup is required and creates an admin.
     assert_eq!(client.get("/api/server").await["setup_required"], true);
-    let (status, _) = client.call(reqwest::Method::GET, "/api/libraries", None).await;
+    let (status, _) = client
+        .call(reqwest::Method::GET, "/api/libraries", None)
+        .await;
     assert_eq!(status, 401);
     let login = client
-        .post("/api/setup", json!({"username": "filip", "password": "secret123"}))
+        .post(
+            "/api/setup",
+            json!({"username": "filip", "password": "secret123"}),
+        )
         .await;
     assert_eq!(login["user"]["is_admin"], true);
     client.token = Some(login["token"].as_str().unwrap().to_string());
@@ -194,7 +205,9 @@ async fn full_flow() {
     wait_for_scan(&client, movie_lib_id).await;
     wait_for_scan(&client, show_lib_id).await;
 
-    let page = client.get(&format!("/api/libraries/{movie_lib_id}/items")).await;
+    let page = client
+        .get(&format!("/api/libraries/{movie_lib_id}/items"))
+        .await;
     assert_eq!(page["total"], 1, "the trailer is ignored: {page}");
     let movie = &page["items"][0];
     assert_eq!(movie["title"], "Heat");
@@ -203,7 +216,9 @@ async fn full_flow() {
     assert_eq!(movie["metadata_status"], "matched");
     let movie_id = movie["id"].as_i64().unwrap();
 
-    let page = client.get(&format!("/api/libraries/{show_lib_id}/items")).await;
+    let page = client
+        .get(&format!("/api/libraries/{show_lib_id}/items"))
+        .await;
     let show = &page["items"][0];
     assert_eq!(show["title"], "Severance");
     assert_eq!(show["episodes"]["total"], 2);
@@ -231,7 +246,10 @@ async fn full_flow() {
         .await;
     let home = client.get("/api/home").await;
     assert_eq!(home["continue_watching"][0]["id"], episode1);
-    assert_eq!(home["continue_watching"][0]["watch"]["position_secs"], 600.0);
+    assert_eq!(
+        home["continue_watching"][0]["watch"]["position_secs"],
+        600.0
+    );
 
     let watched = client
         .post(
@@ -241,7 +259,10 @@ async fn full_flow() {
         .await;
     assert_eq!(watched["watched"], true);
     let home = client.get("/api/home").await;
-    assert_eq!(home["continue_watching"][0]["id"], episode2, "next up: {home}");
+    assert_eq!(
+        home["continue_watching"][0]["id"], episode2,
+        "next up: {home}"
+    );
     let detail = client.get(&format!("/api/items/{show_id}")).await;
     assert_eq!(detail["on_deck"]["id"], episode2);
 
@@ -279,7 +300,10 @@ async fn full_flow() {
 
     // Regular users can browse but not manage.
     client
-        .post("/api/users", json!({"username": "guest", "password": "guestpass"}))
+        .post(
+            "/api/users",
+            json!({"username": "guest", "password": "guestpass"}),
+        )
         .await;
     let mut guest = Client {
         http: reqwest::Client::new(),
@@ -287,10 +311,16 @@ async fn full_flow() {
         token: None,
     };
     let login = guest
-        .post("/api/auth/login", json!({"username": "guest", "password": "guestpass"}))
+        .post(
+            "/api/auth/login",
+            json!({"username": "guest", "password": "guestpass"}),
+        )
         .await;
     guest.token = Some(login["token"].as_str().unwrap().to_string());
-    assert_eq!(guest.get("/api/libraries").await.as_array().unwrap().len(), 2);
+    assert_eq!(
+        guest.get("/api/libraries").await.as_array().unwrap().len(),
+        2
+    );
     let (status, _) = guest
         .call(
             reqwest::Method::POST,
@@ -300,7 +330,10 @@ async fn full_flow() {
         .await;
     assert_eq!(status, 403);
     let detail = guest.get(&format!("/api/items/{movie_id}")).await;
-    assert_eq!(detail["files"][0]["path"], "", "paths are hidden from non-admins");
+    assert_eq!(
+        detail["files"][0]["path"], "",
+        "paths are hidden from non-admins"
+    );
     assert_eq!(detail["files"][0]["file_name"], "Heat (1995).mp4");
 
     // Removing a file removes its item on the next scan.
@@ -309,11 +342,15 @@ async fn full_flow() {
         .post(&format!("/api/libraries/{show_lib_id}/scan"), json!({}))
         .await;
     wait_for_scan(&client, show_lib_id).await;
-    let page = client.get(&format!("/api/libraries/{show_lib_id}/items")).await;
+    let page = client
+        .get(&format!("/api/libraries/{show_lib_id}/items"))
+        .await;
     assert_eq!(page["items"][0]["episodes"]["total"], 1);
 
     // Logging out invalidates the token.
     client.post("/api/auth/logout", json!({})).await;
-    let (status, _) = client.call(reqwest::Method::GET, "/api/auth/me", None).await;
+    let (status, _) = client
+        .call(reqwest::Method::GET, "/api/auth/me", None)
+        .await;
     assert_eq!(status, 401);
 }

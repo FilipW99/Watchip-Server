@@ -25,10 +25,15 @@ pub struct LoginResponse {
 }
 
 /// Creates the first (admin) account. Only allowed while no users exist.
-pub async fn setup(State(state): State<AppState>, Json(body): Json<Credentials>) -> ApiResult<Json<LoginResponse>> {
+pub async fn setup(
+    State(state): State<AppState>,
+    Json(body): Json<Credentials>,
+) -> ApiResult<Json<LoginResponse>> {
     validate_credentials(&body.username, &body.password)?;
     if users::count(&state.db).await? > 0 {
-        return Err(ApiError::Conflict("setup has already been completed".into()));
+        return Err(ApiError::Conflict(
+            "setup has already been completed".into(),
+        ));
     }
     let hash = hash_password(body.password).await?;
     let user = users::create(&state.db, body.username.trim(), &hash, true).await?;
@@ -37,7 +42,10 @@ pub async fn setup(State(state): State<AppState>, Json(body): Json<Credentials>)
     Ok(Json(LoginResponse { token, user }))
 }
 
-pub async fn login(State(state): State<AppState>, Json(body): Json<Credentials>) -> ApiResult<Json<LoginResponse>> {
+pub async fn login(
+    State(state): State<AppState>,
+    Json(body): Json<Credentials>,
+) -> ApiResult<Json<LoginResponse>> {
     let found = users::find_with_hash(&state.db, body.username.trim()).await?;
     let verified = match found {
         Some(row) => verify_password(body.password, row.password_hash)
@@ -62,7 +70,10 @@ async fn start_session(state: &AppState, user_id: i64, device: Option<&str>) -> 
     Ok(token)
 }
 
-pub async fn logout(State(state): State<AppState>, auth: AuthUser) -> ApiResult<Json<serde_json::Value>> {
+pub async fn logout(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<Json<serde_json::Value>> {
     users::delete_session(&state.db, &auth.token_hash).await?;
     Ok(Json(serde_json::json!({ "ok": true })))
 }
@@ -70,4 +81,3 @@ pub async fn logout(State(state): State<AppState>, auth: AuthUser) -> ApiResult<
 pub async fn me(auth: AuthUser) -> Json<User> {
     Json(auth.user)
 }
-

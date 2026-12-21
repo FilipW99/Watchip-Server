@@ -59,7 +59,10 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         None => tracing::warn!("web client not found; build it with `npm run build` in web/"),
     }
 
-    playback::spawn_maintenance(state.playback.clone(), state.config.transcode.idle_timeout_secs);
+    playback::spawn_maintenance(
+        state.playback.clone(),
+        state.config.transcode.idle_timeout_secs,
+    );
     library::spawn_periodic_scans(&state);
 
     let listener = tokio::net::TcpListener::bind(bind)
@@ -81,7 +84,9 @@ async fn shutdown_signal() {
     };
     #[cfg(unix)]
     let terminate = async {
-        if let Ok(mut signal) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
             signal.recv().await;
         }
     };

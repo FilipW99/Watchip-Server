@@ -30,6 +30,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Surface formatting and lint problems as annotations on the commit or PR.
+      - name: Annotate problems
+        if: failure()
+        shell: bash
+        run: |
+          cargo fmt --all --check 2>&1 | grep '^Diff in' | head -20 | while IFS= read -r line; do
+            echo "::error title=Needs cargo fmt::$line"
+          done
+          cargo clippy --workspace --all-targets --locked --message-format=short -- -D warnings 2>&1 \
+            | grep -E '^[^ ]+:[0-9]+:[0-9]+: (error|warning)' | head -40 | while IFS= read -r line; do
+              echo "::error title=Clippy::$line"
+            done
 
   test:
     name: Test (${{ matrix.os }})
@@ -47,7 +59,19 @@ jobs:
       - name: Install ffmpeg
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
-      - run: cargo test --workspace --locked
+      - name: Run tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --locked 2>&1 | tee test-output.txt
+      # Surface failing assertions as annotations on the commit or PR.
+      - name: Annotate test failures
+        if: failure()
+        shell: bash
+        run: |
+          grep -A4 "panicked at" test-output.txt | grep -v '^--$' | head -40 | while IFS= read -r line; do
+            echo "::error title=Test failure (${{ matrix.os }})::$line"
+          done
 
   msrv:
     name: Minimum supported Rust (1.85)

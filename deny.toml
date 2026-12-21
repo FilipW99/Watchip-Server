@@ -9,6 +9,8 @@ all-features = false
 
 [licenses]
 confidence-threshold = 0.9
+# Some licences are allowed ahead of need; don't warn about those.
+unused-allowed-license = "allow"
 allow = [
     "MIT",
     "MIT-0",

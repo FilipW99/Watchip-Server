@@ -135,8 +135,15 @@ impl TmdbClient {
         }
     }
 
-    pub async fn search_movie(&self, query: &str, year: Option<i64>) -> Result<Vec<MovieResult>, TmdbError> {
-        let mut params = vec![("query", query.to_string()), ("include_adult", "false".into())];
+    pub async fn search_movie(
+        &self,
+        query: &str,
+        year: Option<i64>,
+    ) -> Result<Vec<MovieResult>, TmdbError> {
+        let mut params = vec![
+            ("query", query.to_string()),
+            ("include_adult", "false".into()),
+        ];
         if let Some(year) = year {
             params.push(("year", year.to_string()));
         }
@@ -147,8 +154,15 @@ impl TmdbClient {
         Ok(results.results)
     }
 
-    pub async fn search_tv(&self, query: &str, year: Option<i64>) -> Result<Vec<TvResult>, TmdbError> {
-        let mut params = vec![("query", query.to_string()), ("include_adult", "false".into())];
+    pub async fn search_tv(
+        &self,
+        query: &str,
+        year: Option<i64>,
+    ) -> Result<Vec<TvResult>, TmdbError> {
+        let mut params = vec![
+            ("query", query.to_string()),
+            ("include_adult", "false".into()),
+        ];
         if let Some(year) = year {
             params.push(("first_air_date_year", year.to_string()));
         }
@@ -167,7 +181,11 @@ impl TmdbClient {
         self.get(&format!("/tv/{id}"), &[]).await
     }
 
-    pub async fn season(&self, tv_id: i64, season: i64) -> Result<Option<SeasonDetails>, TmdbError> {
+    pub async fn season(
+        &self,
+        tv_id: i64,
+        season: i64,
+    ) -> Result<Option<SeasonDetails>, TmdbError> {
         self.get(&format!("/tv/{tv_id}/season/{season}"), &[]).await
     }
 
@@ -201,7 +219,10 @@ impl TmdbClient {
             let response = request.send().await.context("requesting TMDB")?;
             match response.status() {
                 StatusCode::OK => {
-                    let body = response.json::<T>().await.context("parsing TMDB response")?;
+                    let body = response
+                        .json::<T>()
+                        .await
+                        .context("parsing TMDB response")?;
                     return Ok(Some(body));
                 }
                 StatusCode::NOT_FOUND => return Ok(None),

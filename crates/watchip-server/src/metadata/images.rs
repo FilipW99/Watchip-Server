@@ -21,7 +21,9 @@ pub fn valid_file_name(name: &str) -> bool {
     };
     !stem.is_empty()
         && stem.len() <= 64
-        && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && stem
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         && matches!(ext, "jpg" | "jpeg" | "png" | "svg" | "webp")
 }
 
@@ -36,7 +38,10 @@ pub async fn cached_image(state: &AppState, size: &str, file: &str) -> anyhow::R
         return Ok(path);
     }
 
-    let url = format!("{}/{size}/{file}", state.config.metadata.tmdb_image_url.trim_end_matches('/'));
+    let url = format!(
+        "{}/{size}/{file}",
+        state.config.metadata.tmdb_image_url.trim_end_matches('/')
+    );
     let response = state
         .http
         .get(&url)

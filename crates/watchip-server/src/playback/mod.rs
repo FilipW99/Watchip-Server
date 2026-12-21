@@ -147,7 +147,8 @@ impl PlaybackManager {
 
     /// Periodic housekeeping for transcodes and expired sessions.
     async fn maintain(&self, idle_timeout_secs: u64) {
-        let sessions: Vec<Arc<PlaySession>> = self.sessions.lock().unwrap().values().cloned().collect();
+        let sessions: Vec<Arc<PlaySession>> =
+            self.sessions.lock().unwrap().values().cloned().collect();
         let cutoff = now() - SESSION_TTL_SECS;
         for session in sessions {
             if session.last_access() < cutoff {

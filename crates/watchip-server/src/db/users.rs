@@ -57,7 +57,10 @@ pub async fn get(pool: &SqlitePool, id: i64) -> sqlx::Result<User> {
         .await
 }
 
-pub async fn find_with_hash(pool: &SqlitePool, username: &str) -> sqlx::Result<Option<UserWithHash>> {
+pub async fn find_with_hash(
+    pool: &SqlitePool,
+    username: &str,
+) -> sqlx::Result<Option<UserWithHash>> {
     sqlx::query_as("SELECT id, password_hash FROM users WHERE username = ?")
         .bind(username)
         .fetch_optional(pool)

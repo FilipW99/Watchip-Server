@@ -61,11 +61,16 @@ pub async fn start(
     let request = body.map(|Json(b)| b).unwrap_or_default();
     let item = items::get(&state.db, item_id).await?;
     if !matches!(item.kind, ItemKind::Movie | ItemKind::Episode) {
-        return Err(ApiError::bad_request("only movies and episodes can be played"));
+        return Err(ApiError::bad_request(
+            "only movies and episodes can be played",
+        ));
     }
     let files = items::files_for_item(&state.db, item_id).await?;
     let file = match request.file_id {
-        Some(id) => files.into_iter().find(|f| f.id == id).ok_or(ApiError::NotFound)?,
+        Some(id) => files
+            .into_iter()
+            .find(|f| f.id == id)
+            .ok_or(ApiError::NotFound)?,
         None => files.into_iter().next().ok_or(ApiError::NotFound)?,
     };
 
@@ -85,10 +90,13 @@ pub async fn start(
         None => default_audio,
     };
 
-    let mut decision = decision::decide(&file, &request.capabilities, selected_audio, default_audio);
+    let mut decision =
+        decision::decide(&file, &request.capabilities, selected_audio, default_audio);
     if request.force_transcode && decision.method == PlayMethod::Direct {
         decision.method = PlayMethod::Hls;
-        decision.reasons.push("the client asked for a transcode".into());
+        decision
+            .reasons
+            .push("the client asked for a transcode".into());
     }
 
     let hls_setup = if decision.method == PlayMethod::Hls {
@@ -156,8 +164,16 @@ pub async fn start(
         duration_secs: file.duration_secs,
         resume_secs,
         reasons: decision.reasons,
-        audio_streams: streams.iter().filter(|s| s.kind == "audio").cloned().collect(),
-        subtitle_streams: streams.iter().filter(|s| s.kind == "subtitle").cloned().collect(),
+        audio_streams: streams
+            .iter()
+            .filter(|s| s.kind == "audio")
+            .cloned()
+            .collect(),
+        subtitle_streams: streams
+            .iter()
+            .filter(|s| s.kind == "subtitle")
+            .cloned()
+            .collect(),
         selected_audio: selected_audio.map(|a| a.index),
         file: file_view(file, auth.user.is_admin),
     }))
@@ -167,14 +183,21 @@ fn session(state: &AppState, id: &str) -> ApiResult<Arc<PlaySession>> {
     state.playback.get(id).ok_or(ApiError::NotFound)
 }
 
-pub async fn stop(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Json<serde_json::Value>> {
+pub async fn stop(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
     // The session id is the capability; no further auth is needed to stop it.
     let stopped = state.playback.stop(&id).await;
     Ok(Json(serde_json::json!({ "ok": stopped })))
 }
 
 /// The original file, with HTTP range support for seeking.
-pub async fn stream(State(state): State<AppState>, Path(id): Path<String>, request: Request) -> ApiResult<Response> {
+pub async fn stream(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Request,
+) -> ApiResult<Response> {
     let session = session(&state, &id)?;
     let response = ServeFile::new(&session.file_path)
         .oneshot(request)
@@ -186,7 +209,10 @@ pub async fn stream(State(state): State<AppState>, Path(id): Path<String>, reque
 fn playlist_response(body: String) -> Response {
     (
         [
-            (header::CONTENT_TYPE, HeaderValue::from_static("application/vnd.apple.mpegurl")),
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/vnd.apple.mpegurl"),
+            ),
             (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
         ],
         body,
@@ -194,13 +220,19 @@ fn playlist_response(body: String) -> Response {
         .into_response()
 }
 
-pub async fn master_playlist(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Response> {
+pub async fn master_playlist(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
     let session = session(&state, &id)?;
     let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
     Ok(playlist_response(hls::master_playlist(&hls.plan)))
 }
 
-pub async fn media_playlist(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult<Response> {
+pub async fn media_playlist(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> ApiResult<Response> {
     let session = session(&state, &id)?;
     let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
     hls.touch();

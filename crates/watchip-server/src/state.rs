@@ -33,7 +33,12 @@ impl Deref for AppState {
 }
 
 impl AppState {
-    pub fn new(config: Config, paths: Paths, db: SqlitePool, ffmpeg: Option<FfmpegInfo>) -> anyhow::Result<Self> {
+    pub fn new(
+        config: Config,
+        paths: Paths,
+        db: SqlitePool,
+        ffmpeg: Option<FfmpegInfo>,
+    ) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
             .user_agent(concat!("Watchip/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))

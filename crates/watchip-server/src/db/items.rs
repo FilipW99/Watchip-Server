@@ -226,7 +226,11 @@ pub async fn list_top_level(
 }
 
 /// Movies by date added, or shows by their most recently added episode.
-pub async fn recently_added(pool: &SqlitePool, library_id: i64, limit: i64) -> sqlx::Result<Vec<Item>> {
+pub async fn recently_added(
+    pool: &SqlitePool,
+    library_id: i64,
+    limit: i64,
+) -> sqlx::Result<Vec<Item>> {
     sqlx::query_as(&format!(
         "SELECT {ITEM_COLUMNS} FROM items i
          WHERE i.library_id = ? AND i.kind IN ('movie', 'show')
@@ -244,7 +248,10 @@ pub async fn recently_added(pool: &SqlitePool, library_id: i64, limit: i64) -> s
 }
 
 pub async fn search(pool: &SqlitePool, query: &str, limit: i64) -> sqlx::Result<Vec<Item>> {
-    let escaped = query.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_");
+    let escaped = query
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_");
     let pattern = format!("%{escaped}%");
     sqlx::query_as(&format!(
         "SELECT {ITEM_COLUMNS} FROM items
@@ -272,7 +279,10 @@ pub async fn pending_metadata(pool: &SqlitePool, library_id: i64) -> sqlx::Resul
 }
 
 /// Shows whose seasons or episodes were added after the show was matched.
-pub async fn shows_with_pending_children(pool: &SqlitePool, library_id: i64) -> sqlx::Result<Vec<Item>> {
+pub async fn shows_with_pending_children(
+    pool: &SqlitePool,
+    library_id: i64,
+) -> sqlx::Result<Vec<Item>> {
     sqlx::query_as(&format!(
         "SELECT {ITEM_COLUMNS} FROM items sh
          WHERE sh.library_id = ? AND sh.kind = 'show' AND sh.metadata_status IN ('matched', 'locked')
@@ -377,7 +387,11 @@ pub async fn apply_metadata(
     Ok(())
 }
 
-pub async fn set_metadata_status(pool: &SqlitePool, id: i64, status: MetadataStatus) -> sqlx::Result<()> {
+pub async fn set_metadata_status(
+    pool: &SqlitePool,
+    id: i64,
+    status: MetadataStatus,
+) -> sqlx::Result<()> {
     sqlx::query("UPDATE items SET metadata_status = ?, metadata_updated_at = ? WHERE id = ?")
         .bind(status)
         .bind(now())
@@ -438,10 +452,12 @@ pub async fn files_for_item(pool: &SqlitePool, item_id: i64) -> sqlx::Result<Vec
 }
 
 pub async fn get_file(pool: &SqlitePool, id: i64) -> sqlx::Result<MediaFile> {
-    sqlx::query_as(&format!("SELECT {FILE_COLUMNS} FROM media_files WHERE id = ?"))
-        .bind(id)
-        .fetch_one(pool)
-        .await
+    sqlx::query_as(&format!(
+        "SELECT {FILE_COLUMNS} FROM media_files WHERE id = ?"
+    ))
+    .bind(id)
+    .fetch_one(pool)
+    .await
 }
 
 /// Probe results for a file.

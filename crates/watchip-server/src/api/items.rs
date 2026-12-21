@@ -69,7 +69,8 @@ pub async fn views(state: &AppState, auth: &AuthUser, list: Vec<Item>) -> ApiRes
             let show = show_of(&item, &parents);
             if let Some(show) = show {
                 if item.poster_path.is_none() {
-                    item.poster_path = parent_poster(&item, &parents).or_else(|| show.poster_path.clone());
+                    item.poster_path =
+                        parent_poster(&item, &parents).or_else(|| show.poster_path.clone());
                 }
                 if item.backdrop_path.is_none() {
                     item.backdrop_path = show.backdrop_path.clone();
@@ -141,7 +142,11 @@ pub struct ItemDetail {
     on_deck: Option<ItemView>,
 }
 
-pub async fn get(State(state): State<AppState>, auth: AuthUser, Path(id): Path<i64>) -> ApiResult<Json<ItemDetail>> {
+pub async fn get(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<ItemDetail>> {
     let item = items::get(&state.db, id).await?;
     let files = match item.kind {
         ItemKind::Movie | ItemKind::Episode => items::files_for_item(&state.db, id)
@@ -162,7 +167,9 @@ pub async fn get(State(state): State<AppState>, auth: AuthUser, Path(id): Path<i
     };
     let on_deck = match item.kind {
         ItemKind::Show => on_deck(&state, &auth, id).await?,
-        ItemKind::Season => pick_on_deck(&state, &auth, items::children(&state.db, id).await?).await?,
+        ItemKind::Season => {
+            pick_on_deck(&state, &auth, items::children(&state.db, id).await?).await?
+        }
         _ => None,
     };
     let item = view_one(&state, &auth, item).await?;
@@ -191,7 +198,11 @@ async fn on_deck(state: &AppState, auth: &AuthUser, show_id: i64) -> ApiResult<O
     pick_on_deck(state, auth, episodes).await
 }
 
-async fn pick_on_deck(state: &AppState, auth: &AuthUser, episodes: Vec<Item>) -> ApiResult<Option<ItemView>> {
+async fn pick_on_deck(
+    state: &AppState,
+    auth: &AuthUser,
+    episodes: Vec<Item>,
+) -> ApiResult<Option<ItemView>> {
     if episodes.is_empty() {
         return Ok(None);
     }
@@ -200,7 +211,11 @@ async fn pick_on_deck(state: &AppState, auth: &AuthUser, episodes: Vec<Item>) ->
 
     let in_progress = episodes
         .iter()
-        .filter(|e| watch.get(&e.id).is_some_and(|w| !w.watched && w.position_secs > 0.0))
+        .filter(|e| {
+            watch
+                .get(&e.id)
+                .is_some_and(|w| !w.watched && w.position_secs > 0.0)
+        })
         .max_by_key(|e| watch.get(&e.id).map(|w| w.last_watched_at));
     let chosen = match in_progress {
         Some(episode) => episode.clone(),
@@ -301,13 +316,16 @@ pub async fn progress(
 ) -> ApiResult<Json<WatchState>> {
     let item = items::get(&state.db, id).await?;
     if !matches!(item.kind, ItemKind::Movie | ItemKind::Episode) {
-        return Err(ApiError::bad_request("progress applies to movies and episodes"));
+        return Err(ApiError::bad_request(
+            "progress applies to movies and episodes",
+        ));
     }
     if !body.position_secs.is_finite() || body.position_secs < 0.0 {
         return Err(ApiError::bad_request("invalid position"));
     }
     let duration = body.duration_secs.filter(|d| d.is_finite() && *d > 0.0);
-    let state_row = watch::report_progress(&state.db, auth.user.id, id, body.position_secs, duration).await?;
+    let state_row =
+        watch::report_progress(&state.db, auth.user.id, id, body.position_secs, duration).await?;
     Ok(Json(state_row))
 }
 
@@ -341,7 +359,9 @@ pub async fn set_match(
 ) -> ApiResult<Json<serde_json::Value>> {
     let item = items::get(&state.db, id).await?;
     if !matches!(item.kind, ItemKind::Movie | ItemKind::Show) {
-        return Err(ApiError::bad_request("only movies and shows can be matched"));
+        return Err(ApiError::bad_request(
+            "only movies and shows can be matched",
+        ));
     }
     items::set_tmdb_id(&state.db, id, body.tmdb_id).await?;
     let library_id = item.library_id;
@@ -381,7 +401,9 @@ pub async fn metadata_search(
         return Err(ApiError::bad_request("set a TMDB API key first"));
     };
     let map_err = |err: crate::metadata::tmdb::TmdbError| match err {
-        crate::metadata::tmdb::TmdbError::InvalidKey => ApiError::bad_request("TMDB rejected the API key"),
+        crate::metadata::tmdb::TmdbError::InvalidKey => {
+            ApiError::bad_request("TMDB rejected the API key")
+        }
         crate::metadata::tmdb::TmdbError::Other(e) => ApiError::Internal(e),
     };
     let candidates = match query.kind {
