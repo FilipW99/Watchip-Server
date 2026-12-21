@@ -25,8 +25,17 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    ignore:
+      # Its refs are Rust versions (@stable, @1.94), not action versions. The
+      # pinned one is the minimum supported Rust and is raised by hand.
+      - dependency-name: dtolnay/rust-toolchain
 
   - package-ecosystem: docker
     directories: [/, /docker]
     schedule:
       interval: weekly
+    ignore:
+      # Major versions of base images (e.g. Node LTS lines, Debian releases)
+      # are chosen by hand.
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
