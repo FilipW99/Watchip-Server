@@ -4,7 +4,7 @@
 # Release images are built by .github/workflows/release.yml from
 # docker/Dockerfile.release instead.
 
-FROM node:24-slim AS web
+FROM node:25-slim AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci
