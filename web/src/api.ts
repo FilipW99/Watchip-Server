@@ -26,6 +26,23 @@ export interface Library {
   last_scan_at: number | null;
   paths: string[];
   task: { phase: 'scanning' | 'metadata'; started_at: number } | null;
+  /** How each folder is watched for changes; empty when it isn't. */
+  watch: FolderWatch[];
+}
+
+export interface FolderWatch {
+  path: string;
+  /** The folder exists and can be read. */
+  available: boolean;
+  /** The operating system reports changes in it. */
+  events: boolean;
+  /** Checked for changes this often instead (or as well). */
+  poll_seconds: number | null;
+  filesystem: string | null;
+  /** On a network share, or shared into a virtual machine. */
+  remote: boolean;
+  /** Why changes aren't reported. */
+  problem: string | null;
 }
 
 export type ItemKind = 'movie' | 'show' | 'season' | 'episode';
