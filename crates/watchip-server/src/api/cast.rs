@@ -29,7 +29,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::media::language;
 use crate::playback::decision::PlayMethod;
 use crate::state::AppState;
-use crate::subtitles::webvtt::ConvertJob;
+use crate::subtitles::convert::{ConvertJob, TextFormat};
 use crate::subtitles::{SubtitleFormat, TrackSource};
 use crate::update::InstallationKind;
 
@@ -458,23 +458,25 @@ fn prepare_subtitles(state: &AppState, session_id: &str, track_id: &str) {
     else {
         return;
     };
+    // The device only ever asks for WebVTT, even for ASS tracks.
     let siblings = tracks
         .iter()
         .filter(|t| t.format == SubtitleFormat::Text)
         .filter_map(|t| match t.source {
-            TrackSource::Embedded(index) => Some(index),
-            TrackSource::External(_) => None,
+            TrackSource::Embedded(index) => Some((index, TextFormat::WebVtt)),
+            TrackSource::External { .. } => None,
         })
         .collect();
     let job = ConvertJob {
         ffmpeg,
         video: session.file_path.clone(),
         track,
+        format: TextFormat::WebVtt,
         siblings,
     };
     let cache = state.subtitles.clone();
     tokio::spawn(async move {
-        if let Err(err) = cache.webvtt(job).await {
+        if let Err(err) = cache.text(job).await {
             tracing::debug!("preparing subtitles for a cast: {err:#}");
         }
     });

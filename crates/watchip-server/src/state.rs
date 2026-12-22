@@ -13,8 +13,8 @@ use crate::library::watch::LibraryWatch;
 use crate::media::ffmpeg::FfmpegInfo;
 use crate::playback::PlaybackManager;
 use crate::shutdown::Shutdown;
+use crate::subtitles::convert::SubtitleCache;
 use crate::subtitles::online::OnlineState;
-use crate::subtitles::webvtt::SubtitleCache;
 use crate::update::Updater;
 
 #[derive(Clone)]
