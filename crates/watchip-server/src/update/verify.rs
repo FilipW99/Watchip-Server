@@ -12,11 +12,12 @@ use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use sha2::{Digest, Sha256};
 
-/// Public keys that sign Watchip releases (minisign, base64). The release
-/// workflow signs with the secret key in the `MINISIGN_SECRET_KEY`
-/// repository secret; see CONTRIBUTING.md. Add a new key here before
-/// releasing with it, and keep the old one for as long as servers may still
-/// update from a release signed with it.
+/// Public keys that sign Watchip releases, in base64: minisign 2 SLH-DSA keys
+/// ("U0...") or Ed25519 ones ("RW..."). The release workflow signs with the
+/// secret key in the `MINISIGN_SECRET_KEY` repository secret; see
+/// CONTRIBUTING.md. Add a new key here before releasing with it, and keep the
+/// old one for as long as servers may still update from a release signed
+/// with it.
 const RELEASE_KEYS: &[&str] = &[];
 
 /// The keys this build trusts.
@@ -159,5 +160,41 @@ wLMDjy9FLAuxZ3q4NlEvkgtyhrr0gtTu6KC4KBJdITbbOeAi1zBIYo0v4iTgt8jJpIidRJnp94ABQkJA
         )
         .unwrap_err();
         assert!(err.contains("damaged"), "{err}");
+    }
+
+    // Minisign 2 makes post-quantum SLH-DSA keys by default (public keys
+    // start with "U0"). These files were made with minisign 2.0.1 the way
+    // sign.sh does it, with a throwaway key.
+    const SLH_DSA_KEY: &str = include_str!("testdata/slh-dsa.pub");
+    const SLH_DSA_SUMS: &[u8] = include_bytes!("testdata/SHA256SUMS.txt");
+    const SLH_DSA_SIGNATURE: &str = include_str!("testdata/SHA256SUMS.txt.minisig");
+
+    #[test]
+    fn accepts_minisign_2_keys() {
+        let keys = [
+            PublicKey::from_base64(TEST_KEY).unwrap(),
+            PublicKey::from_base64(SLH_DSA_KEY).unwrap(),
+        ];
+        let version = Version::new(0, 2, 0);
+        verify_checksums(SLH_DSA_SUMS, SLH_DSA_SIGNATURE, &keys, &version).unwrap();
+
+        let err = verify_checksums(
+            SLH_DSA_SUMS,
+            SLH_DSA_SIGNATURE,
+            &keys,
+            &Version::new(0, 2, 1),
+        )
+        .unwrap_err();
+        assert!(err.contains("is for \"watchip 0.2.0\""), "{err}");
+
+        let mut changed = SLH_DSA_SUMS.to_vec();
+        changed[63] = b'2';
+        let err = verify_checksums(&changed, SLH_DSA_SIGNATURE, &keys, &version).unwrap_err();
+        assert!(err.contains("aren't signed"), "{err}");
+
+        // Only the Ed25519 key.
+        let err =
+            verify_checksums(SLH_DSA_SUMS, SLH_DSA_SIGNATURE, &keys[..1], &version).unwrap_err();
+        assert!(err.contains("aren't signed"), "{err}");
     }
 }

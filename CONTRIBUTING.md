@@ -101,13 +101,16 @@ by `.github/scripts/sign.sh` in the release workflow.
 Setting it up, once:
 
 1. Make a key pair without a password (GitHub keeps the secret encrypted):
-   `brew install minisign` (or `apt install minisign`), then
-   `minisign -G -W -p watchip.pub -s watchip.key`.
+   `brew install minisign`, then
+   `minisign -G -W -p watchip.pub -s watchip.key`. Minisign 2 makes a
+   post-quantum SLH-DSA key, whose public key starts with `U0`; minisign
+   0.12 and earlier, or `-E`, make an Ed25519 key starting with `RW`.
+   Watchip and the release workflow accept both.
 2. On GitHub, under **Settings → Secrets and variables → Actions**, add a
    repository secret named `MINISIGN_SECRET_KEY` with the whole contents of
    `watchip.key`.
-3. Put the public key (the second line of `watchip.pub`, starting with
-   `RW`) in `RELEASE_KEYS` in `crates/watchip-server/src/update/verify.rs`.
+3. Put the public key (the second line of `watchip.pub`) in
+   `RELEASE_KEYS` in `crates/watchip-server/src/update/verify.rs`.
    Only versions built with it in can check releases.
 4. Keep a copy of `watchip.key` somewhere safe, such as a password manager,
    then delete the file. If the key is lost, servers can't update

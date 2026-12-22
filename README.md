@@ -167,12 +167,13 @@ but that request is sent; turn it off there, or with `check = false` under
   and build again.
 
 To check a download by hand, verify the checksums' signature with
-[minisign](https://jedisct1.github.io/minisign/) and the public key from
+[minisign](https://jedisct1.github.io/minisign/) (version 2 or later for a
+key starting with `U0`) and the public key from
 [`verify.rs`](crates/watchip-server/src/update/verify.rs), then the
 archive's checksum:
 
 ```bash
-minisign -V -m SHA256SUMS.txt -P <public key>
+minisign -V -m SHA256SUMS.txt -x SHA256SUMS.txt.minisig -P <public key>
 sha256sum --check --ignore-missing SHA256SUMS.txt
 ```
 
