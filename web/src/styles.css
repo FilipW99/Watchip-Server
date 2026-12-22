@@ -263,30 +263,22 @@ p {
   display: flex;
   align-items: center;
   margin-right: 2rem;
-  font-weight: 800;
-  font-size: 1.35rem;
-  letter-spacing: -0.02em;
+  color: var(--text);
 }
-.brand-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.8rem;
-  height: 1.8rem;
-  margin-right: 0.55rem;
-  border-radius: 0.45rem;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 0.85rem;
+/* The logo is 5.17 times as wide as it is tall (see components/Logo.tsx).
+   Both sizes are set so older TV browsers don't have to work the width out
+   from the viewBox. */
+.brand-logo {
+  display: block;
+  height: 1.75rem;
+  width: 9.05rem;
 }
 .brand-large {
-  font-size: 2rem;
   margin-bottom: 1.5rem;
 }
-.brand-large .brand-mark {
-  width: 2.6rem;
+.brand-large .brand-logo {
   height: 2.6rem;
-  font-size: 1.2rem;
+  width: 13.44rem;
 }
 .topbar-nav {
   display: flex;

@@ -56,6 +56,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- New logo: a W of two overlapping teal strokes, in the web client's top
+  bar, on the sign-in page and as the browser icon (which also has a PNG
+  fallback and an icon for *Add to Home Screen* on iPhone and iPad). The
+  logo and the icons for the LG, Samsung, Android and Apple apps are in
+  `branding/`.
 - Building Watchip needs Rust 1.95 or newer (was 1.94).
 
 ### Fixed

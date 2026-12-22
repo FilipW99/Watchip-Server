@@ -4,6 +4,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 
 import { ApiError, type SignInCode, type User, api, getServerUrl, setServerUrl, setToken } from '../api';
+import { Logo } from '../components/Logo';
 import { QrCode } from '../components/QrCode';
 import { Button, TextField } from '../components/ui';
 import { usePageFocus } from '../hooks';
@@ -21,8 +22,7 @@ export function AuthFrame({ title, intro, wide, children }: {
     <div class="auth-page">
       <div class={`auth-card${wide ? ' auth-card-wide' : ''}`}>
         <div class="brand brand-large">
-          <span class="brand-mark">▶</span>
-          <span class="brand-name">Watchip</span>
+          <Logo class="brand-logo" />
         </div>
         {title && <h1>{title}</h1>}
         {intro && <p class="muted">{intro}</p>}
