@@ -214,7 +214,7 @@ pub async fn start_session(
         let copy_video = async {
             match video {
                 Some(video) if decision.copy_video && config.remux && !request.force_transcode => {
-                    copied_video(&state, &file, video, duration, segment_secs).await
+                    copied_video(state, &file, video, duration, segment_secs).await
                 }
                 _ => None,
             }
