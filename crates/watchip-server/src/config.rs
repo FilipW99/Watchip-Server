@@ -18,6 +18,7 @@ pub struct Config {
     pub scanner: ScannerConfig,
     pub subtitles: SubtitlesConfig,
     pub updates: UpdatesConfig,
+    pub cast: CastConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -219,6 +220,27 @@ impl Default for UpdatesConfig {
         Self {
             check: true,
             github_api_url: "https://api.github.com".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CastConfig {
+    /// Casting to Chromecasts. When false, Watchip doesn't look for them
+    /// on the network and the cast button only offers AirPlay.
+    pub enabled: bool,
+    /// The address Chromecasts fetch videos from, e.g.
+    /// "http://192.168.1.20:8460". By default the address the browser uses,
+    /// unless that's localhost; then Watchip's own address on the network.
+    pub server_url: Option<String>,
+}
+
+impl Default for CastConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            server_url: None,
         }
     }
 }

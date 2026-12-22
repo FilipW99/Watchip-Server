@@ -27,6 +27,7 @@ encoding_rs = "0.8.44"
 flate2 = "1.1.11"
 futures = "0.3.34"
 hex = "0.4.3"
+mdns-sd = { version = "0.23.1", default-features = false, features = ["async"] }
 miniz_oxide = "0.9.1"
 minisign-verify = "0.3.2"
 rand = "0.10.5"
@@ -39,7 +40,8 @@ sha2 = "0.11.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros", "sqlite-bundled"] }
 tar = { version = "0.4.47", default-features = false }
 thiserror = "2.0.21"
-tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "fs", "process", "signal", "time", "sync", "io-util"] }
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "fs", "process", "signal", "time", "sync", "io-util", "net"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "logging", "tls12"] }
 toml = "1.2.3"
 tower = "0.5.3"
 tower-http = { version = "0.7.1", features = ["fs", "trace", "cors", "set-header"] }
@@ -53,4 +55,5 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate-flate
 base64 = "0.23.1"
 blake2 = "0.11.0"
 ed25519-dalek = "3.0.0"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "crypto"] }
 tempfile = "3.27.0"

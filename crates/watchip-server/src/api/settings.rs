@@ -5,9 +5,10 @@ use axum::extract::State;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AdminUser;
+use crate::cast::{self, ManualDevice};
 use crate::db::settings::{
-    self as store, AUTO_SUBTITLE_LANGUAGES, METADATA_LANGUAGE, OPENSUBTITLES_PASSWORD,
-    OPENSUBTITLES_USERNAME, SUBDL_API_KEY, TMDB_API_KEY,
+    self as store, AUTO_SUBTITLE_LANGUAGES, CAST_DEVICES, METADATA_LANGUAGE,
+    OPENSUBTITLES_PASSWORD, OPENSUBTITLES_USERNAME, SUBDL_API_KEY, TMDB_API_KEY,
 };
 use crate::error::{ApiError, ApiResult};
 use crate::media::language;
@@ -25,6 +26,17 @@ pub struct Settings {
     tmdb_api_key_from_config: bool,
     metadata_language: String,
     subtitles: SubtitleSettings,
+    cast: CastSettings,
+}
+
+#[derive(Serialize)]
+pub struct CastSettings {
+    /// False when the configuration file turns casting off.
+    enabled: bool,
+    /// `[cast] server_url` from the configuration file, if set.
+    server_url: Option<String>,
+    /// Chromecasts added by address.
+    devices: Vec<ManualDevice>,
 }
 
 #[derive(Serialize)]
@@ -76,6 +88,11 @@ async fn load(state: &AppState) -> ApiResult<Settings> {
             subdl_builtin: state.config.subtitles.subdl_key().is_some(),
             auto_languages: auto::languages(state).await?,
         },
+        cast: CastSettings {
+            enabled: state.config.cast.enabled,
+            server_url: state.config.cast.server_url.clone(),
+            devices: super::cast::manual_devices(state).await?,
+        },
     })
 }
 
@@ -91,7 +108,12 @@ pub struct SettingsUpdate {
     subdl_api_key: Option<String>,
     /// ISO 639 codes; an empty list turns automatic downloads off.
     auto_subtitle_languages: Option<Vec<String>>,
+    /// Replaces the Chromecasts added by address.
+    cast_devices: Option<Vec<ManualDevice>>,
 }
+
+/// Most Chromecasts added by address.
+const MAX_CAST_DEVICES: usize = 32;
 
 pub async fn update(
     State(state): State<AppState>,
@@ -187,6 +209,40 @@ pub async fn update(
             &state.db,
             AUTO_SUBTITLE_LANGUAGES,
             Some(value.as_str()).filter(|v| !v.is_empty()),
+        )
+        .await?;
+    }
+
+    if let Some(devices) = &body.cast_devices {
+        if devices.len() > MAX_CAST_DEVICES {
+            return Err(ApiError::bad_request(format!(
+                "at most {MAX_CAST_DEVICES} Chromecasts can be added"
+            )));
+        }
+        let mut checked: Vec<ManualDevice> = Vec::new();
+        for device in devices {
+            let address = cast::parse_address(&device.address).map_err(ApiError::BadRequest)?;
+            let name = device
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|n| !n.is_empty())
+                .map(|n| n.chars().take(64).collect::<String>());
+            let added = checked
+                .iter()
+                .any(|d| cast::parse_address(&d.address).as_deref() == Ok(address.as_str()));
+            if !added {
+                checked.push(ManualDevice {
+                    address: device.address.trim().to_string(),
+                    name,
+                });
+            }
+        }
+        let json = serde_json::to_string(&checked).map_err(anyhow::Error::from)?;
+        store::set(
+            &state.db,
+            CAST_DEVICES,
+            (!checked.is_empty()).then_some(json.as_str()),
         )
         .await?;
     }

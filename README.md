@@ -58,6 +58,10 @@ still missing (see [Roadmap](#roadmap)).
   whether you're still watching instead of playing on. Each user can turn
   autoplay off under **Settings → Playback**; the next episode is then
   offered but only starts when chosen.
+- **Casting**: the player's cast button plays the video on a Chromecast or
+  Google TV, which Watchip finds on its network and controls itself, so it
+  works from any browser and the TV app. In Safari it also offers AirPlay
+  to an Apple TV. See [Casting](#casting).
 - **Accounts**: an admin created on first run, plus additional users. Watch
   progress, watched state, resume and *next episode* are per user.
 - **Updates**: Watchip tells admins when a new release is out. Release
@@ -83,6 +87,10 @@ runs on x86_64 and arm64 (Raspberry Pi 4/5, most NAS boxes). See
 for folders under `/media` in Settings. The ffmpeg in the image is under the
 GPL v3; [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says where to get
 its source.
+
+Docker's default network hides Chromecasts from the container. To cast to
+them, run it with `--network host` instead of `-p 8460:8460`, or add them by
+address under Settings (see [Casting](#casting)).
 
 With an NVIDIA graphics card, install the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/),
@@ -225,6 +233,37 @@ Scene-style names (`The.Matrix.1999.1080p.BluRay.x264.mkv`,
 skipped. To force a match, put the TMDB id in the folder name:
 `Dune (2021) {tmdb-438631}`.
 
+### Casting
+
+The cast button in the player appears when there is somewhere to cast to:
+
+- **Chromecasts and Google TVs.** Watchip finds them on its network (mDNS)
+  and controls them itself with Google's Cast protocol, through the
+  Default Media Receiver every Chromecast has. The browser only talks to
+  Watchip, so casting works from any browser over plain http, from phones
+  and from the TV app, and the video keeps playing when the page is
+  closed. While casting, the player is a remote for the TV, and watch
+  progress is saved as the TV plays. Chromecasts show text subtitles
+  themselves; image subtitles (PGS, VobSub) are burned into the video.
+  Files a Chromecast can't play (HEVC, DTS sound, 4K on older models) are
+  converted like for any other client.
+- **Apple TV, from Safari** on a Mac, iPhone or iPad, with AirPlay. Safari
+  hands the stream's address to the Apple TV, so Watchip switches to H.264
+  first if needed. Subtitles drawn by the web client don't reach the Apple
+  TV yet.
+
+Either way the TV loads the video from Watchip itself, so it needs an
+address it can reach. Chromecasts get the address you opened Watchip at,
+or Watchip's own network address when that is `localhost`; set
+`server_url` under `[cast]` in `watchip.toml` to choose another. AirPlay
+doesn't work from a page opened at `localhost`.
+
+Watchip only finds Chromecasts on its own network. In Docker that takes
+host networking (`--network host`, or `network_mode: host` in Compose).
+Otherwise, or for a Chromecast on another subnet, add it by its IP address
+under **Settings → Casting**. `enabled = false` under `[cast]` turns
+Chromecast support off.
+
 ## Development
 
 ```bash
@@ -311,6 +350,22 @@ web/                        Web client (Preact + TypeScript + Vite)
 
 Stream URLs contain a random session id rather than the user's token, so
 `<video>` elements and native HLS players (Safari, TVs) can load them.
+
+### How casting works
+
+`crates/watchip-server/src/cast/` speaks the Cast v2 protocol: TLS to port
+8009 (Chromecasts use self-signed certificates), length-prefixed protobuf
+messages carrying JSON, and a heartbeat every 5 seconds. Casting starts an
+ordinary playback session for what every Chromecast plays (MP4 or WebM
+with H.264 or VP8 up to 1080p, AAC, MP3, Opus, Vorbis or FLAC sound; HLS
+in MPEG-TS with H.264 and AAC), then launches the Default Media Receiver
+(app `CC1AD845`) and loads the stream URL into it, with text subtitles as
+WebVTT side tracks. A task per cast follows the device's media status: it
+saves watch progress every 10 seconds, marks the video watched at the end,
+notices when the cast is stopped or replaced on the TV, and loads an
+encoded stream if the device fails on the original file. The web client
+polls `GET /api/cast/devices/{id}` once a second while casting. AirPlay
+needs nothing from the server: Safari's `<video>` element does it.
 
 ### The LG webOS app (planned)
 

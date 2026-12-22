@@ -1333,3 +1333,69 @@ p {
 .option-list + .subtitle-picker-note {
   margin: 0.6rem 0 0;
 }
+
+/* Casting: the player while the video plays on a TV, whose controls
+   drive the TV. */
+.cast-screen {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: #000;
+}
+.cast-screen-art {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.3;
+}
+.cast-screen-text {
+  position: relative;
+  padding: 0 var(--page-x);
+  text-align: center;
+}
+.cast-screen-label {
+  color: #d0d4da;
+  font-size: 0.95rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.cast-screen-name {
+  margin-top: 0.4rem;
+  font-size: 2.2rem;
+  font-weight: 700;
+}
+.cast-screen-state {
+  margin-top: 0.7rem;
+  color: #d0d4da;
+}
+.player-notice {
+  position: absolute;
+  top: 6rem;
+  left: var(--page-x);
+  right: var(--page-x);
+  z-index: 1;
+  text-align: center;
+  pointer-events: none;
+}
+.player-notice span {
+  display: inline-block;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #eceef2;
+}
+.option-note {
+  color: var(--muted);
+}
+.cast-note {
+  margin-top: 0.8rem;
+}

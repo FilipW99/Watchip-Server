@@ -193,6 +193,66 @@ export interface SubtitleDownload {
   subtitles: SubtitleTrack[] | null;
 }
 
+/** Where a cast is: loading to playing, or how it ended. */
+export type CastState =
+  | 'loading'
+  | 'buffering'
+  | 'playing'
+  | 'paused'
+  | 'finished'
+  | 'stopped'
+  | 'interrupted'
+  | 'failed';
+
+export interface CastDevice {
+  id: string;
+  name: string;
+  model?: string;
+  address: string;
+  /** Added by address under Settings. */
+  manual: boolean;
+  /** What Watchip plays there now. */
+  playing?: { item_id: number; user_id: number; state: CastState };
+}
+
+export interface CastDevices {
+  enabled: boolean;
+  devices: CastDevice[];
+  /** Whether the server looks for Chromecasts on its network. */
+  discovery: 'running' | 'off' | 'failed';
+  discovery_error?: string;
+  /** The server runs in Docker, which hides Chromecasts without host networking. */
+  docker: boolean;
+}
+
+export interface CastStatus {
+  device: CastDevice;
+  item_id: number;
+  user_id: number;
+  state: CastState;
+  /** For interrupted and failed casts: what happened. */
+  message?: string;
+  position_secs: number;
+  duration_secs: number | null;
+  subtitle: string | null;
+  audio_stream: number | null;
+  /** The playback session the device streams from. */
+  play: PlayResponse;
+}
+
+export interface CastPlayOptions {
+  item_id: number;
+  file_id?: number;
+  audio_stream?: number;
+  /** A subtitle track id or 'none'; left out, the user's language decides. */
+  subtitle?: string;
+  start_secs?: number;
+  /** The address this page reaches the server at, which the device likely can too. */
+  origin?: string;
+}
+
+export type CastAction = 'play' | 'pause' | 'stop';
+
 export interface PlayOptions {
   force_transcode?: boolean;
   audio_stream?: number;
@@ -213,6 +273,21 @@ export interface Settings {
   tmdb_api_key_from_config: boolean;
   metadata_language: string;
   subtitles: SubtitleSettings;
+  cast: CastSettings;
+}
+
+/** A Chromecast added by address. */
+export interface ManualCastDevice {
+  address: string;
+  name?: string;
+}
+
+export interface CastSettings {
+  /** False when the server's configuration file turns casting off. */
+  enabled: boolean;
+  /** The address Chromecasts load videos from, when the configuration sets it. */
+  server_url: string | null;
+  devices: ManualCastDevice[];
 }
 
 export interface SubtitleSettings {
@@ -231,6 +306,7 @@ export interface SettingsUpdate {
   opensubtitles_password?: string;
   subdl_api_key?: string;
   auto_subtitle_languages?: string[];
+  cast_devices?: ManualCastDevice[];
 }
 
 /** How the server was installed, which decides how it's updated. */
@@ -462,6 +538,21 @@ export const api = {
     ),
   downloadSubtitle: (id: number, body: { candidate: SubtitleCandidate; file_id?: number; session_id?: string }) =>
     request<SubtitleDownload>('POST', `/api/items/${id}/subtitles/online`, body),
+
+  castDevices: () => request<CastDevices>('GET', '/api/cast/devices'),
+  castStatus: (deviceId: string) =>
+    request<CastStatus | null>('GET', `/api/cast/devices/${encodeURIComponent(deviceId)}`),
+  castPlay: (deviceId: string, body: CastPlayOptions) =>
+    request<CastStatus>('POST', `/api/cast/devices/${encodeURIComponent(deviceId)}/play`, body),
+  castControl: (deviceId: string, action: CastAction) =>
+    request<CastStatus>('POST', `/api/cast/devices/${encodeURIComponent(deviceId)}/control`, { action }),
+  castSeek: (deviceId: string, position: number) =>
+    request<CastStatus>('POST', `/api/cast/devices/${encodeURIComponent(deviceId)}/control`, {
+      action: 'seek',
+      position_secs: position,
+    }),
+  castSubtitle: (deviceId: string, subtitle: string) =>
+    request<CastStatus>('PUT', `/api/cast/devices/${encodeURIComponent(deviceId)}/subtitle`, { subtitle }),
 
   settings: () => request<Settings>('GET', '/api/settings'),
   updateSettings: (body: SettingsUpdate) =>

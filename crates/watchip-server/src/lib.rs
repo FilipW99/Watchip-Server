@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod cast;
 pub mod config;
 pub mod db;
 pub mod error;
@@ -74,6 +75,9 @@ pub async fn serve(config: Config) -> anyhow::Result<Outcome> {
     subtitles::webvtt::spawn_cleanup(state.subtitles.clone());
     subtitles::online::auto::spawn_periodic(&state);
     update::spawn_periodic(&state);
+    if state.config.cast.enabled {
+        state.cast.discovery.start();
+    }
 
     let listener = tokio::net::TcpListener::bind(bind)
         .await
@@ -81,6 +85,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Outcome> {
     tracing::info!("Watchip {VERSION} listening on http://{bind}");
 
     let playback = state.playback.clone();
+    let cast = state.cast.clone();
     let db = state.db.clone();
     let shutdown = state.shutdown.clone();
     tokio::spawn({
@@ -107,6 +112,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Outcome> {
         } => tracing::info!("closing connections that were still open"),
     }
     playback.stop_all().await;
+    cast.shutdown();
     // Closing the last connection lets SQLite checkpoint and remove the
     // write-ahead log.
     if tokio::time::timeout(std::time::Duration::from_secs(5), db.close())

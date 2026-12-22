@@ -8,6 +8,10 @@ services:
     restart: unless-stopped
     ports:
       - "8460:8460"
+    # To cast to Chromecasts, Watchip has to see them on your network: use
+    # host networking (and remove "ports"), or add them by address under
+    # Settings → Casting.
+    # network_mode: host
     volumes:
       - watchip-data:/data
       # Your media, read-only. Add libraries for /media/movies etc. in Settings.

@@ -33,43 +33,43 @@ use crate::subtitles::{self, SubtitleFormat, SubtitleTrack, TrackSource};
 #[derive(Deserialize, Default)]
 pub struct PlayRequest {
     /// Which version to play when an item has several files.
-    file_id: Option<i64>,
+    pub file_id: Option<i64>,
     /// ffprobe stream index of the audio track to play.
-    audio_stream: Option<i64>,
+    pub audio_stream: Option<i64>,
     /// Id of the subtitle track to show, or "none". When left out, the
     /// user's subtitle language decides.
-    subtitle: Option<String>,
+    pub subtitle: Option<String>,
     #[serde(default)]
-    capabilities: ClientCapabilities,
+    pub capabilities: ClientCapabilities,
     /// Always transcode, encoding the video and audio, e.g. when direct
     /// play or a copied stream failed on the client.
     #[serde(default)]
-    force_transcode: bool,
+    pub force_transcode: bool,
 }
 
 #[derive(Serialize)]
 pub struct PlayResponse {
-    session_id: String,
-    method: PlayMethod,
+    pub session_id: String,
+    pub method: PlayMethod,
     /// Path (relative to the server) of the stream or HLS playlist.
-    url: String,
-    duration_secs: Option<f64>,
+    pub url: String,
+    pub duration_secs: Option<f64>,
     /// Where the user left off, if anywhere.
-    resume_secs: Option<f64>,
+    pub resume_secs: Option<f64>,
     /// Why direct play wasn't possible.
-    reasons: Vec<String>,
+    pub reasons: Vec<String>,
     /// HLS with the video copied unchanged (only the container changes).
-    copy_video: bool,
+    pub copy_video: bool,
     /// HLS with the audio copied unchanged too.
-    copy_audio: bool,
-    file: FileView,
-    audio_streams: Vec<StreamInfo>,
-    selected_audio: Option<i64>,
-    subtitles: Vec<SubtitleView>,
+    pub copy_audio: bool,
+    pub file: FileView,
+    pub audio_streams: Vec<StreamInfo>,
+    pub selected_audio: Option<i64>,
+    pub subtitles: Vec<SubtitleView>,
     /// Id of the subtitle track to show, if any.
-    subtitle: Option<String>,
+    pub subtitle: Option<String>,
     /// Whether subtitles can be searched for online.
-    online_subtitles: bool,
+    pub online_subtitles: bool,
 }
 
 #[derive(Serialize)]
@@ -101,6 +101,19 @@ pub async fn start(
     body: Option<Json<PlayRequest>>,
 ) -> ApiResult<Json<PlayResponse>> {
     let request = body.map(|Json(b)| b).unwrap_or_default();
+    start_session(&state, &auth, item_id, request)
+        .await
+        .map(Json)
+}
+
+/// Starts playing an item for a client with the given capabilities (a
+/// browser, or a Chromecast the server casts to).
+pub async fn start_session(
+    state: &AppState,
+    auth: &AuthUser,
+    item_id: i64,
+    request: PlayRequest,
+) -> ApiResult<PlayResponse> {
     let item = items::get(&state.db, item_id).await?;
     if !matches!(item.kind, ItemKind::Movie | ItemKind::Episode) {
         return Err(ApiError::bad_request(
@@ -278,14 +291,14 @@ pub async fn start(
         PlayMethod::Direct => format!("/api/play/{}/stream", session.id),
         PlayMethod::Hls => format!("/api/play/{}/hls/master.m3u8", session.id),
     };
-    let online_subtitles = Sources::load(&state).await?.any();
+    let online_subtitles = Sources::load(state).await?.any();
     let resume_secs = watch::for_items(&state.db, auth.user.id, &[item_id])
         .await?
         .get(&item_id)
         .filter(|w| !w.watched && w.position_secs > 0.0)
         .map(|w| w.position_secs);
 
-    Ok(Json(PlayResponse {
+    Ok(PlayResponse {
         session_id: session.id.clone(),
         method: session.method,
         url,
@@ -304,7 +317,7 @@ pub async fn start(
         subtitle,
         online_subtitles,
         file: file_view(file, auth.user.is_admin),
-    }))
+    })
 }
 
 /// The video of `file` set up for copying: its segments, which need the
