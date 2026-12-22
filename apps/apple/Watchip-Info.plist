@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Watchip servers are reached at whatever address their owner set up,
+	     usually plain http at home, so the app can't require https. It warns
+	     when a server outside the home network isn't https. -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_watchip._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Watchip looks for your Watchip server on your home network and plays videos from it.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+</dict>
+</plist>
