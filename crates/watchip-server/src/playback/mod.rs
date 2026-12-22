@@ -11,11 +11,12 @@ pub mod hls;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::subtitles::SubtitleTrack;
 use crate::util::{now, random_id};
 use decision::PlayMethod;
 use hls::HlsStream;
@@ -31,11 +32,21 @@ pub struct PlaySession {
     pub file_path: PathBuf,
     pub method: PlayMethod,
     pub hls: Option<HlsStream>,
+    /// The file's subtitle tracks; updated when subtitles are downloaded.
+    subtitles: RwLock<Vec<SubtitleTrack>>,
     pub created_at: i64,
     last_access: AtomicI64,
 }
 
 impl PlaySession {
+    pub fn subtitles(&self) -> Vec<SubtitleTrack> {
+        self.subtitles.read().unwrap().clone()
+    }
+
+    pub fn set_subtitles(&self, tracks: Vec<SubtitleTrack>) {
+        *self.subtitles.write().unwrap() = tracks;
+    }
+
     pub fn touch(&self) {
         self.last_access.store(now(), Ordering::Relaxed);
     }
@@ -67,7 +78,8 @@ pub struct NewSession {
     pub item_id: i64,
     pub file_id: i64,
     pub file_path: PathBuf,
-    pub hls: Option<(hls::TranscodePlan, f64, PathBuf)>,
+    pub hls: Option<(hls::TranscodePlan, f64, hls::Transcoder)>,
+    pub subtitles: Vec<SubtitleTrack>,
 }
 
 impl PlaybackManager {
@@ -81,14 +93,14 @@ impl PlaybackManager {
     pub fn create(&self, new: NewSession) -> Arc<PlaySession> {
         let id = random_id(16);
         let (method, hls) = match new.hls {
-            Some((plan, duration, ffmpeg)) => (
+            Some((plan, duration, transcoder)) => (
                 PlayMethod::Hls,
                 Some(HlsStream::new(
                     self.transcode_root.join(&id),
                     new.file_path.clone(),
                     plan,
                     duration,
-                    ffmpeg,
+                    transcoder,
                 )),
             ),
             None => (PlayMethod::Direct, None),
@@ -101,6 +113,7 @@ impl PlaybackManager {
             file_path: new.file_path,
             method,
             hls,
+            subtitles: RwLock::new(new.subtitles),
             created_at: now(),
             last_access: AtomicI64::new(now()),
         });

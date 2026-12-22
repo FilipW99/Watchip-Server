@@ -14,6 +14,15 @@ services:
       - /path/to/media:/media:ro
     # environment:
     #   WATCHIP_TMDB_API_KEY: your-key
+    # With an NVIDIA card (and the NVIDIA Container Toolkit), uncomment this
+    # and set video_encoder = "h264_nvenc" in watchip.toml in the data volume:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
 
 volumes:
   watchip-data:

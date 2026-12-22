@@ -87,6 +87,10 @@ pub fn start_scan(state: &AppState, library_id: i64, options: ScanOptions) -> bo
             tracing::error!("scan of library {library_id} failed: {err:#}");
         }
         state.tasks.finish(library_id);
+        // A scan writes a lot; keep the write-ahead log from staying large.
+        if let Err(err) = crate::db::checkpoint(&state.db).await {
+            tracing::debug!("checkpointing the database after a scan: {err}");
+        }
     });
     true
 }
@@ -97,7 +101,10 @@ async fn run_scan(state: &AppState, library_id: i64, options: ScanOptions) -> an
         items::reset_metadata(&state.db, library_id).await?;
     }
     state.tasks.set_phase(library_id, TaskPhase::Metadata);
-    crate::metadata::refresh_library(state, library_id).await
+    crate::metadata::refresh_library(state, library_id).await?;
+    // With titles matched, look for missing subtitles (in the background).
+    crate::subtitles::online::auto::start(state, Some(library_id));
+    Ok(())
 }
 
 /// Rescans every library on an interval (if configured).

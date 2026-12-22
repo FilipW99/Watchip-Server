@@ -30,6 +30,13 @@ language = "en-US"
 # "auto" picks VideoToolbox on macOS and libx264 elsewhere. Other options:
 # "libx264", "h264_videotoolbox", "h264_nvenc" (NVIDIA), "h264_qsv" (Intel).
 video_encoder = "auto"
+# With "h264_nvenc", also decode, scale and convert HDR on the NVIDIA card:
+# "auto" or "off". Needs an ffmpeg with the cuda hwaccel and scale_cuda; HDR
+# conversion on the card needs tonemap_cuda (Jellyfin's ffmpeg, as in the
+# Docker image). Formats the card can't decode stay on the processor, and so
+# does a session after decoding fails on the card. Compiled GPU code is kept
+# in <data_dir>/cache/cuda unless CUDA_CACHE_PATH is set.
+hardware_decoding = "auto"
 x264_preset = "veryfast"
 x264_crf = 21
 max_width = 1920
@@ -44,3 +51,13 @@ idle_timeout_secs = 60
 # Rescan all libraries this often (minutes). 0 turns it off.
 interval_minutes = 60
 probe_concurrency = 4
+
+[subtitles]
+# Subtitles can be searched for and downloaded from OpenSubtitles.com and
+# SubDL (accounts and languages are set in the web client under Settings).
+# Release builds include API keys for both; when building from source, set
+# your own here (or in WATCHIP_OPENSUBTITLES_API_KEY / WATCHIP_SUBDL_API_KEY).
+# opensubtitles_api_key = ""
+# subdl_api_key = ""
+# Look for missing subtitles this often (hours), besides after every scan.
+search_interval_hours = 6

@@ -28,7 +28,22 @@ still missing (see [Roadmap](#roadmap)).
   requests).
 - **On-the-fly transcoding** to H.264/AAC HLS with ffmpeg for everything else,
   including instant seeking anywhere in the file. Uses VideoToolbox on macOS;
-  libx264, NVENC and Quick Sync are supported.
+  libx264, NVENC and Quick Sync are supported. With NVENC, decoding, scaling
+  and HDR to SDR conversion run on the NVIDIA card as well, so 4K HDR plays
+  even on a slow server processor.
+- **Subtitles**, embedded or in files next to the video. Text subtitles (SRT,
+  ASS/SSA, WebVTT, MP4 timed text) are converted to WebVTT and drawn by the
+  client, so they never force a transcode; files in older encodings such as
+  Windows-1252 are converted to UTF-8. Image subtitles (Blu-ray PGS, DVD and
+  DVB) are burned into the video while transcoding. Watchip remembers the
+  subtitle language each user last picked and turns it on by itself, except
+  when the audio is already in that language; forced subtitles are always
+  shown.
+- **Subtitles from the internet**: search OpenSubtitles.com and SubDL from
+  the player (results made for your exact file come first), or have Watchip
+  download missing subtitles in your languages by itself after every scan.
+  Downloads are saved next to the video, or in Watchip's data folder when
+  the media folder is read-only.
 - **Accounts**: an admin created on first run, plus additional users. Watch
   progress, watched state, resume and *next episode* are per user.
 
@@ -43,10 +58,17 @@ docker run -d --name watchip -p 8460:8460 \
   ghcr.io/filipw99/watchip-server:latest
 ```
 
-Images are published for every tagged release. The image includes ffmpeg
-and runs on x86_64 and arm64 (Raspberry Pi 4/5,
-most NAS boxes). See [`docker/compose.yml`](docker/compose.yml) for a
-Compose file. Add libraries for folders under `/media` in Settings.
+Images are published for every tagged release. The image includes
+[Jellyfin's ffmpeg build](https://github.com/jellyfin/jellyfin-ffmpeg) and
+runs on x86_64 and arm64 (Raspberry Pi 4/5, most NAS boxes). See
+[`docker/compose.yml`](docker/compose.yml) for a Compose file. Add libraries
+for folders under `/media` in Settings.
+
+With an NVIDIA graphics card, install the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/),
+add `--gpus all` to `docker run`, and set `video_encoder = "h264_nvenc"` in
+`watchip.toml` in the data volume. Watchip then decodes, scales and converts
+HDR on the card too; compiled GPU code is cached in `/data/cache/cuda`.
 
 ### From a release download
 
@@ -81,6 +103,12 @@ Open <http://localhost:8460>, create the admin account, then go to
 For titles and posters, create a free TMDB API key at
 <https://www.themoviedb.org/settings/api> and paste it under
 **Settings → Metadata**, then press **Refresh metadata** on your libraries.
+
+For subtitles from the internet, go to **Settings → Subtitles**. Release
+builds come with keys for SubDL and OpenSubtitles.com, so searching works
+straight away; sign in with a free OpenSubtitles account to go from 5 to 20
+OpenSubtitles downloads a day. Pick languages under *Download
+automatically* to have missing subtitles fetched without asking.
 
 To reach Watchip from a TV or phone, use your computer's address on the
 local network, e.g. `http://192.168.1.20:8460`.
@@ -120,6 +148,13 @@ Shows/
       Severance - S01E02.mkv
 ```
 
+Subtitle files are found when they're named after the video, optionally
+with a language and `forced`, `sdh` or `default`:
+`Blade Runner (1982).en.srt`, `Blade Runner (1982).sv.forced.srt`,
+`Blade Runner (1982).English.SDH.ass`. They can also be in a `Subs` folder
+next to the video, and a folder holding a single video takes any subtitle
+file in it (`English.srt`, `Subs/2_English.srt`).
+
 Scene-style names (`The.Matrix.1999.1080p.BluRay.x264.mkv`,
 `Show.Name.S01E02.720p.mkv`, `1x02`) work too. Folders named `Extras`,
 `Featurettes`, `Trailers` and files ending in `-trailer` or `-sample` are
@@ -153,10 +188,12 @@ crates/watchip-server/      The server (binary: watchip)
   src/api/                  HTTP handlers (/api/...)
   src/db/                   Database queries
   src/library/              Folder scanning and file-name parsing
-  src/media/                Finding ffmpeg, ffprobe
+  src/media/                Finding ffmpeg, ffprobe; NVIDIA (CUDA) support
   src/metadata/             TMDB client and image cache
   src/playback/             Direct play vs. transcode decision, HLS transcoder
-  tests/                    End-to-end API and transcoding tests
+  src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS,
+                            online search and automatic downloads
+  tests/                    End-to-end API, transcoding and subtitle tests
 web/                        Web client (Preact + TypeScript + Vite)
   src/nav.ts                Arrow-key (spatial) navigation for TV remotes
   src/pages/                Screens
@@ -174,6 +211,19 @@ web/                        Web client (Preact + TypeScript + Vite)
    timestamps offset to match the playlist, so seeking is immediate and the
    player never notices the restart. ffmpeg is stopped when it gets far ahead
    of playback or nobody is watching, and old segments are deleted.
+   With `h264_nvenc`, formats the card is known to decode (H.264 8-bit, HEVC
+   8- and 10-bit, VC-1, and AV1 on cards that pass a check at start-up) are
+   decoded, scaled and, with `tonemap_cuda`, converted from HDR on the card.
+   If ffmpeg fails there, or produces nothing for 10 seconds, the session
+   continues on the processor.
+
+4. Subtitles: the response lists every subtitle track and which one to
+   show. Text tracks come from `/api/play/{session}/subtitles/{id}.vtt`,
+   converted by ffmpeg the first time and cached under
+   `<data dir>/cache/subtitles` (an embedded track means reading the whole
+   video file once, so all its text tracks are converted together). The
+   client draws the cues itself, so they look the same everywhere. Choosing
+   an image track starts a transcode with the subtitles laid over the video.
 
 Stream URLs contain a random session id rather than the user's token, so
 `<video>` elements and native HLS players (Safari, TVs) can load them.
@@ -205,6 +255,13 @@ Packaging means adding an `appinfo.json` and icon, then installing with LG's
   TMDB.* TMDB's terms require this notice and their logo in an About/Credits
   area, and a separate agreement for commercial use. Users bring their own
   API key.
+- OpenSubtitles.com: Watchip uses one API key for the application, as their
+  [integrator terms](https://opensubtitles.stoplight.io/docs/opensubtitles-api/f43c0749230b3-terms-of-use-for-integrators)
+  require; users sign in with their own account, and downloads count
+  against it. On a free key the credit *Subtitles provided by
+  OpenSubtitles.com* must show wherever subtitles are searched or picked
+  (it does). Subtitles are stored only for the user who asked, next to
+  their own videos.
 
 ## Licence
 
@@ -214,10 +271,10 @@ including as a hosted service, you must offer them its source code.
 
 ## Roadmap
 
-- Subtitles (text tracks to WebVTT, burn-in for image-based ones)
+- More subtitle formats: VobSub files (`.idx`/`.sub`), and ASS styling and
+  positioning (only the text is shown today)
 - Remuxing without re-encoding when only the container or audio is
   unsupported
-- HDR to SDR tone mapping (needs an ffmpeg build with `zscale`)
 - Up-next / autoplay of the next episode
 - LG webOS packaging
 - Filesystem watching instead of periodic scans

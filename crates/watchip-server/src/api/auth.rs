@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::auth::{AuthUser, hash_password, new_token, validate_credentials, verify_password};
 use crate::db::users::{self, User};
 use crate::error::{ApiError, ApiResult};
+use crate::media::language;
 use crate::state::AppState;
+use crate::subtitles::UNKNOWN_LANGUAGE;
 
 #[derive(Deserialize)]
 pub struct Credentials {
@@ -80,4 +82,38 @@ pub async fn logout(
 
 pub async fn me(auth: AuthUser) -> Json<User> {
     Json(auth.user)
+}
+
+/// Per-user playback preferences.
+#[derive(Serialize, Deserialize)]
+pub struct Preferences {
+    /// Subtitles to show when starting a video: an ISO 639 language code,
+    /// "und" for subtitles without a language, or null for none (forced
+    /// subtitles are still shown).
+    subtitle_language: Option<String>,
+}
+
+pub async fn preferences(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> ApiResult<Json<Preferences>> {
+    let subtitle_language = users::subtitle_language(&state.db, auth.user.id).await?;
+    Ok(Json(Preferences { subtitle_language }))
+}
+
+pub async fn set_preferences(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<Preferences>,
+) -> ApiResult<Json<Preferences>> {
+    let subtitle_language = match body.subtitle_language.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(UNKNOWN_LANGUAGE) => Some(UNKNOWN_LANGUAGE.to_string()),
+        Some(code) => Some(
+            language::normalize(code)
+                .ok_or_else(|| ApiError::bad_request("unknown subtitle language"))?,
+        ),
+    };
+    users::set_subtitle_language(&state.db, auth.user.id, subtitle_language.as_deref()).await?;
+    Ok(Json(Preferences { subtitle_language }))
 }

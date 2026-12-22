@@ -3,7 +3,9 @@
 //! ffmpeg is always run as a separate process and never linked, so Watchip
 //! itself carries no ffmpeg licence obligations.
 
+pub mod cuda;
 pub mod ffmpeg;
+pub mod language;
 pub mod probe;
 
 use std::ffi::OsString;

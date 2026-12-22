@@ -16,6 +16,7 @@ pub struct Config {
     pub metadata: MetadataConfig,
     pub transcode: TranscodeConfig,
     pub scanner: ScannerConfig,
+    pub subtitles: SubtitlesConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -79,6 +80,8 @@ pub struct TranscodeConfig {
     /// H.264 encoder: "libx264" (software), "h264_videotoolbox" (macOS),
     /// "h264_nvenc" (NVIDIA), "h264_qsv" (Intel) or "auto".
     pub video_encoder: String,
+    /// With h264_nvenc, also decode, scale and convert HDR on the card.
+    pub hardware_decoding: HardwareDecoding,
     /// x264 speed preset when using libx264.
     pub x264_preset: String,
     /// x264 constant rate factor when using libx264 (lower is better quality).
@@ -105,6 +108,7 @@ impl Default for TranscodeConfig {
             ffmpeg_path: None,
             ffprobe_path: None,
             video_encoder: "auto".to_string(),
+            hardware_decoding: HardwareDecoding::Auto,
             x264_preset: "veryfast".to_string(),
             x264_crf: 21,
             max_width: 1920,
@@ -117,6 +121,16 @@ impl Default for TranscodeConfig {
     }
 }
 
+/// Whether video is decoded on the graphics card while transcoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HardwareDecoding {
+    /// When the encoder, ffmpeg and the video's format allow it.
+    #[default]
+    Auto,
+    Off,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ScannerConfig {
@@ -124,6 +138,65 @@ pub struct ScannerConfig {
     pub interval_minutes: u64,
     /// How many files are probed with ffprobe at the same time.
     pub probe_concurrency: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SubtitlesConfig {
+    /// OpenSubtitles.com API key. Release builds include Watchip's own key;
+    /// set this only when building from source.
+    pub opensubtitles_api_key: Option<String>,
+    /// SubDL API key. Release builds include one; a key entered under
+    /// Settings takes precedence.
+    pub subdl_api_key: Option<String>,
+    /// Look for missing subtitles this often (hours), besides after every
+    /// library scan. 0 only searches after scans.
+    pub search_interval_hours: u64,
+    /// Base URL of the OpenSubtitles.com API. Only changed for testing.
+    pub opensubtitles_api_url: String,
+    /// Base URL of the SubDL API. Only changed for testing.
+    pub subdl_api_url: String,
+    /// Where SubDL files are downloaded from. Only changed for testing.
+    pub subdl_download_url: String,
+}
+
+impl Default for SubtitlesConfig {
+    fn default() -> Self {
+        Self {
+            opensubtitles_api_key: None,
+            subdl_api_key: None,
+            search_interval_hours: 6,
+            opensubtitles_api_url: "https://api.opensubtitles.com/api/v1".to_string(),
+            subdl_api_url: "https://api.subdl.com/api/v1".to_string(),
+            subdl_download_url: "https://dl.subdl.com".to_string(),
+        }
+    }
+}
+
+impl SubtitlesConfig {
+    /// The OpenSubtitles API key: the configured one, or the one built in
+    /// (from WATCHIP_OPENSUBTITLES_API_KEY, or OPENSUBTITLE_API_KEY, at
+    /// build time).
+    pub fn opensubtitles_key(&self) -> Option<String> {
+        non_empty(self.opensubtitles_api_key.as_deref())
+            .or_else(|| non_empty(option_env!("WATCHIP_OPENSUBTITLES_API_KEY")))
+            .or_else(|| non_empty(option_env!("OPENSUBTITLE_API_KEY")))
+    }
+
+    /// The SubDL API key from the configuration, or the one built in
+    /// (from WATCHIP_SUBDL_API_KEY, or SUBDL_KEY, at build time).
+    pub fn subdl_key(&self) -> Option<String> {
+        non_empty(self.subdl_api_key.as_deref())
+            .or_else(|| non_empty(option_env!("WATCHIP_SUBDL_API_KEY")))
+            .or_else(|| non_empty(option_env!("SUBDL_KEY")))
+    }
+}
+
+fn non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
 }
 
 impl Default for ScannerConfig {
@@ -150,6 +223,11 @@ pub struct Paths {
     pub data_dir: PathBuf,
     pub database: PathBuf,
     pub image_cache: PathBuf,
+    pub subtitle_cache: PathBuf,
+    /// The NVIDIA driver's compiler cache for CUDA filters.
+    pub cuda_cache: PathBuf,
+    /// Downloaded subtitles for videos in read-only folders.
+    pub downloaded_subtitles: PathBuf,
     pub transcodes: PathBuf,
     pub web_dir: Option<PathBuf>,
 }
@@ -168,6 +246,9 @@ impl Paths {
         Ok(Self {
             database: data_dir.join("watchip.db"),
             image_cache: data_dir.join("cache").join("images"),
+            subtitle_cache: data_dir.join("cache").join("subtitles"),
+            cuda_cache: data_dir.join("cache").join("cuda"),
+            downloaded_subtitles: data_dir.join("subtitles"),
             transcodes,
             web_dir: config.server.web_dir.clone().or_else(find_web_dir),
             data_dir,
@@ -175,7 +256,13 @@ impl Paths {
     }
 
     pub fn create_dirs(&self) -> anyhow::Result<()> {
-        for dir in [&self.data_dir, &self.image_cache, &self.transcodes] {
+        for dir in [
+            &self.data_dir,
+            &self.image_cache,
+            &self.subtitle_cache,
+            &self.downloaded_subtitles,
+            &self.transcodes,
+        ] {
             std::fs::create_dir_all(dir)
                 .with_context(|| format!("creating directory {}", dir.display()))?;
         }
@@ -219,11 +306,13 @@ mod tests {
 
             [transcode]
             video_encoder = "libx264"
+            hardware_decoding = "off"
             "#,
         )
         .unwrap();
         assert_eq!(config.server.bind.port(), 9000);
         assert_eq!(config.transcode.video_encoder, "libx264");
+        assert_eq!(config.transcode.hardware_decoding, HardwareDecoding::Off);
         assert_eq!(config.transcode.segment_seconds, 6);
         assert_eq!(config.metadata.language, "en-US");
     }

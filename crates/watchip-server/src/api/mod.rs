@@ -7,6 +7,7 @@ mod items;
 mod libraries;
 mod playback;
 mod settings;
+mod subtitles;
 mod system;
 mod users;
 
@@ -25,6 +26,10 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
         .route("/auth/me", get(auth::me))
+        .route(
+            "/auth/me/preferences",
+            get(auth::preferences).put(auth::set_preferences),
+        )
         .route("/users", get(users::list).post(users::create))
         .route("/users/{id}", delete(users::delete))
         .route("/users/{id}/password", put(users::set_password))
@@ -49,6 +54,10 @@ pub fn router(state: AppState) -> Router {
         .route("/items/{id}/watched", put(items::set_watched))
         .route("/items/{id}/match", put(items::set_match))
         .route("/items/{id}/play", post(playback::start))
+        .route(
+            "/items/{id}/subtitles/online",
+            get(subtitles::search).post(subtitles::download),
+        )
         .route("/play/{session}", delete(playback::stop))
         .route("/play/{session}/stream", get(playback::stream))
         .route(
@@ -60,6 +69,7 @@ pub fn router(state: AppState) -> Router {
             get(playback::media_playlist),
         )
         .route("/play/{session}/hls/{segment}", get(playback::segment))
+        .route("/play/{session}/subtitles/{track}", get(playback::subtitle))
         .route("/images/{size}/{file}", get(images::get))
         .fallback(|| async { ApiError::NotFound })
         .with_state(state);

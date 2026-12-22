@@ -7,21 +7,36 @@
 //   Up / Down        show the controls
 //   Back             hide the controls, then leave the player
 //   Media keys       play, pause, stop, rewind, fast-forward
+//   Subtitle key, C  choose subtitles
 
 import type Hls from 'hls.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { type Item, type PlayResponse, api, sendProgressBeacon, serverPath, stopPlaybackBeacon } from '../api';
+import {
+  type Item,
+  type PlayOptions,
+  type PlayResponse,
+  type SubtitleDownload,
+  type SubtitleTrack,
+  api,
+  sendProgressBeacon,
+  serverPath,
+  stopPlaybackBeacon,
+} from '../api';
 import { detectCapabilities, supportsNativeHls } from '../capabilities';
+import { OnlineSubtitlesDialog } from '../components/OnlineSubtitles';
 import { Button, Dialog, Icon, Spinner } from '../components/ui';
 import { episodeCode, formatDuration, languageName } from '../format';
 import { useInterval } from '../hooks';
 import { KEY, directionOf, focusElement, isBackKey, pushBackHandler } from '../nav';
 import { goBack } from '../router';
+import { type Cue, CueIndex, parseVtt, preferenceFor, subtitleLabel } from '../subtitles';
 
 const HIDE_AFTER_MS = 4000;
 const SEEK_STEP = 10;
 const PROGRESS_EVERY_MS = 10000;
+const SUBTITLE_RETRIES = 3;
+const NOTICE_MS = 5000;
 
 interface Source {
   play: PlayResponse;
@@ -41,6 +56,17 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const [overlay, setOverlay] = useState(true);
   const [pendingSeek, setPendingSeek] = useState<number | null>(null);
   const [audioDialog, setAudioDialog] = useState(false);
+  const [subtitleDialog, setSubtitleDialog] = useState(false);
+  const [onlineDialog, setOnlineDialog] = useState(false);
+  // The file's subtitle tracks; grows when subtitles are downloaded.
+  const [tracks, setTracks] = useState<SubtitleTrack[]>([]);
+  // The subtitle track shown; text tracks are drawn here, image tracks are
+  // burned into the video by the server.
+  const [subtitleId, setSubtitleId] = useState<string | null>(null);
+  const [cueIndex, setCueIndex] = useState<CueIndex | null>(null);
+  const [activeCues, setActiveCues] = useState<Cue[]>([]);
+  const [subtitleNotice, setSubtitleNotice] = useState<string | null>(null);
+  const subtitleRef = useRef<string | null>(null);
   const hideTimer = useRef<number | undefined>(undefined);
   const seekTimer = useRef<number | undefined>(undefined);
   const pendingSeekRef = useRef<number | null>(null);
@@ -49,7 +75,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
   // ----- starting playback -----
 
-  const startSession = async (startAt: number, options: { force_transcode?: boolean; audio_stream?: number } = {}) => {
+  const startSession = async (startAt: number, options: PlayOptions = {}) => {
     setError(null);
     setBuffering(true);
     try {
@@ -148,6 +174,80 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     };
   }, [source]);
 
+  // ----- subtitles -----
+
+  useEffect(() => {
+    if (!source) return;
+    subtitleRef.current = source.play.subtitle;
+    setSubtitleId(source.play.subtitle);
+    setTracks(source.play.subtitles);
+  }, [source]);
+
+  // Load the cues of the chosen text track.
+  useEffect(() => {
+    setCueIndex(null);
+    setSubtitleNotice(null);
+    const track = subtitleId ? tracks.find((t) => t.id === subtitleId) : undefined;
+    if (!track || track.format !== 'text' || !track.url) return;
+    const url = serverPath(track.url);
+    let cancelled = false;
+    let retryTimer: number | undefined;
+    // Embedded subtitles are read out of the whole video file the first
+    // time, which can take a while.
+    const noticeTimer = window.setTimeout(() => {
+      if (!cancelled) setSubtitleNotice('Loading subtitles…');
+    }, 1500);
+    const load = (attempt: number) => {
+      fetch(url)
+        .then((response) => {
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          return response.text();
+        })
+        .then((text) => {
+          if (cancelled) return;
+          window.clearTimeout(noticeTimer);
+          setSubtitleNotice(null);
+          setCueIndex(new CueIndex(parseVtt(text)));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          if (attempt < SUBTITLE_RETRIES) {
+            retryTimer = window.setTimeout(() => load(attempt + 1), 2000 * attempt);
+            return;
+          }
+          window.clearTimeout(noticeTimer);
+          setSubtitleNotice("Subtitles couldn't be loaded");
+          retryTimer = window.setTimeout(() => setSubtitleNotice(null), NOTICE_MS);
+        });
+    };
+    load(1);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(noticeTimer);
+      window.clearTimeout(retryTimer);
+    };
+  }, [tracks, subtitleId]);
+
+  // Show the cues for the current time, checking every frame so they appear
+  // on time (timeupdate only fires a few times a second).
+  useEffect(() => {
+    const video = videoRef.current;
+    setActiveCues([]);
+    if (!video || !cueIndex || !cueIndex.size) return;
+    let frame = 0;
+    let shown: Cue[] = [];
+    const tick = () => {
+      const now = cueIndex.at(video.currentTime);
+      if (now.length !== shown.length || now.some((cue, i) => cue !== shown[i])) {
+        shown = now;
+        setActiveCues(now);
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    tick();
+    return () => window.cancelAnimationFrame(frame);
+  }, [cueIndex]);
+
   // Stop the server-side session when switching sources or leaving.
   useEffect(() => {
     if (!source) return;
@@ -209,7 +309,10 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       if (source.play.method === 'direct' && !triedTranscode.current) {
         // The browser couldn't play the original file after all.
         triedTranscode.current = true;
-        startSession(video.currentTime || source.start, { force_transcode: true });
+        startSession(video.currentTime || source.start, {
+          force_transcode: true,
+          subtitle: subtitleRef.current || 'none',
+        });
       } else if (source.play.method === 'direct') {
         setError("This file can't be played.");
       }
@@ -286,18 +389,25 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   };
 
   // Back first hides the controls, then leaves.
+  const dialogOpen = audioDialog || subtitleDialog || onlineDialog;
+
+  // Hide the controls again after a choice that didn't restart playback.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!dialogOpen && video && !video.paused) scheduleHide();
+  }, [dialogOpen]);
   useEffect(() => {
     return pushBackHandler(() => {
-      if (audioDialog) return false;
+      if (dialogOpen) return false;
       stop();
       return true;
     });
-  }, [audioDialog, source]);
+  }, [dialogOpen, source]);
 
   // Keys handled before the global arrow-key navigation.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (audioDialog) return;
+      if (dialogOpen) return;
       const code = event.keyCode;
       const consume = () => {
         event.preventDefault();
@@ -336,6 +446,14 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           consume();
           seekBy(SEEK_STEP * 3);
           return;
+        case KEY.SUBTITLES:
+        case KEY.C:
+          consume();
+          if (source && (tracks.length || source.play.online_subtitles)) {
+            showOverlay(false);
+            setSubtitleDialog(true);
+          }
+          return;
       }
       const dir = directionOf(event);
       if (!overlay) {
@@ -359,7 +477,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [overlay, paused, audioDialog, pendingSeek, totalDuration, source]);
+  }, [overlay, paused, dialogOpen, pendingSeek, totalDuration, source]);
 
   // Focus the play button when the controls first appear.
   useEffect(() => {
@@ -373,7 +491,39 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const switchAudio = (index: number) => {
     setAudioDialog(false);
     const video = videoRef.current;
-    startSession(video ? video.currentTime : 0, { audio_stream: index });
+    startSession(video ? video.currentTime : 0, { audio_stream: index, subtitle: subtitleRef.current || 'none' });
+  };
+
+  const chooseSubtitle = (track: SubtitleTrack | null) => {
+    setSubtitleDialog(false);
+    if (!source) return;
+    api.setPreferences({ subtitle_language: preferenceFor(track) }).catch(() => undefined);
+    const current = tracks.find((t) => t.id === subtitleRef.current);
+    const burnedIn = current && current.format === 'image';
+    if (burnedIn || (track && track.format === 'image')) {
+      // Burned-in subtitles need a new transcode.
+      const video = videoRef.current;
+      startSession(video ? video.currentTime : source.start, {
+        audio_stream: source.play.selected_audio === null ? undefined : source.play.selected_audio,
+        subtitle: track ? track.id : 'none',
+      });
+      return;
+    }
+    subtitleRef.current = track ? track.id : null;
+    setSubtitleId(subtitleRef.current);
+  };
+
+  // A downloaded subtitle joins the list and is shown straight away.
+  const onlineDownloaded = (result: SubtitleDownload) => {
+    setOnlineDialog(false);
+    if (!result.subtitles || !result.track_id) return;
+    const track = result.subtitles.find((t) => t.id === result.track_id) || null;
+    setTracks(result.subtitles);
+    if (track) {
+      api.setPreferences({ subtitle_language: preferenceFor(track) }).catch(() => undefined);
+      subtitleRef.current = track.id;
+      setSubtitleId(track.id);
+    }
   };
 
   const shownTime = pendingSeek ?? time;
@@ -390,6 +540,31 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       }}
     >
       <video ref={videoRef} class="player-video" playsInline preload="auto" />
+      {(activeCues.length > 0 || subtitleNotice) && !error && (
+        <div class="player-subs" aria-hidden="true">
+          {subtitleNotice && <div class="player-subs-notice">{subtitleNotice}</div>}
+          {activeCues.map((cue, i) => (
+            <div key={i} class="player-cue">
+              {cue.lines.map((line, j) => (
+                <div key={j} class="player-cue-line">
+                  <span>
+                    {line.map((run, k) => (
+                      <span
+                        key={k}
+                        class={[run.italic ? 'cue-i' : '', run.bold ? 'cue-b' : '', run.underline ? 'cue-u' : '']
+                          .join(' ')
+                          .trim()}
+                      >
+                        {run.text}
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
       {buffering && !error && (
         <div class="player-center">
           <Spinner />
@@ -459,6 +634,15 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
                   {Icon.audio}
                 </button>
               )}
+              {source && (tracks.length > 0 || source.play.online_subtitles) && (
+                <button
+                  class={`icon-btn focusable${subtitleId ? ' icon-btn-on' : ''}`}
+                  aria-label="Subtitles"
+                  onClick={() => setSubtitleDialog(true)}
+                >
+                  {Icon.subtitles}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -480,6 +664,49 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
             ))}
           </div>
         </Dialog>
+      )}
+      {subtitleDialog && source && (
+        <Dialog title="Subtitles" onClose={() => setSubtitleDialog(false)}>
+          <div class="option-list">
+            <button
+              class={`option focusable${subtitleId === null ? ' active' : ''}`}
+              data-autofocus={subtitleId === null ? '' : undefined}
+              onClick={() => chooseSubtitle(null)}
+            >
+              Off
+            </button>
+            {tracks.map((track) => (
+              <button
+                key={track.id}
+                class={`option focusable${track.id === subtitleId ? ' active' : ''}`}
+                data-autofocus={track.id === subtitleId ? '' : undefined}
+                onClick={() => chooseSubtitle(track)}
+              >
+                {subtitleLabel(track)}
+              </button>
+            ))}
+            {source.play.online_subtitles && (
+              <button
+                class="option focusable option-action"
+                onClick={() => {
+                  setSubtitleDialog(false);
+                  setOnlineDialog(true);
+                }}
+              >
+                Search online…
+              </button>
+            )}
+          </div>
+        </Dialog>
+      )}
+      {onlineDialog && source && (
+        <OnlineSubtitlesDialog
+          itemId={id}
+          fileId={source.play.file.id}
+          sessionId={source.play.session_id}
+          onDownloaded={onlineDownloaded}
+          onClose={() => setOnlineDialog(false)}
+        />
       )}
     </div>
   );

@@ -4,6 +4,7 @@ import { useState } from 'preact/hooks';
 
 import { type FsListing, type Library, type LibraryKind, type User, api } from '../api';
 import { Button, Dialog, ErrorMessage, Spinner, TextField } from '../components/ui';
+import { SUBTITLE_LANGUAGES, languageName } from '../format';
 import { useAsync, useInterval, usePageFocus } from '../hooks';
 
 const SOURCE_URL = 'https://github.com/FilipW99/Watchip-Server';
@@ -19,6 +20,7 @@ export function SettingsPage({ user, onSignOut, onLibrariesChanged }: {
       <h1>{user.is_admin ? 'Settings' : 'Account'}</h1>
       {user.is_admin && <LibrariesSection onChanged={onLibrariesChanged} />}
       {user.is_admin && <MetadataSection />}
+      {user.is_admin && <SubtitlesSection />}
       {user.is_admin && <UsersSection self={user} />}
       <AccountSection user={user} onSignOut={onSignOut} />
       {user.is_admin && <StatusSection />}
@@ -288,6 +290,163 @@ function MetadataSection() {
           Save
         </Button>
       </form>
+    </section>
+  );
+}
+
+// ----- subtitles -----
+
+/** Offered first for automatic downloads. */
+const COMMON_LANGUAGES = ['eng', 'swe', 'nor', 'dan', 'fin', 'ger', 'fre', 'spa', 'ita', 'dut'];
+
+function SubtitlesSection() {
+  const { data, reload } = useAsync(() => api.settings(), []);
+  const [username, setUsername] = useState<string | null>(null);
+  const [password, setPassword] = useState('');
+  const [subdlKey, setSubdlKey] = useState('');
+  const [languages, setLanguages] = useState<string[] | null>(null);
+  const [allLanguages, setAllLanguages] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!data) return null;
+  const settings = data.subtitles;
+  const selected = languages || settings.auto_languages;
+
+  const update = async (body: Parameters<typeof api.updateSettings>[0], done: string) => {
+    setError(null);
+    setMessage(null);
+    try {
+      await api.updateSettings(body);
+      setMessage(done);
+      reload();
+      return true;
+    } catch (err) {
+      setError((err as Error).message);
+      return false;
+    }
+  };
+
+  const signIn = async (e: Event) => {
+    e.preventDefault();
+    const name = (username === null ? settings.opensubtitles_username || '' : username).trim();
+    if (await update({ opensubtitles_username: name, opensubtitles_password: password }, 'Signed in to OpenSubtitles.')) {
+      setPassword('');
+    }
+  };
+
+  const saveSubdl = async (e: Event) => {
+    e.preventDefault();
+    if (await update({ subdl_api_key: subdlKey.trim() }, subdlKey.trim() ? 'SubDL key saved.' : 'SubDL key removed.')) {
+      setSubdlKey('');
+    }
+  };
+
+  const toggle = (code: string) => {
+    const next = selected.indexOf(code) === -1 ? selected.concat([code]) : selected.filter((c) => c !== code);
+    setLanguages(next);
+    update(
+      { auto_subtitle_languages: next },
+      next.length ? 'Missing subtitles will be downloaded automatically.' : 'Automatic downloads are off.',
+    );
+  };
+
+  const choices = allLanguages
+    ? SUBTITLE_LANGUAGES
+    : COMMON_LANGUAGES.concat(selected.filter((code) => COMMON_LANGUAGES.indexOf(code) === -1));
+
+  return (
+    <section class="settings-section">
+      <h2>Subtitles</h2>
+      <p class="muted">
+        Watchip can find subtitles online: in the player, choose Subtitles, then Search online. It can also download
+        them by itself for every video that lacks them in the languages you pick below, after each library scan and
+        every few hours.
+      </p>
+
+      <h3>Download automatically</h3>
+      <div class="chips" data-nav-group="auto-subtitle-languages">
+        {choices.map((code) => (
+          <button
+            type="button"
+            key={code}
+            class={`chip focusable${selected.indexOf(code) !== -1 ? ' active' : ''}`}
+            aria-pressed={selected.indexOf(code) !== -1}
+            onClick={() => toggle(code)}
+          >
+            {selected.indexOf(code) !== -1 ? '✓ ' : ''}
+            {languageName(code)}
+          </button>
+        ))}
+        {!allLanguages && (
+          <button type="button" class="chip focusable" onClick={() => setAllLanguages(true)}>
+            More languages
+          </button>
+        )}
+      </div>
+      <p class="muted">
+        {selected.length
+          ? `Downloading ${selected.map((code) => languageName(code)).join(', ')} subtitles when they're missing.`
+          : 'Off. Pick one or more languages to turn it on.'}
+      </p>
+
+      <h3>SubDL</h3>
+      <form class="form" onSubmit={saveSubdl}>
+        <p class="muted">
+          {settings.subdl_api_key_set
+            ? 'Using your own SubDL API key.'
+            : settings.subdl_builtin
+              ? 'Ready to use: this copy of Watchip has a SubDL key. You can enter your own key instead.'
+              : 'Create a free account at subdl.com and copy the API key from your account panel.'}
+        </p>
+        <TextField
+          label={settings.subdl_api_key_set ? 'SubDL API key (saved; enter a new one to replace it)' : 'SubDL API key'}
+          type="password"
+          value={subdlKey}
+          onInput={setSubdlKey}
+          autocomplete="off"
+        />
+        <div class="dialog-actions" data-nav-group="subdl-actions">
+          <Button type="submit" primary>
+            Save
+          </Button>
+          {settings.subdl_api_key_set && (
+            <Button onClick={() => update({ subdl_api_key: '' }, 'SubDL key removed.')}>Remove key</Button>
+          )}
+        </div>
+      </form>
+
+      {settings.opensubtitles_available && <h3>OpenSubtitles.com</h3>}
+      {settings.opensubtitles_available && (
+        <form class="form" onSubmit={signIn}>
+          <p class="muted">
+            Without an account, Watchip can download 5 subtitles a day. Sign in with a free account for 20 a day (VIP
+            accounts get 1,000). Watchip keeps the password in its database so it can sign in again each day.
+          </p>
+          {settings.opensubtitles_status && <p class="status-line">{settings.opensubtitles_status}</p>}
+          <TextField
+            label="Username"
+            value={username === null ? settings.opensubtitles_username || '' : username}
+            onInput={setUsername}
+            autocomplete="off"
+          />
+          <TextField label="Password" type="password" value={password} onInput={setPassword} autocomplete="off" />
+          <div class="dialog-actions" data-nav-group="opensubtitles-actions">
+            <Button type="submit" primary>
+              Sign in
+            </Button>
+            {settings.opensubtitles_username && (
+              <Button onClick={() => update({ opensubtitles_username: '' }, 'Signed out of OpenSubtitles.')}>
+                Sign out
+              </Button>
+            )}
+          </div>
+        </form>
+      )}
+
+      {error && <p class="form-error">{error}</p>}
+      {message && <p class="form-ok">{message}</p>}
+      {settings.opensubtitles_available && <p class="muted attribution">Subtitles provided by OpenSubtitles.com</p>}
     </section>
   );
 }

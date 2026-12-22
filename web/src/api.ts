@@ -82,6 +82,20 @@ export interface StreamInfo {
   height?: number;
 }
 
+export interface SubtitleTrack {
+  id: string;
+  codec: string;
+  /** Text tracks come as WebVTT; image tracks are burned into the video. */
+  format: 'text' | 'image';
+  language?: string;
+  title?: string;
+  default: boolean;
+  forced: boolean;
+  hearing_impaired: boolean;
+  external: boolean;
+  url?: string;
+}
+
 export interface MediaFile {
   id: number;
   path: string;
@@ -132,8 +146,54 @@ export interface PlayResponse {
   reasons: string[];
   file: MediaFile;
   audio_streams: StreamInfo[];
-  subtitle_streams: StreamInfo[];
   selected_audio: number | null;
+  subtitles: SubtitleTrack[];
+  /** The subtitle track to show, if any. */
+  subtitle: string | null;
+  /** Whether subtitles can be searched for online. */
+  online_subtitles: boolean;
+}
+
+export type SubtitleProvider = 'opensubtitles' | 'subdl';
+
+/** A subtitle found online. */
+export interface SubtitleCandidate {
+  provider: SubtitleProvider;
+  id: string;
+  language: string;
+  release: string | null;
+  hearing_impaired: boolean;
+  forced: boolean;
+  /** Made for this exact file. */
+  hash_match: boolean;
+  machine_translated: boolean;
+  downloads: number | null;
+  score: number;
+}
+
+export interface OnlineSubtitleSearch {
+  language: string;
+  languages: string[];
+  providers: { key: SubtitleProvider; name: string }[];
+  results: SubtitleCandidate[];
+  errors: string[];
+}
+
+export interface SubtitleDownload {
+  track_id: string | null;
+  subtitles: SubtitleTrack[] | null;
+}
+
+export interface PlayOptions {
+  force_transcode?: boolean;
+  audio_stream?: number;
+  /** A subtitle track id, or 'none'. Left out, the server picks. */
+  subtitle?: string;
+  file_id?: number;
+}
+
+export interface Preferences {
+  subtitle_language: string | null;
 }
 
 export interface Settings {
@@ -141,6 +201,25 @@ export interface Settings {
   tmdb_api_key_set: boolean;
   tmdb_api_key_from_config: boolean;
   metadata_language: string;
+  subtitles: SubtitleSettings;
+}
+
+export interface SubtitleSettings {
+  opensubtitles_available: boolean;
+  opensubtitles_username: string | null;
+  opensubtitles_status: string | null;
+  subdl_api_key_set: boolean;
+  subdl_builtin: boolean;
+  auto_languages: string[];
+}
+
+export interface SettingsUpdate {
+  tmdb_api_key?: string;
+  metadata_language?: string;
+  opensubtitles_username?: string;
+  opensubtitles_password?: string;
+  subdl_api_key?: string;
+  auto_subtitle_languages?: string[];
 }
 
 export interface SystemStatus {
@@ -281,6 +360,8 @@ export const api = {
     request<{ token: string; user: User }>('POST', '/api/auth/login', { username, password, device_name: deviceName() }),
   logout: () => request<unknown>('POST', '/api/auth/logout'),
   me: () => request<User>('GET', '/api/auth/me'),
+  preferences: () => request<Preferences>('GET', '/api/auth/me/preferences'),
+  setPreferences: (body: Preferences) => request<Preferences>('PUT', '/api/auth/me/preferences', body),
 
   home: () => request<Home>('GET', '/api/home'),
   libraries: () => request<Library[]>('GET', '/api/libraries'),
@@ -305,12 +386,24 @@ export const api = {
     request<MetadataCandidate[]>('GET', `/api/metadata/search?kind=${kind}&q=${encodeURIComponent(q)}`),
   setMatch: (id: number, tmdbId: number) => request<unknown>('PUT', `/api/items/${id}/match`, { tmdb_id: tmdbId }),
 
-  play: (id: number, body: { capabilities: Capabilities; force_transcode?: boolean; audio_stream?: number; file_id?: number }) =>
+  play: (id: number, body: PlayOptions & { capabilities: Capabilities }) =>
     request<PlayResponse>('POST', `/api/items/${id}/play`, body),
   stopPlayback: (sessionId: string) => request<unknown>('DELETE', `/api/play/${sessionId}`),
+  searchSubtitles: (id: number, language: string | null, fileId?: number) =>
+    request<OnlineSubtitleSearch>(
+      'GET',
+      `/api/items/${id}/subtitles/online?${[
+        language ? `language=${encodeURIComponent(language)}` : '',
+        fileId ? `file_id=${fileId}` : '',
+      ]
+        .filter(Boolean)
+        .join('&')}`,
+    ),
+  downloadSubtitle: (id: number, body: { candidate: SubtitleCandidate; file_id?: number; session_id?: string }) =>
+    request<SubtitleDownload>('POST', `/api/items/${id}/subtitles/online`, body),
 
   settings: () => request<Settings>('GET', '/api/settings'),
-  updateSettings: (body: { tmdb_api_key?: string; metadata_language?: string }) =>
+  updateSettings: (body: SettingsUpdate) =>
     request<Settings>('PUT', '/api/settings', body),
   status: () => request<SystemStatus>('GET', '/api/system/status'),
   browse: (path: string | null) =>

@@ -33,6 +33,9 @@ export const KEY = {
   REWIND: 412,
   FAST_FORWARD: 417,
   SPACE: 32,
+  /** The subtitle (CC) key on TV remotes that have one. */
+  SUBTITLES: 460,
+  C: 67,
 };
 
 const SELECTOR = '.focusable';

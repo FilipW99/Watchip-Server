@@ -14,13 +14,17 @@ use tower_http::services::ServeFile;
 use super::items::{FileView, file_view};
 use crate::auth::AuthUser;
 use crate::db::items::{self, ItemKind};
-use crate::db::watch;
+use crate::db::{users, watch};
 use crate::error::{ApiError, ApiResult};
+use crate::media::language;
 use crate::media::probe::{StreamInfo, default_audio_stream};
 use crate::playback::decision::{self, ClientCapabilities, PlayMethod};
-use crate::playback::hls::{self, TranscodePlan};
+use crate::playback::hls::{self, BurnIn, CudaFilters, TranscodePlan, Transcoder};
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
+use crate::subtitles::online::Sources;
+use crate::subtitles::webvtt::ConvertJob;
+use crate::subtitles::{self, SubtitleFormat, SubtitleTrack, TrackSource};
 
 #[derive(Deserialize, Default)]
 pub struct PlayRequest {
@@ -28,6 +32,9 @@ pub struct PlayRequest {
     file_id: Option<i64>,
     /// ffprobe stream index of the audio track to play.
     audio_stream: Option<i64>,
+    /// Id of the subtitle track to show, or "none". When left out, the
+    /// user's subtitle language decides.
+    subtitle: Option<String>,
     #[serde(default)]
     capabilities: ClientCapabilities,
     /// Always transcode, e.g. when direct play failed on the client.
@@ -48,8 +55,34 @@ pub struct PlayResponse {
     reasons: Vec<String>,
     file: FileView,
     audio_streams: Vec<StreamInfo>,
-    subtitle_streams: Vec<StreamInfo>,
     selected_audio: Option<i64>,
+    subtitles: Vec<SubtitleView>,
+    /// Id of the subtitle track to show, if any.
+    subtitle: Option<String>,
+    /// Whether subtitles can be searched for online.
+    online_subtitles: bool,
+}
+
+#[derive(Serialize)]
+pub struct SubtitleView {
+    #[serde(flatten)]
+    pub track: SubtitleTrack,
+    /// WebVTT for text tracks; image tracks are burned into the video.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// A session's subtitle tracks with their WebVTT URLs.
+pub fn subtitle_views(session: &PlaySession) -> Vec<SubtitleView> {
+    session
+        .subtitles()
+        .into_iter()
+        .map(|track| SubtitleView {
+            url: (track.format == SubtitleFormat::Text)
+                .then(|| format!("/api/play/{}/subtitles/{}.vtt", session.id, track.id)),
+            track,
+        })
+        .collect()
 }
 
 pub async fn start(
@@ -90,8 +123,41 @@ pub async fn start(
         None => default_audio,
     };
 
-    let mut decision =
-        decision::decide(&file, &request.capabilities, selected_audio, default_audio);
+    // Subtitles need ffmpeg: text tracks are converted, image tracks burned in.
+    let tracks = match &state.ffmpeg {
+        Some(_) => {
+            let path = std::path::PathBuf::from(&file.path);
+            let streams = streams.clone();
+            let root = state.paths.downloaded_subtitles.clone();
+            tokio::task::spawn_blocking(move || subtitles::find_tracks(&path, &streams, &root))
+                .await
+                .map_err(|err| anyhow::anyhow!("finding subtitles: {err}"))?
+        }
+        None => Vec::new(),
+    };
+    let subtitle = match request.subtitle.as_deref() {
+        Some("none" | "") => None,
+        // A track that has gone away (a deleted file) just means none.
+        Some(id) => tracks.iter().find(|t| t.id == id),
+        None => {
+            let preferred = users::subtitle_language(&state.db, auth.user.id).await?;
+            let audio_language = selected_audio
+                .and_then(|a| a.language.as_deref())
+                .and_then(language::normalize);
+            subtitles::auto_select(&tracks, preferred.as_deref(), audio_language.as_deref())
+                // Burning in needs a transcode, which needs the duration;
+                // don't let a preference make the file unplayable.
+                .filter(|t| t.format == SubtitleFormat::Text || file.duration_secs.is_some())
+        }
+    };
+
+    let mut decision = decision::decide(
+        &file,
+        &request.capabilities,
+        selected_audio,
+        default_audio,
+        subtitle,
+    );
     if request.force_transcode && decision.method == PlayMethod::Direct {
         decision.method = PlayMethod::Hls;
         decision
@@ -115,6 +181,15 @@ pub async fn start(
         let hdr = video
             .and_then(|v| v.color_transfer.as_deref())
             .is_some_and(|t| t == "smpte2084" || t == "arib-std-b67");
+        // Decode on the card when it's known to handle the format; HDR
+        // conversion happens there too with tonemap_cuda.
+        let cuda = ffmpeg
+            .cuda
+            .as_ref()
+            .filter(|cuda| video.is_some_and(|v| cuda.decodes(v)))
+            .map(|cuda| CudaFilters {
+                tonemap: hdr && cuda.tonemap,
+            });
         let config = &state.config.transcode;
         let max_width = request
             .capabilities
@@ -134,23 +209,37 @@ pub async fn start(
             max_video_bitrate_kbps: config.max_video_bitrate_kbps,
             audio_bitrate_kbps: config.audio_bitrate_kbps,
             tonemap: hdr && ffmpeg.supports_tonemapping(),
+            cuda,
+            burn_in: subtitle
+                .filter(|s| s.format == SubtitleFormat::Image)
+                .map(|s| match &s.source {
+                    TrackSource::Embedded(index) => BurnIn::Stream(*index),
+                    TrackSource::External(path) => BurnIn::File(path.clone()),
+                }),
         };
-        Some((plan, duration, ffmpeg.ffmpeg.clone()))
+        let transcoder = Transcoder {
+            ffmpeg: ffmpeg.ffmpeg.clone(),
+            cuda: ffmpeg.cuda.clone(),
+        };
+        Some((plan, duration, transcoder))
     } else {
         None
     };
 
+    let subtitle = subtitle.map(|s| s.id.clone());
     let session = state.playback.create(NewSession {
         user_id: auth.user.id,
         item_id,
         file_id: file.id,
         file_path: file.path.clone().into(),
         hls: hls_setup,
+        subtitles: tracks,
     });
     let url = match session.method {
         PlayMethod::Direct => format!("/api/play/{}/stream", session.id),
         PlayMethod::Hls => format!("/api/play/{}/hls/master.m3u8", session.id),
     };
+    let online_subtitles = Sources::load(&state).await?.any();
     let resume_secs = watch::for_items(&state.db, auth.user.id, &[item_id])
         .await?
         .get(&item_id)
@@ -169,12 +258,10 @@ pub async fn start(
             .filter(|s| s.kind == "audio")
             .cloned()
             .collect(),
-        subtitle_streams: streams
-            .iter()
-            .filter(|s| s.kind == "subtitle")
-            .cloned()
-            .collect(),
         selected_audio: selected_audio.map(|a| a.index),
+        subtitles: subtitle_views(&session),
+        subtitle,
+        online_subtitles,
         file: file_view(file, auth.user.is_admin),
     }))
 }
@@ -261,6 +348,62 @@ pub async fn segment(
             (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
         ],
         bytes,
+    )
+        .into_response())
+}
+
+/// A text subtitle track as WebVTT, converted (and cached) on first use.
+pub async fn subtitle(
+    State(state): State<AppState>,
+    Path((id, track)): Path<(String, String)>,
+) -> ApiResult<Response> {
+    let track_id = track.strip_suffix(".vtt").ok_or(ApiError::NotFound)?;
+    let session = session(&state, &id)?;
+    let tracks = session.subtitles();
+    let track = tracks
+        .iter()
+        .find(|t| t.id == track_id && t.format == SubtitleFormat::Text)
+        .ok_or(ApiError::NotFound)?;
+    let Some(ffmpeg) = &state.ffmpeg else {
+        return Err(ApiError::Unavailable(
+            "subtitles need ffmpeg, which isn't installed on the server".into(),
+        ));
+    };
+    let siblings = tracks
+        .iter()
+        .filter(|t| t.format == SubtitleFormat::Text)
+        .filter_map(|t| match t.source {
+            TrackSource::Embedded(index) => Some(index),
+            TrackSource::External(_) => None,
+        })
+        .collect();
+    let path = state
+        .subtitles
+        .webvtt(ConvertJob {
+            ffmpeg: ffmpeg.ffmpeg.clone(),
+            video: session.file_path.clone(),
+            track: track.clone(),
+            siblings,
+        })
+        .await
+        .map_err(|err| {
+            tracing::warn!("subtitle track {track_id}: {err:#}");
+            ApiError::Unavailable("these subtitles couldn't be converted".into())
+        })?;
+    session.touch();
+    let body = tokio::fs::read(&path).await?;
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/vtt; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=3600"),
+            ),
+        ],
+        body,
     )
         .into_response())
 }
