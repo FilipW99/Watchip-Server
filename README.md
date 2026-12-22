@@ -9,8 +9,9 @@
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue.svg)](LICENSE)
 
 Watchip is a self-hosted media server: point it at your movie and TV folders
-and watch them from a browser or the LG and Samsung TV apps. It is an early-stage
-alternative to Plex and Jellyfin, written in Rust.
+and watch them from a browser, the Android app, or the LG and Samsung TV
+apps. It is an early-stage alternative to Plex and Jellyfin, written in
+Rust.
 
 **Status: v0.1, early development.** The basics work end to end; plenty is
 still missing (see [Roadmap](#roadmap)).
@@ -37,6 +38,9 @@ still missing (see [Roadmap](#roadmap)).
   open that server's own web client, so they always match the server's
   version. Not in LG's or Samsung's store yet; see
   [The TV apps](#the-tv-apps) for installing them with Developer Mode.
+- **Android app** for phones, tablets and Google TV / Android TV (Android
+  7.0 and newer), with its own player, so many files play without being
+  converted. Not on Google Play yet; see [The Android app](#the-android-app).
 - **Direct play** of files the client supports, with seeking (HTTP range
   requests).
 - **Direct stream** when the client plays the video but not the container or
@@ -383,6 +387,7 @@ crates/watchip-server/      The server (binary: watchip)
   src/update/               Update checks, signature checks, self-install
   tests/                    End-to-end API, transcoding and subtitle tests
 docs/connecting.md          How apps find and connect to a server
+apps/android/               Android app (phones, tablets, Google TV)
 apps/webos/, apps/tizen/    LG and Samsung TV app manifests and install steps
 web/                        Web client (Preact + TypeScript + Vite)
   src/nav.ts                Arrow-key (spatial) navigation for TV remotes
@@ -524,6 +529,23 @@ with Tizen Studio. The READMEs in [`apps/webos`](apps/webos/README.md) and
 [`apps/tizen`](apps/tizen/README.md) have the steps for installing on your
 own TV with Developer Mode.
 
+### The Android app
+
+[`apps/android`](apps/android) is a native app (Kotlin, Jetpack Compose)
+for phones, tablets and Google TV / Android TV, on Android 7.0 and newer.
+It finds servers with DNS-SD and a sweep of port 8460, or takes an address,
+and signs in with a password or a code like the TV apps. Unlike them it
+has its own screens and player: Media3 ExoPlayer reads MKV, MP4, WebM and
+MPEG-TS and uses the device's own decoders, so the app tells the server
+which codecs this device plays (HEVC, 10-bit, Dolby and DTS passthrough)
+and many files play directly. It draws text subtitles itself from the
+server's WebVTT.
+
+CI builds a debug APK for every pull request that touches the app (the
+`watchip-android-debug` artifact of the *Android* workflow). See
+[`apps/android/README.md`](apps/android/README.md) for building, installing
+and release signing.
+
 ## Distribution notes
 
 - Dependencies are limited to permissive licences (MIT, Apache-2.0, BSD, ISC,
@@ -560,6 +582,6 @@ including as a hosted service, you must offer them its source code.
   - LG webOS and Samsung TVs (Tizen): done, apart from getting them into
     LG's and Samsung's stores
   - Android, one app for phones and Google TV / Android TV (most Fire TV
-    devices can use it too)
+    devices can use it too): first version done, not on Google Play yet
   - Apple, one Swift app for iPhone, iPad and Apple TV
   - Roku, if people ask for it
