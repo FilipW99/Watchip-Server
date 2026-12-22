@@ -384,6 +384,14 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     return timing ? (at - timing.offset) / timing.speed : at;
   }, []);
 
+  const timingNoticeTimer = useRef<number | undefined>(undefined);
+  const showTimingNotice = (text: string, ms: number) => {
+    window.clearTimeout(timingNoticeTimer.current);
+    setTimingNotice(text);
+    timingNoticeTimer.current = window.setTimeout(() => setTimingNotice(null), ms);
+  };
+  useEffect(() => () => window.clearTimeout(timingNoticeTimer.current), []);
+
   // A subtitle file shown for the first time is synced to the speech by
   // the server, which leaves it alone when it already matches.
   useEffect(() => {
@@ -403,9 +411,15 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         if (!timing) return;
         // A change made in the player meanwhile wins.
         setTimings((current) => (current[track.id] ? current : { ...current, [track.id]: timing }));
-        if (result.result === 'synced' && subtitleRef.current === track.id) {
-          setTimingNotice(syncedNotice(timing));
-          window.setTimeout(() => setTimingNotice(null), NOTICE_MS);
+        if (subtitleRef.current !== track.id) return;
+        if (result.result === 'synced') {
+          showTimingNotice(syncedNotice(timing), NOTICE_MS);
+        } else if (result.result === 'unsure' && !track.forced) {
+          // Most often subtitles for another episode, or another cut.
+          showTimingNotice(
+            "These subtitles don't match the speech. They may be for another episode or version.",
+            NOTICE_MS * 2,
+          );
         }
       })
       .catch(() => undefined);

@@ -58,6 +58,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Online subtitles made for another episode or film are left out. A
+  subtitle that someone on OpenSubtitles tied to the wrong file came first
+  in the list, and was downloaded automatically: House of Cards S01E01 got
+  episode 4's subtitles, which no timing could fix. When subtitles don't
+  match the speech at all, the player now says so.
 - In Chrome, files whose timestamps don't start at zero (recordings and
   files cut from a broadcast, for example) showed subtitles early by that
   much when played directly, and saved a wrong position.
