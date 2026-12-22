@@ -109,6 +109,10 @@ pub struct ConvertJob {
     /// Where the viewer is, in seconds: an embedded track is read from
     /// there first.
     pub at: Option<f64>,
+    /// Whether the caller takes part of an embedded track that is still
+    /// being read (the web client asks again); otherwise `text` waits for
+    /// the whole track.
+    pub partial: bool,
 }
 
 /// What the cache has for a track.
@@ -199,6 +203,7 @@ impl SubtitleCache {
                 Some(Ok(())) if target.is_file() || !reading.has(index) => continue,
                 Some(Ok(())) => bail!("subtitle track {index} couldn't be read"),
                 Some(Err(err)) => bail!("{err}"),
+                None if !job.partial => continue,
                 None => {
                     let found = reading.track(index);
                     let text = match job.format {
