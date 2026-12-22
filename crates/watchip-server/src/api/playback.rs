@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -18,12 +18,13 @@ use crate::db::items::{self, ItemKind};
 use crate::db::{users, watch};
 use crate::error::{ApiError, ApiResult};
 use crate::media::ffmpeg::FfmpegInfo;
+use crate::media::language;
 use crate::media::probe::{self, StreamInfo, default_audio_stream};
-use crate::media::{keyframes, language};
 use crate::playback::decision::{self, ClientCapabilities, PlayMethod};
 use crate::playback::hls::{
-    self, BurnIn, CopiedVideo, CudaFilters, Segments, TranscodePlan, Transcoder,
+    self, BurnIn, CopiedVideo, CudaFilters, SegmentFormat, Segments, TranscodePlan, Transcoder,
 };
+use crate::playback::keyframes;
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
 use crate::subtitles::convert::{ConvertJob, TextFormat};
@@ -213,7 +214,7 @@ pub async fn start_session(
         let copy_video = async {
             match video {
                 Some(video) if decision.copy_video && config.remux && !request.force_transcode => {
-                    copied_video(&file, video, duration, segment_secs).await
+                    copied_video(state, &file, video, duration, segment_secs).await
                 }
                 _ => None,
             }
@@ -336,9 +337,6 @@ pub async fn start_session(
     })
 }
 
-/// The video of `file` set up for copying: its segments, which need the
-/// keyframes from the file's index. None when they can't be read or are
-/// too far apart, and the video gets encoded instead.
 /// Where the audio track starts, in seconds from the start of the file (see
 /// `TranscodePlan::audio_start_secs`); 0 when that can't be found out.
 async fn audio_start(ffmpeg: &FfmpegInfo, file: &MediaFile, audio: Option<&StreamInfo>) -> f64 {
@@ -375,34 +373,36 @@ async fn audio_start(ffmpeg: &FfmpegInfo, file: &MediaFile, audio: Option<&Strea
     }
 }
 
+/// The video of `file` set up for copying: its segments, which need its
+/// keyframes. None when they aren't known or are too far apart, and the
+/// video gets encoded instead.
 async fn copied_video(
+    state: &AppState,
     file: &MediaFile,
     video: &StreamInfo,
     duration: f64,
     segment_secs: u32,
 ) -> Option<CopiedVideo> {
     let codec = hls::video_codec_name(video)?;
-    let container = file.container.clone()?;
-    let path = std::path::PathBuf::from(&file.path);
     let started = std::time::Instant::now();
-    let read = tokio::task::spawn_blocking(move || keyframes::read(&path, &container)).await;
-    let segments = match read {
-        Ok(Ok(times)) => Segments::at_keyframes(&times, duration, segment_secs),
-        Ok(Err(err)) => Err(format!("{err:#}")),
-        Err(err) => Err(err.to_string()),
-    };
+    let segments = keyframes::find(state, file, video)
+        .await
+        .and_then(|keyframes| Segments::at_keyframes(&keyframes, duration, segment_secs));
     match segments {
         Ok(segments) => {
             tracing::debug!(
-                "copying the video of {}: {} segments, keyframes read in {:?}",
+                "copying the video of {}: {} segments, keyframes found in {:?}",
                 file.path,
                 segments.count(),
                 started.elapsed()
             );
+            let container = file.container.as_deref().unwrap_or_default();
             Some(CopiedVideo {
                 segments,
                 codec,
                 bitrate: file.bitrate.and_then(|b| u64::try_from(b).ok()),
+                format: SegmentFormat::for_codec(video.codec.as_deref().unwrap_or_default()),
+                generate_pts: keyframes::generate_pts(container),
             })
         }
         Err(reason) => {
@@ -472,25 +472,44 @@ pub async fn media_playlist(
     let session = session(&state, &id)?;
     let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
     hls.touch();
-    Ok(playlist_response(hls.segments.playlist()))
+    Ok(playlist_response(
+        hls.segments.playlist(hls.plan.segment_format()),
+    ))
 }
 
+/// A media segment (`N.ts` or `N.m4s`), or the initialization segment of
+/// fragmented MP4 (`init.mp4`).
 pub async fn segment(
     State(state): State<AppState>,
     Path((id, segment)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let index: u32 = segment
-        .strip_suffix(".ts")
-        .and_then(|n| n.parse().ok())
-        .ok_or(ApiError::NotFound)?;
     let session = session(&state, &id)?;
     let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
-    let path = hls.segment(index).await?;
-    let bytes = tokio::fs::read(&path).await?;
+    let format = hls.plan.segment_format();
+    let (bytes, content_type) = if segment == hls::INIT_SEGMENT {
+        let path = hls.init_segment().await?;
+        (Bytes::from(tokio::fs::read(&path).await?), "video/mp4")
+    } else {
+        let index: u32 = segment
+            .strip_suffix(format.extension())
+            .and_then(|n| n.strip_suffix('.'))
+            .and_then(|n| n.parse().ok())
+            .ok_or(ApiError::NotFound)?;
+        let path = hls.segment(index).await?;
+        let bytes = Bytes::from(tokio::fs::read(&path).await?);
+        match format {
+            SegmentFormat::Ts => (bytes, "video/mp2t"),
+            SegmentFormat::Fmp4 => {
+                // Each file starts with its own copy of the init segment.
+                let media = hls::fmp4_media(&bytes);
+                (bytes.slice_ref(media), "video/iso.segment")
+            }
+        }
+    };
     Ok((
         StatusCode::OK,
         [
-            (header::CONTENT_TYPE, HeaderValue::from_static("video/mp2t")),
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
             (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")),
         ],
         bytes,

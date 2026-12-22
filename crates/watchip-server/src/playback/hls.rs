@@ -13,10 +13,13 @@
 //! When the client plays the video as it is and only the container or the
 //! audio is the problem, the video is copied instead (a remux). Keyframes
 //! can't be forced then, so segments start on the file's own keyframes,
-//! read from its index when the session starts: the playlist is still
-//! complete up front, with segments of slightly different lengths. ffmpeg's
-//! segment muxer cuts at exactly those keyframes, and restarts after a
-//! seek begin at the keyframe that starts the segment.
+//! read from its index when the session starts (or, for files without one,
+//! found by reading the whole file once): the playlist is still complete up
+//! front, with segments of slightly different lengths. ffmpeg's segment
+//! muxer cuts at exactly those keyframes, and restarts after a seek begin
+//! at the keyframe that starts the segment. Copied H.264 goes into MPEG-TS
+//! segments; HEVC into fragmented MP4 ones, which share one initialization
+//! segment, as hls.js and Apple's players take HEVC no other way.
 //!
 //! ffmpeg writes nothing until the audio track's first frame arrives, so a
 //! track that starts a minute into the file would hold up the first segment
@@ -77,6 +80,15 @@ const MIN_LAST_SEGMENT_SECS: f64 = 1.0;
 /// starts its first segment (and after the keyframe before), then drops
 /// everything before the seek point.
 const SEEK_MARGIN_SECS: f64 = 0.1;
+/// Copied video from a file without a seek index (MPEG-TS, AVI): ffmpeg
+/// finds a time by searching the file, and the audio near that point can
+/// lie before or after the video in the file. A restart begins its video at
+/// least this long before the segment it's for, and the stretch before the
+/// segment is thrown away, so that the segment's audio is all there.
+const AUDIO_PREROLL_SECS: f64 = 2.0;
+/// How far after a keyframe a restart into a file without a seek index
+/// seeks to, so that the video starts with the keyframe after it.
+const AFTER_KEYFRAME_SECS: f64 = 0.01;
 /// Copied video keeps the file's timestamps, moved later by this much so
 /// that none is negative (B-frames and audio priming start just before
 /// zero). Any constant works: players line up the timeline from the
@@ -86,6 +98,16 @@ const COPY_TIMESTAMP_OFFSET: &str = "10";
 /// length limit (32 767 characters on Windows); a run is replaced when it
 /// gets past them, normally long after being stopped for running ahead.
 const MAX_CUTS_PER_JOB: u32 = 1000;
+
+/// Fragmented MP4 segments: written as standalone files (each with its own
+/// copy of the initialization segment, which is served once), keeping the
+/// file's timestamps in the fragments' decode times. Without an edit list
+/// and without shifting to zero, those line up across segments and runs.
+const FMP4_OPTIONS: &str = "movflags=+frag_keyframe+empty_moov+default_base_moof+frag_discont:\
+                            use_editlist=0:avoid_negative_ts=disabled";
+/// The initialization segment of fragmented MP4 streams, in the session's
+/// folder and in the playlist.
+pub const INIT_SEGMENT: &str = "init.mp4";
 
 /// HDR to SDR on the processor with zimg.
 const ZSCALE_TONEMAP: &str = "zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,\
@@ -152,6 +174,62 @@ pub struct CopiedVideo {
     pub codec: String,
     /// The file's bitrate in bits per second, if known.
     pub bitrate: Option<u64>,
+    /// How the segments are packaged.
+    pub format: SegmentFormat,
+    /// Have ffmpeg make up the video's presentation timestamps, which AVI
+    /// files don't store. The keyframe times were found the same way.
+    pub generate_pts: bool,
+}
+
+/// How a stream's segments are packaged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SegmentFormat {
+    /// MPEG-TS (`N.ts`): encoded video, and copied H.264.
+    Ts,
+    /// Fragmented MP4 (`init.mp4`, then `N.m4s`): copied HEVC, which hls.js
+    /// and Apple's players only take this way.
+    Fmp4,
+}
+
+impl SegmentFormat {
+    /// The format copied video in `codec` (ffprobe's name) goes into.
+    pub fn for_codec(codec: &str) -> Self {
+        match codec {
+            "hevc" => Self::Fmp4,
+            _ => Self::Ts,
+        }
+    }
+
+    /// The file extension of media segments.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Ts => "ts",
+            Self::Fmp4 => "m4s",
+        }
+    }
+}
+
+/// Where a video's keyframes are, as copying it needs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Keyframes {
+    /// Times in seconds on the file's own timeline (as ffmpeg reports them),
+    /// ascending.
+    pub times: Vec<f64>,
+    /// Where playback starts on the file's timeline: ffmpeg's start time for
+    /// files read through, 0 for files with an index.
+    pub origin: f64,
+    pub source: KeyframeSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyframeSource {
+    /// The file's seek index (Matroska Cues, MP4 sample tables), which
+    /// ffmpeg also seeks with: a seek lands on the keyframe before.
+    Index,
+    /// Reading the whole file. ffmpeg finds a time in such a file by
+    /// searching, so restarts begin a little earlier (see
+    /// `AUDIO_PREROLL_SECS`).
+    Scan,
 }
 
 /// Video processing on an NVIDIA card: decoding with `-hwaccel cuda`,
@@ -234,6 +312,13 @@ impl TranscodePlan {
             0
         };
         (self.video_bitrate_kbps() as u64 + audio) * 1000
+    }
+
+    /// How the stream's segments are packaged.
+    pub fn segment_format(&self) -> SegmentFormat {
+        self.copy_video
+            .as_ref()
+            .map_or(SegmentFormat::Ts, |copy| copy.format)
     }
 
     /// The same transcode with everything on the processor.
@@ -541,7 +626,9 @@ impl TranscodePlan {
     /// The ffmpeg command line for copying the video (and maybe the audio)
     /// into segments from `start_segment`, and the segment after the last
     /// one it finishes. Segments are written as `<prefix><n>.part` and
-    /// listed in `<prefix>segments.csv` once complete.
+    /// listed in `<prefix>segments.csv` once complete. When the run begins
+    /// before its first segment (see `Segments::preroll`), the stretch up to
+    /// it is written as segment `start_segment - 1`, which isn't used.
     pub fn copy_args(
         &self,
         segments: &Segments,
@@ -555,6 +642,8 @@ impl TranscodePlan {
             .keyframes
             .as_ref()
             .expect("copied video has keyframe segments");
+        let copy = self.copy_video.as_ref();
+        let format = self.segment_format();
         let audio = self.job_audio(segments, start_segment);
         // The run produces no segment from `stop` on.
         let stop = match audio {
@@ -572,42 +661,61 @@ impl TranscodePlan {
         } else {
             last - 1
         };
-        // Where the run's audio starts: the seek point.
-        let seek = match start_segment {
-            0 => 0.0,
-            n => cuts.seeks[n as usize],
-        };
+        let run = cuts.runs[start_segment as usize];
+        // Segment starts on the file's timeline.
+        let at = |index: u32| cuts.origin + segments.start(index);
+        // Where the run's audio starts: the seek point, or the start of the
+        // file.
+        let audio_from = run.seek.unwrap_or(cuts.origin);
         // The segment muxer measures cut points from the first video packet
-        // it gets, which is the keyframe starting `start_segment`.
-        let base = match start_segment {
-            0 => cuts.first,
-            n => segments.start(n),
-        };
-        let mut times: Vec<String> = (start_segment + 1..last)
-            .map(|i| format!("{:.6}", segments.start(i) - base))
-            .collect();
+        // it gets, which is the keyframe the run begins with.
+        let mut times: Vec<String> = Vec::new();
+        if run.preroll {
+            times.push(format!("{:.6}", at(start_segment) - run.video));
+        }
+        times.extend((start_segment + 1..last).map(|i| format!("{:.6}", at(i) - run.video)));
         if times.is_empty() {
             // Only the last segment: a cut point that's never reached.
             times.push("1000000000".into());
         }
+        let first_number = match run.preroll {
+            true => start_segment - 1,
+            false => start_segment,
+        };
+
+        let silence = matches!(audio, JobAudio::Silence { .. });
+        // Audio converted from the file after a seek is trimmed to the seek
+        // point with atrim. ffmpeg's own trimming (-accurate_seek) adds the
+        // file's start time to the seek point when timestamps are copied, so
+        // in a file that doesn't start at zero (MPEG-TS hardly ever does) it
+        // cut that much audio away.
+        let trim_audio = run.seek.is_some()
+            && !silence
+            && self.audio_stream.is_some()
+            && self.copy_audio.is_none();
 
         let mut args: Vec<OsString> = Vec::new();
         let mut push = |values: &[&str]| args.extend(values.iter().map(OsString::from));
         push(&["-hide_banner", "-nostdin", "-loglevel", "warning", "-y"]);
         // The file's own timestamps throughout, so every run lines up.
         push(&["-copyts"]);
-        if start_segment > 0 {
+        if copy.is_some_and(|copy| copy.generate_pts) {
+            push(&["-fflags", "+genpts"]);
+        }
+        if let Some(seek) = run.seek {
+            if trim_audio {
+                push(&["-noaccurate_seek"]);
+            }
             push(&["-seek_timestamp", "1", "-ss", &format!("{seek:.6}")]);
         }
         args.push("-i".into());
         args.push(ffmpeg_file_arg(input));
-        let silence = matches!(audio, JobAudio::Silence { .. });
         if silence {
-            // On the file's timeline, from the seek point to the cut where
-            // the audio track takes over.
-            let length = segments.start(stop) - seek;
-            if seek > 0.0 {
-                args.extend(["-itsoffset".into(), format!("{seek:.6}").into()]);
+            // On the file's timeline, from where the run's audio starts to
+            // the cut where the audio track takes over.
+            let length = at(stop) - audio_from;
+            if audio_from != 0.0 {
+                args.extend(["-itsoffset".into(), format!("{audio_from:.6}").into()]);
             }
             args.extend(["-f", "lavfi", "-i"].map(OsString::from));
             args.push(format!("{SILENCE}:d={length:.6}").into());
@@ -625,6 +733,12 @@ impl TranscodePlan {
         }
         push(&["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]);
         push(&["-c:v", "copy"]);
+        if format == SegmentFormat::Fmp4 && copy.is_some_and(|copy| copy.codec.starts_with("hvc1"))
+        {
+            // Apple's players need the hvc1 sample entry (ffmpeg's default
+            // is hev1).
+            push(&["-tag:v", "hvc1"]);
+        }
         if self.audio_stream.is_some() {
             match self.copy_audio {
                 Some(_) => push(&["-c:a", "copy"]),
@@ -640,28 +754,41 @@ impl TranscodePlan {
                 ]),
             }
         }
-        if audio == JobAudio::Padded {
-            push(&["-af", &padding_filter(seek)]);
+        let mut audio_filters = Vec::new();
+        if trim_audio {
+            audio_filters.push(format!("atrim=start={audio_from:.6}"));
         }
-        if start_segment > 0 {
+        if audio == JobAudio::Padded {
+            audio_filters.push(padding_filter(audio_from));
+        }
+        if !audio_filters.is_empty() {
+            push(&["-af", &audio_filters.join(",")]);
+        }
+        if run.seek.is_some() {
             // ffmpeg seeks to a keyframe at or before the seek point, often
             // the cluster before. Drop what comes before it, so the video
-            // starts at the segment's keyframe.
+            // starts at the keyframe after the seek point.
             push(&["-copypriorss", "0"]);
         }
         push(&["-max_muxing_queue_size", "2048"]);
         push(&["-output_ts_offset", COPY_TIMESTAMP_OFFSET]);
+        push(&["-f", "segment"]);
+        match format {
+            SegmentFormat::Ts => push(&["-segment_format", "mpegts"]),
+            SegmentFormat::Fmp4 => push(&[
+                "-segment_format",
+                "mp4",
+                "-segment_format_options",
+                FMP4_OPTIONS,
+            ]),
+        }
         push(&[
-            "-f",
-            "segment",
-            "-segment_format",
-            "mpegts",
             "-segment_times",
             &times.join(","),
             "-segment_time_delta",
             "0.005",
             "-segment_start_number",
-            &start_segment.to_string(),
+            &first_number.to_string(),
             "-segment_list_type",
             "csv",
             "-segment_list",
@@ -762,7 +889,8 @@ pub fn segment_count(duration: f64, segment_secs: u32) -> u32 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segments {
     /// Start of every segment in seconds on the playlist's timeline, which
-    /// is the file's own. The first is 0.
+    /// is the file's own from its start (see `Keyframes::origin`). The first
+    /// is 0.
     starts: Vec<f64>,
     duration: f64,
     /// EXT-X-TARGETDURATION.
@@ -773,12 +901,24 @@ pub struct Segments {
 
 #[derive(Debug, Clone, PartialEq)]
 struct KeyframeCuts {
-    /// The first keyframe, where the video of a run from the start begins.
-    first: f64,
-    /// Per segment, where ffmpeg seeks to so that it begins at the keyframe
-    /// starting the segment: a little before it, and after the keyframe
-    /// before.
-    seeks: Vec<f64>,
+    /// Where the playlist's timeline starts on the file's.
+    origin: f64,
+    /// Per segment, how a run of ffmpeg producing it begins.
+    runs: Vec<RunStart>,
+}
+
+/// How a run of ffmpeg copying video from some segment on begins. Times
+/// are on the file's timeline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RunStart {
+    /// Where ffmpeg seeks to; None reads from the start of the file.
+    seek: Option<f64>,
+    /// The keyframe the run's video begins with: the segment's own, or with
+    /// `preroll` an earlier one.
+    video: f64,
+    /// The run begins before the segment, and what comes before is thrown
+    /// away.
+    preroll: bool,
 }
 
 impl Segments {
@@ -794,39 +934,70 @@ impl Segments {
         }
     }
 
-    /// Segments of at least `segment_secs` that start on `keyframes` (in
-    /// seconds, ascending), for copied video. Fails, with the reason, when
-    /// the keyframes are too far apart.
+    /// Segments of at least `segment_secs` that start on the video's
+    /// keyframes, for copied video. Fails, with the reason, when the
+    /// keyframes are too far apart.
     pub fn at_keyframes(
-        keyframes: &[f64],
+        keyframes: &Keyframes,
         duration: f64,
         segment_secs: u32,
     ) -> Result<Self, String> {
-        let keyframes: Vec<f64> = keyframes
+        let origin = keyframes.origin;
+        let times: Vec<f64> = keyframes
+            .times
             .iter()
             .copied()
-            .filter(|t| *t < duration)
+            .filter(|t| t - origin < duration)
             .collect();
-        let Some(&first) = keyframes.first() else {
+        let Some(&first) = times.first() else {
             return Err("the file's index lists no keyframes".into());
         };
         let target = segment_secs as f64;
         let mut starts = vec![0.0];
-        let mut seeks = vec![0.0];
-        let mut previous = first;
-        for &keyframe in &keyframes[1..] {
+        let mut runs = vec![RunStart {
+            seek: None,
+            video: first,
+            preroll: false,
+        }];
+        for (i, &keyframe) in times.iter().enumerate().skip(1) {
+            let start = keyframe - origin;
             let segment_start = *starts.last().unwrap_or(&0.0);
-            if keyframe - segment_start >= target && duration - keyframe >= MIN_LAST_SEGMENT_SECS {
-                starts.push(keyframe);
-                seeks.push(keyframe - SEEK_MARGIN_SECS.min((keyframe - previous) / 2.0));
+            if start - segment_start < target || duration - start < MIN_LAST_SEGMENT_SECS {
+                continue;
             }
-            previous = keyframe;
+            starts.push(start);
+            runs.push(match keyframes.source {
+                KeyframeSource::Index => {
+                    let previous = times[i - 1];
+                    RunStart {
+                        seek: Some(keyframe - SEEK_MARGIN_SECS.min((keyframe - previous) / 2.0)),
+                        video: keyframe,
+                        preroll: false,
+                    }
+                }
+                KeyframeSource::Scan => {
+                    // The last keyframe far enough before, and just after the
+                    // one before that to seek to.
+                    let earlier =
+                        times[..i].partition_point(|t| *t <= keyframe - AUDIO_PREROLL_SECS);
+                    let video = times[earlier.saturating_sub(1)];
+                    let seek = (earlier >= 2).then(|| {
+                        let before = times[earlier - 2];
+                        before + AFTER_KEYFRAME_SECS.min((video - before) / 4.0)
+                    });
+                    RunStart {
+                        seek,
+                        video,
+                        preroll: true,
+                    }
+                }
+            });
         }
         let mut segments = Self {
             starts,
             duration,
             target: 0,
-            keyframes: Some(KeyframeCuts { first, seeks }),
+            keyframes: Some(KeyframeCuts { origin, runs }),
         };
         let longest = (0..segments.count())
             .map(|i| segments.length(i))
@@ -862,16 +1033,33 @@ impl Segments {
         after.saturating_sub(1) as u32
     }
 
+    /// Whether a run of ffmpeg copying video from segment `index` on begins
+    /// before it, writing the stretch up to it as segment `index - 1`.
+    pub fn preroll(&self, index: u32) -> bool {
+        self.keyframes
+            .as_ref()
+            .and_then(|cuts| cuts.runs.get(index as usize))
+            .is_some_and(|run| run.preroll)
+    }
+
     /// The VOD media playlist listing every segment.
-    pub fn playlist(&self) -> String {
+    pub fn playlist(&self, format: SegmentFormat) -> String {
         let mut out = String::new();
+        let version = match format {
+            SegmentFormat::Ts => 3,
+            SegmentFormat::Fmp4 => 7,
+        };
         let _ = write!(
             out,
-            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n",
+            "#EXTM3U\n#EXT-X-VERSION:{version}\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n",
             self.target
         );
+        if format == SegmentFormat::Fmp4 {
+            let _ = writeln!(out, "#EXT-X-MAP:URI=\"{INIT_SEGMENT}\"");
+        }
+        let extension = format.extension();
         for i in 0..self.count() {
-            let _ = write!(out, "#EXTINF:{:.6},\n{i}.ts\n", self.length(i));
+            let _ = write!(out, "#EXTINF:{:.6},\n{i}.{extension}\n", self.length(i));
         }
         out.push_str("#EXT-X-ENDLIST\n");
         out
@@ -880,7 +1068,7 @@ impl Segments {
 
 /// The VOD media playlist for fixed-length segments.
 pub fn media_playlist(duration: f64, segment_secs: u32) -> String {
-    Segments::fixed(duration, segment_secs).playlist()
+    Segments::fixed(duration, segment_secs).playlist(SegmentFormat::Ts)
 }
 
 /// The master playlist pointing at the single variant.
@@ -928,6 +1116,10 @@ struct CopyJob {
     prefix: String,
     /// Lines of the job's segment list already handled.
     listed: usize,
+    /// A segment the job writes that isn't used: the stretch before its
+    /// first segment (see `Segments::preroll`).
+    discard: Option<u32>,
+    format: SegmentFormat,
 }
 
 /// One transcoded stream of one playback session.
@@ -982,7 +1174,8 @@ impl HlsStream {
     }
 
     fn segment_path(&self, index: u32) -> PathBuf {
-        self.dir.join(format!("{index}.ts"))
+        let extension = self.plan.segment_format().extension();
+        self.dir.join(format!("{index}.{extension}"))
     }
 
     pub fn last_access(&self) -> i64 {
@@ -1075,6 +1268,62 @@ impl HlsStream {
         }
     }
 
+    /// Returns the path of the initialization segment of a fragmented MP4
+    /// stream. ffmpeg writes it at the start of every segment, so it's taken
+    /// from the first one: a job is started for it, where playback last was
+    /// (the start, at first) if none is running.
+    pub async fn init_segment(&self) -> ApiResult<PathBuf> {
+        if self.plan.segment_format() != SegmentFormat::Fmp4 {
+            return Err(ApiError::NotFound);
+        }
+        self.touch();
+        let path = self.dir.join(INIT_SEGMENT);
+        let deadline = tokio::time::Instant::now() + SEGMENT_WAIT;
+        let mut started = false;
+        loop {
+            if path.is_file() {
+                return Ok(path);
+            }
+            {
+                let mut slot = self.job.lock().await;
+                let running = match slot.as_mut() {
+                    Some(job) => {
+                        self.advance(job).await;
+                        matches!(job.child.try_wait(), Ok(None))
+                    }
+                    None => false,
+                };
+                if path.is_file() {
+                    return Ok(path);
+                }
+                if !running {
+                    if started {
+                        let log = self.log_tail().await;
+                        return Err(anyhow::anyhow!(
+                            "ffmpeg exited before writing the stream's header: {log}"
+                        )
+                        .into());
+                    }
+                    if let Some(old) = slot.take() {
+                        self.retire(old).await;
+                    }
+                    let start = self
+                        .last_requested
+                        .load(Ordering::Relaxed)
+                        .min(self.total_segments.saturating_sub(1));
+                    *slot = Some(self.spawn(start).await?);
+                    started = true;
+                }
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(ApiError::Unavailable(
+                    "timed out waiting for the stream's header".into(),
+                ));
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
     /// Notices a job on the graphics card that failed before its first
     /// segment: ffmpeg exited, or has encoded nothing for `CARD_STALL`. The
     /// stream then switches to the processor (with a warning in the log) and
@@ -1148,7 +1397,17 @@ impl HlsStream {
                     start_segment,
                     &prefix,
                 );
-                (args, end, Some(CopyJob { prefix, listed: 0 }))
+                let discard = self
+                    .segments
+                    .preroll(start_segment)
+                    .then(|| start_segment - 1);
+                let copy = CopyJob {
+                    prefix,
+                    listed: 0,
+                    discard,
+                    format: self.plan.segment_format(),
+                };
+                (args, end, Some(copy))
             }
             None => {
                 let plan = match fell_back {
@@ -1193,9 +1452,13 @@ impl HlsStream {
     }
 
     /// Notes the segments a job has finished: moves `next_missing` past
-    /// them, after giving a copying job's segments their real names.
+    /// them, after giving a copying job's segments their real names (and
+    /// keeping the initialization segment of fragmented MP4).
     async fn advance(&self, job: &mut Job) {
         if let Some(copy) = &mut job.copy {
+            if copy.format == SegmentFormat::Fmp4 {
+                save_init_segment(&self.dir, &copy.prefix).await;
+            }
             collect_finished(&self.dir, copy, job.end_segment).await;
         }
         while job.next_missing < job.end_segment && self.segment_path(job.next_missing).is_file() {
@@ -1278,7 +1541,7 @@ impl HlsStream {
                 let name = entry.file_name();
                 let Some(index) = name
                     .to_str()
-                    .and_then(|n| n.strip_suffix(".ts"))
+                    .and_then(|n| n.strip_suffix(".ts").or_else(|| n.strip_suffix(".m4s")))
                     .and_then(|n| n.parse::<u32>().ok())
                 else {
                     continue;
@@ -1302,7 +1565,8 @@ impl HlsStream {
 /// Gives the segments a copying job has listed as complete their real
 /// names. Only whole lines count: ffmpeg may be writing the next one. The
 /// segment from `end_segment` on, written when ffmpeg reaches the end of
-/// the file before being stopped, runs past its cut and is dropped.
+/// the file before being stopped, runs past its cut and is dropped, as is
+/// the stretch before the job's first segment.
 async fn collect_finished(dir: &Path, copy: &mut CopyJob, end_segment: u32) {
     let list = dir.join(format!("{}segments.csv", copy.prefix));
     let Ok(text) = tokio::fs::read_to_string(&list).await else {
@@ -1319,8 +1583,8 @@ async fn collect_finished(dir: &Path, copy: &mut CopyJob, end_segment: u32) {
             .and_then(|n| n.parse::<u32>().ok());
         if let Some(index) = index {
             let part = dir.join(name);
-            let target = dir.join(format!("{index}.ts"));
-            if target.is_file() || index >= end_segment {
+            let target = dir.join(format!("{index}.{}", copy.format.extension()));
+            if target.is_file() || index >= end_segment || copy.discard == Some(index) {
                 // An earlier job made the same segment.
                 let _ = tokio::fs::remove_file(&part).await;
             } else if part.is_file() && tokio::fs::rename(&part, &target).await.is_err() {
@@ -1330,6 +1594,95 @@ async fn collect_finished(dir: &Path, copy: &mut CopyJob, end_segment: u32) {
         }
         copy.listed += 1;
     }
+}
+
+/// Copies the initialization segment out of the first of a job's segments
+/// that has one complete, unless the stream has it already. ffmpeg writes it
+/// at the start of every fragmented MP4 segment, the same each time.
+async fn save_init_segment(dir: &Path, prefix: &str) {
+    let path = dir.join(INIT_SEGMENT);
+    if path.is_file() {
+        return;
+    }
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !(name.starts_with(prefix) && name.ends_with(".part")) {
+            continue;
+        }
+        let Ok(data) = read_start(&entry.path(), INIT_READ_LIMIT).await else {
+            continue;
+        };
+        if let Some(init) = fmp4_init(&data) {
+            let temporary = dir.join(format!("{prefix}{INIT_SEGMENT}"));
+            if tokio::fs::write(&temporary, init).await.is_ok() {
+                let _ = tokio::fs::rename(&temporary, &path).await;
+            }
+            return;
+        }
+    }
+}
+
+/// How much of a segment is read looking for its initialization segment,
+/// which is a few kilobytes.
+const INIT_READ_LIMIT: u64 = 1024 * 1024;
+
+/// The first `limit` bytes of a file (fewer if it's shorter).
+async fn read_start(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let file = tokio::fs::File::open(path).await?;
+    let mut data = Vec::new();
+    file.take(limit).read_to_end(&mut data).await?;
+    Ok(data)
+}
+
+/// The top-level boxes of an MP4 file: (type, start, end). Stops at a box
+/// that runs past the data.
+fn mp4_boxes(data: &[u8]) -> impl Iterator<Item = ([u8; 4], usize, usize)> + '_ {
+    let mut position = 0usize;
+    std::iter::from_fn(move || {
+        let header = data.get(position..position + 8)?;
+        let kind: [u8; 4] = header[4..8].try_into().ok()?;
+        let size = match u32::from_be_bytes(header[0..4].try_into().ok()?) {
+            0 => (data.len() - position) as u64,
+            1 => u64::from_be_bytes(data.get(position + 8..position + 16)?.try_into().ok()?),
+            size => size as u64,
+        };
+        let end = position.checked_add(usize::try_from(size).ok()?)?;
+        if size < 8 || end > data.len() {
+            return None;
+        }
+        let start = position;
+        position = end;
+        Some((kind, start, end))
+    })
+}
+
+/// The initialization segment at the start of a fragmented MP4 segment as
+/// ffmpeg writes it (ftyp and moov), once the moov is complete.
+fn fmp4_init(data: &[u8]) -> Option<&[u8]> {
+    for (kind, _, end) in mp4_boxes(data) {
+        match &kind {
+            b"moov" => return Some(&data[..end]),
+            b"moof" | b"mdat" => return None,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A fragmented MP4 segment without its initialization segment: from the
+/// first moof (or styp) on.
+pub fn fmp4_media(data: &[u8]) -> &[u8] {
+    let start = mp4_boxes(data)
+        .find(|(kind, ..)| kind == b"moof" || kind == b"styp")
+        .map_or(0, |(_, start, _)| start);
+    &data[start..]
 }
 
 #[cfg(test)]
@@ -1914,28 +2267,50 @@ mod tests {
         55.013,
     ];
 
+    /// Keyframes from a file's index.
+    fn indexed(times: &[f64]) -> Keyframes {
+        Keyframes {
+            times: times.to_vec(),
+            origin: 0.0,
+            source: KeyframeSource::Index,
+        }
+    }
+
+    /// Where runs for each segment seek to.
+    fn seeks(segments: &Segments) -> Vec<Option<f64>> {
+        let cuts = segments.keyframes.as_ref().unwrap();
+        cuts.runs.iter().map(|run| run.seek).collect()
+    }
+
+    fn close_to(a: Option<f64>, b: f64) -> bool {
+        a.is_some_and(|a| (a - b).abs() < 1e-9)
+    }
+
     #[test]
     fn cuts_segments_at_keyframes() {
-        let segments = Segments::at_keyframes(&KEYFRAMES, 60.019, 6).unwrap();
+        let segments = Segments::at_keyframes(&indexed(&KEYFRAMES), 60.019, 6).unwrap();
         let starts: Vec<f64> = (0..segments.count()).map(|i| segments.start(i)).collect();
         assert_eq!(
             starts,
             [0.0, 9.301, 20.103, 27.736, 34.535, 41.041, 48.215, 55.013]
         );
-        let cuts = segments.keyframes.as_ref().unwrap();
         // Seeks land just before the keyframe, and after the one before.
-        assert!((cuts.seeks[1] - 9.201).abs() < 1e-9);
-        assert_eq!(cuts.seeks.len(), 8);
+        let found = seeks(&segments);
+        assert_eq!(found[0], None);
+        assert!(close_to(found[1], 9.201));
+        assert_eq!(found.len(), 8);
+        assert!((1..8).all(|i| !segments.preroll(i)));
         assert_eq!(segments.index_at(0.0), 0);
         assert_eq!(segments.index_at(9.3), 0);
         assert_eq!(segments.index_at(9.301), 1);
         assert_eq!(segments.index_at(59.0), 7);
 
-        let playlist = segments.playlist();
+        let playlist = segments.playlist(SegmentFormat::Ts);
         assert!(
-            playlist.contains("#EXT-X-TARGETDURATION:11\n"),
+            playlist.contains("#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:11\n"),
             "{playlist}"
         );
+        assert!(!playlist.contains("EXT-X-MAP"));
         assert!(playlist.contains("#EXTINF:9.301000,\n0.ts\n#EXTINF:10.802000,\n1.ts\n"));
         assert!(
             playlist.contains("#EXTINF:5.006000,\n7.ts\n#EXT-X-ENDLIST\n"),
@@ -1944,29 +2319,84 @@ mod tests {
 
         // Keyframes close together: one at least every 6 seconds.
         let dense: Vec<f64> = (0..100).map(|i| i as f64 * 1.001).collect();
-        let segments = Segments::at_keyframes(&dense, 100.0, 6).unwrap();
+        let segments = Segments::at_keyframes(&indexed(&dense), 100.0, 6).unwrap();
         assert!((0..segments.count() - 1).all(|i| (segments.length(i) - 6.006).abs() < 1e-9));
         // Not a sliver at the end.
         assert!(segments.length(segments.count() - 1) >= MIN_LAST_SEGMENT_SECS);
-        let cuts = segments.keyframes.as_ref().unwrap();
-        assert!((cuts.seeks[1] - (6.006 - 0.1)).abs() < 1e-9);
+        assert!(close_to(seeks(&segments)[1], 6.006 - 0.1));
 
         // Keyframes 0.1 s apart: seeking stays after the one before.
         let close = [0.0, 6.0, 6.1, 12.1, 12.15, 20.0];
-        let segments = Segments::at_keyframes(&close, 30.0, 6).unwrap();
-        let cuts = segments.keyframes.as_ref().unwrap();
+        let segments = Segments::at_keyframes(&indexed(&close), 30.0, 6).unwrap();
         assert_eq!(segments.start(2), 12.1);
-        assert!((cuts.seeks[2] - 12.0).abs() < 1e-9, "{:?}", cuts.seeks);
+        assert!(
+            close_to(seeks(&segments)[2], 12.0),
+            "{:?}",
+            seeks(&segments)
+        );
+    }
+
+    /// Keyframes found by reading an MPEG-TS file through: its timeline
+    /// starts at 1.4 seconds.
+    fn scanned(times: &[f64]) -> Keyframes {
+        Keyframes {
+            times: times.iter().map(|t| t + 1.4).collect(),
+            origin: 1.4,
+            source: KeyframeSource::Scan,
+        }
+    }
+
+    #[test]
+    fn cuts_scanned_files_at_keyframes() {
+        let segments = Segments::at_keyframes(&scanned(&KEYFRAMES), 60.019, 6).unwrap();
+        // The playlist starts at the file's start time.
+        let starts: Vec<f64> = (0..segments.count()).map(|i| segments.start(i)).collect();
+        let expected = [0.0, 9.301, 20.103, 27.736, 34.535, 41.041, 48.215, 55.013];
+        assert!(
+            starts
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 1e-9),
+            "{starts:?}"
+        );
+        // Runs begin with the last keyframe at least 2 seconds before the
+        // segment, seeking to just after the keyframe before that one.
+        let cuts = segments.keyframes.as_ref().unwrap();
+        let run = |i: usize| cuts.runs[i];
+        assert_eq!(run(0).seek, None);
+        assert!(!run(0).preroll && (run(0).video - 1.4).abs() < 1e-9);
+        // Segment 1 (9.301): the run begins at 4.004, seeking to 2.513.
+        assert!(run(1).preroll && (run(1).video - 5.404).abs() < 1e-9);
+        assert!(close_to(run(1).seek, 3.913));
+        // Segment 3 (27.736): 21.021, after 20.103.
+        assert!((run(3).video - 22.421).abs() < 1e-9);
+        assert!(close_to(run(3).seek, 21.513));
+        assert!(segments.preroll(3) && !segments.preroll(0));
+
+        // Near the start there's no keyframe before to seek past: the run
+        // reads from the start of the file.
+        let early = Segments::at_keyframes(&scanned(&[0.0, 1.0, 2.5, 5.0, 7.0]), 20.0, 2).unwrap();
+        let cuts = early.keyframes.as_ref().unwrap();
+        assert_eq!(early.start(1), 2.5);
+        assert_eq!(cuts.runs[1].seek, None);
+        assert!(cuts.runs[1].preroll && (cuts.runs[1].video - 1.4).abs() < 1e-9);
+        // Keyframes close together: the seek stays between them.
+        assert!(close_to(cuts.runs[2].seek, 1.4 + 1.0 + 0.01));
+        let tight = Segments::at_keyframes(&scanned(&[0.0, 3.1, 3.12, 6.5]), 20.0, 3).unwrap();
+        let run = tight.keyframes.as_ref().unwrap().runs[2];
+        assert!((run.video - 4.52).abs() < 1e-9);
+        assert!(close_to(run.seek, 1.4 + 3.105));
     }
 
     #[test]
     fn refuses_keyframes_far_apart() {
-        let err = Segments::at_keyframes(&[0.0, 40.0, 50.0], 60.0, 6).unwrap_err();
+        let cut = |times: &[f64], duration| Segments::at_keyframes(&indexed(times), duration, 6);
+        let err = cut(&[0.0, 40.0, 50.0], 60.0).unwrap_err();
         assert!(err.contains("40 seconds"), "{err}");
         // Nothing after the first keyframe for most of the file.
-        assert!(Segments::at_keyframes(&[0.0], 600.0, 6).is_err());
-        assert!(Segments::at_keyframes(&[], 600.0, 6).is_err());
-        assert!(Segments::at_keyframes(&[0.0, 5.0], 10.0, 6).is_ok());
+        assert!(cut(&[0.0], 600.0).is_err());
+        assert!(cut(&[], 600.0).is_err());
+        assert!(cut(&[0.0, 5.0], 10.0).is_ok());
     }
 
     fn copy_plan(copy_audio: bool) -> TranscodePlan {
@@ -1974,9 +2404,11 @@ mod tests {
             source_width: Some(1920),
             source_height: Some(1080),
             copy_video: Some(CopiedVideo {
-                segments: Segments::at_keyframes(&KEYFRAMES, 60.019, 6).unwrap(),
+                segments: Segments::at_keyframes(&indexed(&KEYFRAMES), 60.019, 6).unwrap(),
                 codec: "avc1.640029".into(),
                 bitrate: Some(12_000_000),
+                format: SegmentFormat::Ts,
+                generate_pts: false,
             }),
             copy_audio: copy_audio.then(|| "ac-3".into()),
             ..plan()
@@ -2064,7 +2496,9 @@ mod tests {
         let keyframes: Vec<f64> = (0..10_000).map(|i| i as f64 * 2.0).collect();
         let plan = TranscodePlan {
             copy_video: Some(CopiedVideo {
-                segments: Segments::at_keyframes(&keyframes, 20_000.0, 6).unwrap(),
+                segments: Segments::at_keyframes(&indexed(&keyframes), 20_000.0, 6).unwrap(),
+                format: SegmentFormat::Ts,
+                generate_pts: false,
                 codec: "avc1.640029".into(),
                 bitrate: None,
             }),
@@ -2126,7 +2560,7 @@ mod tests {
         assert_eq!(end, 8);
         assert_eq!(
             value_of(&args, "-af"),
-            "aresample=48000:async=1:first_pts=1326528"
+            "atrim=start=27.636000,aresample=48000:async=1:first_pts=1326528"
         );
         assert!(!args.join(" ").contains("anullsrc"));
         assert_eq!(copy_args(&late, 4), copy_args(&copy_plan(false), 4));
@@ -2231,6 +2665,8 @@ mod tests {
         let mut copy = CopyJob {
             prefix: "j1-".into(),
             listed: 0,
+            discard: None,
+            format: SegmentFormat::Ts,
         };
         collect_finished(path, &mut copy, 8).await;
         assert_eq!(copy.listed, 2);
@@ -2263,5 +2699,271 @@ mod tests {
         collect_finished(path, &mut copy, 7).await;
         assert_eq!(copy.listed, 4);
         assert!(!path.join("7.ts").exists() && !path.join("j1-7.part").exists());
+    }
+
+    fn mp4_box(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// A fragmented MP4 segment as ffmpeg writes it.
+    fn fmp4_segment(fragments: usize) -> Vec<u8> {
+        let mut data = [mp4_box(b"ftyp", b"iso5"), mp4_box(b"moov", &[1; 40])].concat();
+        for _ in 0..fragments {
+            data.extend(mp4_box(b"moof", &[2; 16]));
+            data.extend(mp4_box(b"mdat", &[3; 64]));
+        }
+        data
+    }
+
+    #[test]
+    fn splits_fragmented_mp4() {
+        let data = fmp4_segment(2);
+        assert_eq!(fmp4_init(&data), Some(&data[..60]));
+        assert_eq!(fmp4_media(&data), &data[60..]);
+        assert_eq!(fmp4_media(&data[60..]), &data[60..]);
+        // Still being written.
+        assert_eq!(fmp4_init(&data[..50]), None);
+        assert_eq!(fmp4_init(&data[60..]), None);
+        let mut large = mp4_box(b"ftyp", b"iso5");
+        large.extend_from_slice(&1u32.to_be_bytes());
+        large.extend_from_slice(b"moov");
+        large.extend_from_slice(&24u64.to_be_bytes());
+        large.extend_from_slice(&[1; 8]);
+        assert_eq!(fmp4_init(&large), Some(&large[..]));
+    }
+
+    #[tokio::test]
+    async fn names_fragmented_mp4_segments() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        // A run from segment 3 that begins before it: 2 isn't used.
+        for index in [2, 3] {
+            std::fs::write(path.join(format!("j4-{index}.part")), fmp4_segment(1)).unwrap();
+        }
+        let mut copy = CopyJob {
+            prefix: "j4-".into(),
+            listed: 0,
+            discard: Some(2),
+            format: SegmentFormat::Fmp4,
+        };
+        save_init_segment(path, "j4-").await;
+        assert_eq!(
+            std::fs::read(path.join(INIT_SEGMENT)).unwrap(),
+            &fmp4_segment(1)[..60]
+        );
+        std::fs::write(
+            path.join("j4-segments.csv"),
+            "j4-2.part,0.0,6.0\nj4-3.part,6.0,12.0\n",
+        )
+        .unwrap();
+        collect_finished(path, &mut copy, 8).await;
+        assert!(!path.join("2.m4s").exists() && !path.join("j4-2.part").exists());
+        assert_eq!(std::fs::read(path.join("3.m4s")).unwrap(), fmp4_segment(1));
+        assert!(!path.join("3.ts").exists());
+    }
+
+    fn hevc_plan(keyframes: Keyframes) -> TranscodePlan {
+        TranscodePlan {
+            source_width: Some(3840),
+            source_height: Some(2160),
+            copy_video: Some(CopiedVideo {
+                segments: Segments::at_keyframes(&keyframes, 60.019, 6).unwrap(),
+                codec: "hvc1.2.4.L153.B0".into(),
+                bitrate: None,
+                format: SegmentFormat::Fmp4,
+                generate_pts: false,
+            }),
+            ..plan()
+        }
+    }
+
+    #[test]
+    fn copies_hevc_into_fragmented_mp4() {
+        let plan = hevc_plan(indexed(&KEYFRAMES));
+        let (args, end) = copy_args(&plan, 3);
+        assert_eq!(end, 8);
+        let joined = args.join(" ");
+        assert!(
+            joined.contains("-c:v copy -tag:v hvc1 -c:a aac"),
+            "{joined}"
+        );
+        assert!(
+            joined.contains(&format!(
+                "-f segment -segment_format mp4 -segment_format_options {FMP4_OPTIONS} \
+                 -segment_times 6.799000,13.305000,20.479000,27.277000"
+            )),
+            "{joined}"
+        );
+        assert_eq!(value_of(&args, "-segment_start_number"), "3");
+        assert!(args.last().unwrap().ends_with("j2-%d.part"));
+
+        let segments = &plan.copy_video.as_ref().unwrap().segments;
+        let playlist = segments.playlist(plan.segment_format());
+        assert!(
+            playlist.starts_with(
+                "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:11\n#EXT-X-MEDIA-SEQUENCE:0\n\
+                 #EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:9.301000,\n0.m4s\n"
+            ),
+            "{playlist}"
+        );
+        assert!(master_playlist(&plan).contains("CODECS=\"hvc1.2.4.L153.B0,mp4a.40.2\""));
+        // H.264 stays in MPEG-TS.
+        assert_eq!(copy_plan(false).segment_format(), SegmentFormat::Ts);
+        assert!(
+            !copy_args(&copy_plan(false), 3)
+                .0
+                .contains(&"-tag:v".to_string())
+        );
+        assert_eq!(SegmentFormat::for_codec("hevc"), SegmentFormat::Fmp4);
+        assert_eq!(SegmentFormat::for_codec("h264"), SegmentFormat::Ts);
+    }
+
+    #[test]
+    fn copies_scanned_files_with_preroll() {
+        let plan = hevc_plan(scanned(&KEYFRAMES));
+        // From the start: no seek, cut points from the first keyframe.
+        let (args, _) = copy_args(&plan, 0);
+        let joined = args.join(" ");
+        assert!(joined.contains("-copyts -i file:/m/movie.mkv"), "{joined}");
+        assert!(!joined.contains("-ss") && !joined.contains("copypriorss"));
+        assert_eq!(
+            value_of(&args, "-segment_times"),
+            "9.301000,20.103000,27.736000,34.535000,41.041000,48.215000,55.013000"
+        );
+        // Segment 3 (27.736 in the playlist, 29.136 in the file): the video
+        // begins at 22.421 after seeking to just past 21.503, and the
+        // stretch up to the segment is written as segment 2.
+        let (args, end) = copy_args(&plan, 3);
+        assert_eq!(end, 8);
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(
+                "-copyts -noaccurate_seek -seek_timestamp 1 -ss 21.513000 -i file:/m/movie.mkv"
+            ),
+            "{joined}"
+        );
+        assert!(joined.contains("-copypriorss 0"));
+        assert_eq!(value_of(&args, "-af"), "atrim=start=21.513000");
+        assert_eq!(
+            value_of(&args, "-segment_times"),
+            "6.715000,13.514000,20.020000,27.194000,33.992000"
+        );
+        assert_eq!(value_of(&args, "-segment_start_number"), "2");
+
+        // Late audio: silence from the seek point, which is on the file's
+        // timeline.
+        let late = TranscodePlan {
+            audio_start_secs: 30.0,
+            ..plan.clone()
+        };
+        let (args, end) = copy_args(&late, 1);
+        assert_eq!(end, 3);
+        assert!(
+            args.join(" ").contains(
+                "-ss 3.913000 -i file:/m/movie.mkv -itsoffset 3.913000 -f lavfi \
+                 -i anullsrc=r=48000:cl=stereo:d=25.223000"
+            ),
+            "{args:?}"
+        );
+        let (args, _) = copy_args(&late, 0);
+        assert!(
+            args.join(" ").contains(
+                "-i file:/m/movie.mkv -itsoffset 1.400000 -f lavfi \
+                 -i anullsrc=r=48000:cl=stereo:d=27.736000"
+            ),
+            "{args:?}"
+        );
+        let (args, _) = copy_args(&late, 3);
+        assert_eq!(
+            value_of(&args, "-af"),
+            "atrim=start=21.513000,aresample=48000:async=1:first_pts=1032624"
+        );
+    }
+
+    #[test]
+    fn trims_converted_audio_after_seeking() {
+        // ffmpeg's own trimming would start the audio late in a file that
+        // doesn't start at zero; atrim starts it at the seek point.
+        let (args, _) = copy_args(&copy_plan(false), 3);
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(
+                "-copyts -noaccurate_seek -seek_timestamp 1 -ss 27.636000 -i file:/m/movie.mkv"
+            ),
+            "{joined}"
+        );
+        assert_eq!(value_of(&args, "-af"), "atrim=start=27.636000");
+        // Not from the start, where there's nothing to trim, nor for copied
+        // audio.
+        let (args, _) = copy_args(&copy_plan(false), 0);
+        assert!(!args.iter().any(|a| a == "-af" || a == "-noaccurate_seek"));
+        let (args, _) = copy_args(&copy_plan(true), 3);
+        assert!(!args.iter().any(|a| a == "-af" || a == "-noaccurate_seek"));
+    }
+
+    #[test]
+    fn copies_indexed_files_that_start_late_on_their_own_timeline() {
+        // The file's timestamps start at 5 s, so its keyframes are 5 s
+        // later than KEYFRAMES; the playlist starts at zero.
+        let keyframes = Keyframes {
+            times: KEYFRAMES.iter().map(|t| t + 5.0).collect(),
+            origin: 5.0,
+            source: KeyframeSource::Index,
+        };
+        let segments = Segments::at_keyframes(&keyframes, 60.019, 6).unwrap();
+        let plain = Segments::at_keyframes(&indexed(&KEYFRAMES), 60.019, 6).unwrap();
+        assert_eq!(segments.count(), plain.count());
+        assert!(
+            (0..segments.count()).all(|i| (segments.start(i) - plain.start(i)).abs() < 1e-9),
+            "{segments:?}"
+        );
+        let mut plan = copy_plan(false);
+        plan.copy_video.as_mut().unwrap().segments = segments;
+        let (args, _) = copy_args(&plan, 3);
+        let joined = args.join(" ");
+        // Seeks and trims on the file's timeline.
+        assert!(
+            joined.contains("-seek_timestamp 1 -ss 32.636000 -i file:/m/movie.mkv"),
+            "{joined}"
+        );
+        assert_eq!(value_of(&args, "-af"), "atrim=start=32.636000");
+        // Cut points are the same distances apart.
+        assert_eq!(
+            value_of(&args, "-segment_times"),
+            value_of(&copy_args(&copy_plan(false), 3).0, "-segment_times")
+        );
+
+        // Silence before late audio starts where the file does.
+        let late = TranscodePlan {
+            audio_start_secs: 30.0,
+            ..plan
+        };
+        let (args, _) = copy_args(&late, 0);
+        assert!(
+            args.join(" ")
+                .contains("-itsoffset 5.000000 -f lavfi -i anullsrc"),
+            "{args:?}"
+        );
+    }
+
+    #[test]
+    fn generates_timestamps_for_avi() {
+        let mut plan = copy_plan(false);
+        plan.copy_video.as_mut().unwrap().generate_pts = true;
+        let joined = copy_args(&plan, 3).0.join(" ");
+        assert!(
+            joined.contains(
+                "-copyts -fflags +genpts -noaccurate_seek -seek_timestamp 1 -ss 27.636000 -i"
+            ),
+            "{joined}"
+        );
+        assert!(
+            !copy_args(&copy_plan(false), 3)
+                .0
+                .contains(&"+genpts".to_string())
+        );
     }
 }
