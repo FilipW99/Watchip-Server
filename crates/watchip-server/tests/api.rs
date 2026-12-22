@@ -176,6 +176,17 @@ async fn full_flow() {
         .call(reqwest::Method::GET, "/api/libraries", None)
         .await;
     assert_eq!(status, 401);
+    let (status, _) = client
+        .call(
+            reqwest::Method::POST,
+            "/api/auth/code",
+            Some(json!({"device_name": "LG TV"})),
+        )
+        .await;
+    assert_eq!(
+        status, 409,
+        "no codes before there's an account to sign in to"
+    );
     let login = client
         .post(
             "/api/setup",
@@ -192,6 +203,63 @@ async fn full_flow() {
         )
         .await;
     assert_eq!(status, 409, "setup only works once");
+
+    // Signing a TV in with a code (docs/connecting.md): the TV asks for a
+    // code without a token, someone signed in enters it, the TV's next poll
+    // gets a token of its own.
+    let tv = Client {
+        http: reqwest::Client::new(),
+        base: client.base.clone(),
+        token: None,
+    };
+    let code = tv
+        .post("/api/auth/code", json!({"device_name": "LG TV"}))
+        .await;
+    let secret = code["secret"].as_str().unwrap().to_string();
+    let shown = code["code"].as_str().unwrap().to_string();
+    assert_eq!(shown.len(), 6);
+    assert_eq!(code["expires_in"], 600);
+    assert_eq!(code["interval"], 2);
+    let poll = json!({ "secret": secret });
+    assert_eq!(
+        tv.post("/api/auth/code/poll", poll.clone()).await["status"],
+        "pending"
+    );
+    let (status, _) = tv
+        .call(
+            reqwest::Method::POST,
+            "/api/auth/code/approve",
+            Some(json!({ "code": shown })),
+        )
+        .await;
+    assert_eq!(status, 401, "entering a code needs an account");
+    let (status, wrong) = client
+        .call(
+            reqwest::Method::POST,
+            "/api/auth/code/approve",
+            Some(json!({"code": "ZZZZZZ"})),
+        )
+        .await;
+    assert_eq!(status, 400, "{wrong}");
+    let typed = format!("{} {}", &shown[..3], shown[3..].to_lowercase());
+    let approved = client
+        .post("/api/auth/code/approve", json!({ "code": typed }))
+        .await;
+    assert_eq!(approved["device_name"], "LG TV");
+    let signed_in = tv.post("/api/auth/code/poll", poll.clone()).await;
+    assert_eq!(signed_in["status"], "approved", "{signed_in}");
+    assert_eq!(signed_in["user"]["username"], "filip");
+    let tv = Client {
+        token: Some(signed_in["token"].as_str().unwrap().to_string()),
+        ..tv
+    };
+    assert_eq!(tv.get("/api/auth/me").await["username"], "filip");
+    assert_ne!(tv.token, client.token);
+    assert_eq!(
+        tv.post("/api/auth/code/poll", poll).await["status"],
+        "expired",
+        "a code signs in once"
+    );
 
     // Libraries are scanned and matched in the background.
     let movie_lib = client

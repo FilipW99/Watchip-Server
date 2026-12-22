@@ -12,6 +12,7 @@ pub mod media;
 pub mod metadata;
 pub mod playback;
 pub mod shutdown;
+pub mod sign_in_codes;
 pub mod state;
 pub mod subtitles;
 pub mod update;

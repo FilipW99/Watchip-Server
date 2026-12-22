@@ -15,6 +15,12 @@ follow [Semantic Versioning](https://semver.org/).
   (DNS-SD, also known as Bonjour). `advertise = false` under `[server]`
   turns the announcement off. [docs/connecting.md](docs/connecting.md)
   describes how apps use this.
+- Signing in with a code, for TVs: the sign-in page on a TV shows a
+  six-character code and a QR code; open `<server>/link` on a phone or
+  computer where you're signed in (or scan the QR code), enter the code,
+  and the TV signs in. Any browser can sign in this way under *Sign in
+  with a code*, and *Settings → Sign in a TV with a code* opens the page
+  for entering one.
 - Subtitles are synced to the speech. The first time a subtitle file is
   shown (downloaded, or next to the video), Watchip finds where people
   speak in the video and moves the subtitles to match: a constant delay,

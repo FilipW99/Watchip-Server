@@ -105,3 +105,31 @@ b) Port sweep: `GET http://<a.b.c.N>:8460/api/server` for N = 1..254 on the
    device's own IPv4 /24, 1.5 s timeout, at most 32 at a time. Finds Docker
    installs on the default port. Run it only while the server picker is
    open. The TV apps (web apps) can only do this one.
+
+## 5. Signing in with a code (TV remotes)
+
+Typing a password with a remote is slow, so a TV can show a code instead
+and someone signed in on a phone or computer enters it.
+
+1. `POST /api/auth/code` (no token) `{"device_name": "LG TV"}` ->
+   `{"code": "K7M4QX", "secret": "<64 hex>", "expires_in": 600, "interval": 2}`.
+   409 while the server has no accounts; 503 when too many codes wait.
+   Servers before this feature answer 404.
+2. Show: "On your phone or computer, go to `<base>/link` and enter
+   K7M 4QX", and a QR code of `<base>/link?code=K7M4QX`. Codes are six
+   characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (no 0, O, 1 or I).
+3. Every `interval` seconds: `POST /api/auth/code/poll` (no token)
+   `{"secret"}` -> one of
+   - `{"status": "pending"}`
+   - `{"status": "approved", "token", "user"}`: signed in, like a password
+     sign-in. Given once.
+   - `{"status": "expired"}`: expired, used, or unknown (codes live in
+     memory, so a server restart expires them). Ask for a new code.
+4. The web client's `/link` page enters the code: `POST
+   /api/auth/code/approve` (token) `{"code"}` -> `{"device_name"}`. Case,
+   spaces and dashes don't matter. 400 when no such code is waiting, 409
+   when another user already entered it. A signed-in app may offer the same
+   (a phone signing in the TV). The device is signed in as whoever entered
+   the code, so it is never entered automatically from a link: the page
+   fills it in from `?code=` and waits for a button press.
+

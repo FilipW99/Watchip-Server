@@ -28,6 +28,9 @@ pub fn router(state: AppState) -> Router {
         .route("/setup", post(auth::setup))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
+        .route("/auth/code", post(auth::create_code))
+        .route("/auth/code/poll", post(auth::poll_code))
+        .route("/auth/code/approve", post(auth::approve_code))
         .route("/auth/me", get(auth::me))
         .route(
             "/auth/me/preferences",

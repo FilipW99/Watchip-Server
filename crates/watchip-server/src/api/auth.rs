@@ -10,6 +10,7 @@ use crate::auth::{AuthUser, hash_password, new_token, validate_credentials, veri
 use crate::db::users::{self, User};
 use crate::error::{ApiError, ApiResult};
 use crate::media::language;
+use crate::sign_in_codes::{self, Approval, Poll};
 use crate::state::AppState;
 use crate::subtitles::UNKNOWN_LANGUAGE;
 
@@ -67,9 +68,130 @@ pub async fn login(
 
 async fn start_session(state: &AppState, user_id: i64, device: Option<&str>) -> ApiResult<String> {
     let (token, hash) = new_token();
-    let device = device.map(|d| d.chars().take(100).collect::<String>());
+    let device = device_name(device);
     users::create_session(&state.db, &hash, user_id, device.as_deref()).await?;
     Ok(token)
+}
+
+/// Device names are shown in lists; keep them short.
+fn device_name(name: Option<&str>) -> Option<String> {
+    name.map(str::trim)
+        .filter(|n| !n.is_empty())
+        .map(|n| n.chars().filter(|c| !c.is_control()).take(100).collect())
+}
+
+#[derive(Deserialize)]
+pub struct CodeRequest {
+    device_name: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct CodeResponse {
+    /// Shown on the device, entered on the `/link` page.
+    code: String,
+    /// The device polls with this; never shown.
+    secret: String,
+    /// Seconds the code can be entered.
+    expires_in: u64,
+    /// Seconds between polls.
+    interval: u64,
+}
+
+/// Public: a device asks for a code to sign in with (see `sign_in_codes`).
+pub async fn create_code(
+    State(state): State<AppState>,
+    Json(body): Json<CodeRequest>,
+) -> ApiResult<Json<CodeResponse>> {
+    if users::count(&state.db).await? == 0 {
+        return Err(ApiError::Conflict(
+            "the server has no accounts yet; set it up in a browser first".into(),
+        ));
+    }
+    let device = device_name(body.device_name.as_deref()).unwrap_or_else(|| "A device".into());
+    let new = state.sign_in_codes.create(&device).ok_or_else(|| {
+        ApiError::Unavailable(
+            "too many sign-in codes are waiting; try again in a few minutes".into(),
+        )
+    })?;
+    Ok(Json(CodeResponse {
+        code: new.code,
+        secret: new.secret,
+        expires_in: sign_in_codes::LIFETIME.as_secs(),
+        interval: sign_in_codes::POLL_INTERVAL_SECS,
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct PollRequest {
+    secret: String,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum PollResponse {
+    Pending,
+    Approved { token: String, user: User },
+    Expired,
+}
+
+/// Public: the device asks whether its code was entered; once it has been,
+/// the answer carries a token (only that once).
+pub async fn poll_code(
+    State(state): State<AppState>,
+    Json(body): Json<PollRequest>,
+) -> ApiResult<Json<PollResponse>> {
+    Ok(Json(match state.sign_in_codes.poll(&body.secret) {
+        Poll::Waiting => PollResponse::Pending,
+        Poll::Expired => PollResponse::Expired,
+        Poll::Approved {
+            user_id,
+            device_name,
+        } => {
+            let user = users::get(&state.db, user_id).await?;
+            let token = start_session(&state, user.id, Some(&device_name)).await?;
+            tracing::info!(
+                "signed in {device_name:?} as {:?} with a code",
+                user.username
+            );
+            PollResponse::Approved { token, user }
+        }
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct ApproveRequest {
+    code: String,
+}
+
+#[derive(Serialize)]
+pub struct ApproveResponse {
+    /// The device that showed the code, now signed in as the caller.
+    device_name: String,
+}
+
+/// Signs the device showing `code` in as the caller.
+pub async fn approve_code(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(body): Json<ApproveRequest>,
+) -> ApiResult<Json<ApproveResponse>> {
+    let code = sign_in_codes::normalize(&body.code);
+    if code.len() != sign_in_codes::CODE_LENGTH {
+        return Err(ApiError::bad_request(format!(
+            "a sign-in code has {} letters and digits",
+            sign_in_codes::CODE_LENGTH
+        )));
+    }
+    match state.sign_in_codes.approve(&code, auth.user.id) {
+        Approval::Approved { device_name } => Ok(Json(ApproveResponse { device_name })),
+        Approval::NotFound => Err(ApiError::BadRequest(
+            "that code isn't waiting to be entered; check it, or get a new one on the device"
+                .into(),
+        )),
+        Approval::TakenByOther => Err(ApiError::Conflict(
+            "someone else already entered that code".into(),
+        )),
+    }
 }
 
 pub async fn logout(

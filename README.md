@@ -80,7 +80,10 @@ still missing (see [Roadmap](#roadmap)).
   works from any browser and the TV app. In Safari it also offers AirPlay
   to an Apple TV. See [Casting](#casting).
 - **Accounts**: an admin created on first run, plus additional users. Watch
-  progress, watched state, resume and *next episode* are per user.
+  progress, watched state, resume and *next episode* are per user. TVs sign
+  in with a code instead of a password typed with the remote: open
+  `<server>/link` on your phone (or scan the QR code the TV shows) and
+  enter it.
 - **Updates**: Watchip tells admins when a new release is out. Release
   downloads update themselves, by a button press or automatically when
   nobody is watching, and only from releases signed with Watchip's key (see

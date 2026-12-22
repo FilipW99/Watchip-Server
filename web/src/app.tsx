@@ -18,6 +18,7 @@ import { ConnectPage, LoginPage, SetupPage } from './pages/Auth';
 import { HomePage } from './pages/Home';
 import { ItemPage } from './pages/Item';
 import { LibraryPage } from './pages/Library';
+import { LinkPage } from './pages/Link';
 import { PlayerPage } from './pages/Player';
 import { SearchPage } from './pages/Search';
 import { SettingsPage } from './pages/Settings';
@@ -109,7 +110,8 @@ export function App() {
   const signedIn = (u: User) => {
     setUser(u);
     setPhase('ready');
-    navigate('/', true);
+    // Someone who opened /link to sign a TV in carries on there.
+    if (window.location.hash.indexOf('#/link') !== 0) navigate('/', true);
   };
 
   const signOut = async () => {
@@ -162,6 +164,9 @@ export function App() {
     active = `library-${id}`;
   } else if (section === 'item' && id) {
     page = <ItemPage key={id} id={id} isAdmin={user.is_admin} />;
+    active = '';
+  } else if (section === 'link') {
+    page = <LinkPage user={user} initialCode={route.query.get('code') || ''} />;
     active = '';
   } else if (section === 'search') {
     page = <SearchPage />;
