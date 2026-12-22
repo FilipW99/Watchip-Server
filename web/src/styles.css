@@ -777,6 +777,63 @@ p {
 .auth-card .form {
   margin-top: 1.5rem;
 }
+.auth-card-wide {
+  max-width: 52rem;
+}
+.auth-actions {
+  margin-top: 2rem;
+}
+.auth-actions .btn {
+  margin-right: 0.75rem;
+}
+
+/* Signing in with a code: what to do on the left, the QR code on the right. */
+.code-sign-in {
+  display: flex;
+  align-items: center;
+  margin-top: 1.5rem;
+}
+.code-steps {
+  margin-right: 4rem;
+}
+.code-steps p {
+  margin: 0 0 0.4rem;
+}
+.code-address {
+  font-size: 1.35rem;
+  font-weight: 600;
+  word-break: break-all;
+}
+.code-value {
+  font-size: 3rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.code-gap {
+  display: inline-block;
+  width: 0.6em;
+}
+.qr-code {
+  width: 13rem;
+  height: 13rem;
+  flex-shrink: 0;
+  border-radius: var(--radius);
+}
+.input-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.15em;
+  max-width: 16rem;
+}
+@media (max-width: 640px) {
+  .code-sign-in {
+    display: block;
+  }
+  .code-steps {
+    margin: 0 0 1.5rem;
+  }
+}
 
 /* ----- dialogs ----- */
 
