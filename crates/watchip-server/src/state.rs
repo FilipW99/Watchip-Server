@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use sqlx::SqlitePool;
 
+use crate::cast::CastManager;
 use crate::config::{Config, Paths};
 use crate::library::LibraryTasks;
 use crate::library::watch::LibraryWatch;
@@ -31,6 +32,7 @@ pub struct AppInner {
     pub subtitles: Arc<SubtitleCache>,
     pub online: OnlineState,
     pub updater: Arc<Updater>,
+    pub cast: Arc<CastManager>,
     pub shutdown: Shutdown,
 }
 
@@ -68,6 +70,7 @@ impl AppState {
             subtitles,
             online: OnlineState::default(),
             updater,
+            cast: Arc::new(CastManager::default()),
             shutdown: Shutdown::default(),
         })))
     }

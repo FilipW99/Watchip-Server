@@ -26,6 +26,14 @@ follow [Semantic Versioning](https://semver.org/).
   for changes every minute instead, by comparing folder modification times.
   Settings shows how each library folder is watched. New `[scanner]`
   settings: `watch`, `poll_seconds`, `poll_all` and `settle_seconds`.
+- Casting. The player's cast button plays the video on a Chromecast or
+  Google TV. Watchip finds them on its network and controls them itself,
+  so casting works from any browser over plain http, from phones and from
+  the TV app; the player becomes a remote meanwhile, and watch progress is
+  saved as the TV plays. Chromecasts Watchip can't find (in Docker without
+  host networking, or on another subnet) can be added by address under
+  Settings → Casting. In Safari, the same button offers AirPlay to an Apple
+  TV.
 
 ### Changed
 

@@ -177,6 +177,14 @@ export const Icon = {
       <path d="M3 10v4h4l5 5V5L7 10zm13.5 2A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z" fill="currentColor" />
     </svg>
   ),
+  cast: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M21 3H3a2 2 0 0 0-2 2v3h2V5h18v14h-7v2h7a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zM1 18v3h3a3 3 0 0 0-3-3zm0-4v2a5 5 0 0 1 5 5h2a7 7 0 0 0-7-7zm0-4v2a9 9 0 0 1 9 9h2A11 11 0 0 0 1 10z"
+        fill="currentColor"
+      />
+    </svg>
+  ),
   subtitles: (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path
