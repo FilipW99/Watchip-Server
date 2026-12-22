@@ -40,12 +40,48 @@ export function detectCapabilities(): Capabilities {
   if (can('audio/mp4; codecs="ac-3"')) audioCodecs.push('ac3');
   if (can('audio/mp4; codecs="ec-3"')) audioCodecs.push('eac3');
 
-  cached = { containers, video_codecs: videoCodecs, audio_codecs: audioCodecs };
+  // What the server may copy into HLS instead of encoding. hls.js (the
+  // light build) reads H.264 and AAC from MPEG-TS segments and hands them to
+  // Media Source; Safari and TVs play HLS themselves and take the same.
+  const hlsVideo: string[] = [];
+  const hlsAudio: string[] = [];
+  if (usesNativeHls()) {
+    if (videoCodecs.indexOf('h264') >= 0) hlsVideo.push('h264');
+    if (audioCodecs.indexOf('aac') >= 0) hlsAudio.push('aac');
+  } else {
+    if (mediaSource('video/mp4; codecs="avc1.640028"')) hlsVideo.push('h264');
+    if (mediaSource('audio/mp4; codecs="mp4a.40.2"')) hlsAudio.push('aac');
+  }
+
+  cached = {
+    containers,
+    video_codecs: videoCodecs,
+    audio_codecs: audioCodecs,
+    hls_video_codecs: hlsVideo,
+    hls_audio_codecs: hlsAudio,
+  };
   return cached;
 }
 
-/** Whether HLS can be played, natively or through hls.js (Media Source). */
+function mediaSource(type: string): boolean {
+  const source = (window as unknown as { MediaSource?: typeof MediaSource }).MediaSource;
+  try {
+    return !!source && typeof source.isTypeSupported === 'function' && source.isTypeSupported(type);
+  } catch {
+    return false;
+  }
+}
+
+/** Whether HLS can be played natively (Safari, TVs). */
 export function supportsNativeHls(): boolean {
   const video = document.createElement('video');
   return video.canPlayType('application/vnd.apple.mpegurl') !== '';
+}
+
+/**
+ * Whether the player hands HLS to the browser instead of using hls.js, which
+ * it always does in browsers based on Chrome or Firefox.
+ */
+export function usesNativeHls(): boolean {
+  return supportsNativeHls() && !/Chrome|Firefox/.test(navigator.userAgent);
 }

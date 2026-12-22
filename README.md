@@ -26,6 +26,12 @@ still missing (see [Roadmap](#roadmap)).
   grids, show/season/episode pages, search, settings.
 - **Direct play** of files the client supports, with seeking (HTTP range
   requests).
+- **Direct stream** when the client plays the video but not the container or
+  the audio (an H.264 MKV with DTS or AC-3 sound in a browser, say): the
+  video is copied into an HLS stream unchanged and only the audio is
+  converted, so it costs almost no processor time and keeps the original
+  picture quality. Works for MKV, WebM, MP4 and MOV files, with seeking
+  anywhere.
 - **On-the-fly transcoding** to H.264/AAC HLS with ffmpeg for everything else,
   including instant seeking anywhere in the file. Uses VideoToolbox on macOS;
   libx264, NVENC and Quick Sync are supported. With NVENC, decoding, scaling
@@ -216,6 +222,19 @@ web/                        Web client (Preact + TypeScript + Vite)
    decoded, scaled and, with `tonemap_cuda`, converted from HDR on the card.
    If ffmpeg fails there, or produces nothing for 10 seconds, the session
    continues on the processor.
+   When the client can play the video codec inside HLS (H.264 for the web
+   client) and only the container or audio is the problem, the video is
+   copied instead of encoded. Copied video can only be cut at its own
+   keyframes, so the server first reads where they are from the file's
+   index (Matroska Cues, or the MP4 sample tables; this takes a fraction of a
+   second) and makes each segment run from one keyframe to the first one at
+   least 6 seconds later. ffmpeg then copies the video and cuts at exactly
+   those times, and restarts after a seek begin at the segment's keyframe,
+   so the pieces fit together. Files without an index (MPEG-TS, AVI, MKV
+   files written as a live stream) or with keyframes more than 30 seconds
+   apart are encoded as before, and the web client asks for an encoded
+   stream if the browser fails on a copied one. Set `remux = false` under
+   `[transcode]` to always encode.
 
 4. Subtitles: the response lists every subtitle track and which one to
    show. Text tracks come from `/api/play/{session}/subtitles/{id}.vtt`,
@@ -273,8 +292,8 @@ including as a hosted service, you must offer them its source code.
 
 - More subtitle formats: VobSub files (`.idx`/`.sub`), and ASS styling and
   positioning (only the text is shown today)
-- Remuxing without re-encoding when only the container or audio is
-  unsupported
+- Copying HEVC video into the stream as well (needs fragmented MP4 HLS
+  segments), and copying video from MPEG-TS and AVI files
 - Up-next / autoplay of the next episode
 - LG webOS packaging
 - Filesystem watching instead of periodic scans

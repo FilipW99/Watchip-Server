@@ -82,6 +82,9 @@ pub struct TranscodeConfig {
     pub video_encoder: String,
     /// With h264_nvenc, also decode, scale and convert HDR on the card.
     pub hardware_decoding: HardwareDecoding,
+    /// Copy video the client can play into the stream as it is, when only
+    /// the container or the audio needs converting.
+    pub remux: bool,
     /// x264 speed preset when using libx264.
     pub x264_preset: String,
     /// x264 constant rate factor when using libx264 (lower is better quality).
@@ -109,6 +112,7 @@ impl Default for TranscodeConfig {
             ffprobe_path: None,
             video_encoder: "auto".to_string(),
             hardware_decoding: HardwareDecoding::Auto,
+            remux: true,
             x264_preset: "veryfast".to_string(),
             x264_crf: 21,
             max_width: 1920,
@@ -314,6 +318,7 @@ mod tests {
         assert_eq!(config.transcode.video_encoder, "libx264");
         assert_eq!(config.transcode.hardware_decoding, HardwareDecoding::Off);
         assert_eq!(config.transcode.segment_seconds, 6);
+        assert!(config.transcode.remux);
         assert_eq!(config.metadata.language, "en-US");
     }
 

@@ -6,6 +6,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Direct stream: when the client plays the video but not the file's
+  container or audio (an H.264 MKV with AC-3 or DTS sound in a browser, for
+  example), the video is copied into the HLS stream unchanged and only the
+  audio is converted. It uses almost no processor time and keeps the
+  original quality, and seeking works as before. Needs a keyframe index in
+  the file, which MKV, WebM, MP4 and MOV files have; other files are still
+  encoded. The player shows *Direct stream* instead of *Transcoding*, and
+  switches to encoding by itself if the browser can't play the copied
+  stream. Turn it off with `remux = false` under `[transcode]`.
+
 ## [0.1.0] - 2026-12-22
 
 First release.

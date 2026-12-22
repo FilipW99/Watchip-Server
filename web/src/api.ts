@@ -135,6 +135,9 @@ export interface Capabilities {
   audio_codecs: string[];
   max_width?: number;
   max_height?: number;
+  /** Codecs the HLS player takes from MPEG-TS segments, so they can be copied. */
+  hls_video_codecs?: string[];
+  hls_audio_codecs?: string[];
 }
 
 export interface PlayResponse {
@@ -144,6 +147,10 @@ export interface PlayResponse {
   duration_secs: number | null;
   resume_secs: number | null;
   reasons: string[];
+  /** HLS with the video copied as it is: only the container changes. */
+  copy_video: boolean;
+  /** HLS with the audio copied as it is too. */
+  copy_audio: boolean;
   file: MediaFile;
   audio_streams: StreamInfo[];
   selected_audio: number | null;

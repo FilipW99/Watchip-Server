@@ -77,6 +77,8 @@ async fn transcodes_and_seeks() {
     config.transcode.video_encoder =
         std::env::var("WATCHIP_TEST_ENCODER").unwrap_or_else(|_| "libx264".into());
     config.transcode.x264_preset = "ultrafast".into();
+    // This is about encoding; copying the video is tested in remux.rs.
+    config.transcode.remux = false;
     let state = watchip_server::build_state(config).await.unwrap();
     assert!(state.ffmpeg.is_some());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -152,6 +154,7 @@ async fn transcodes_and_seeks() {
         .await
         .unwrap();
     assert_eq!(play["method"], "hls", "{play}");
+    assert_eq!(play["copy_video"], false, "{play}");
     assert!((play["duration_secs"].as_f64().unwrap() - 40.0).abs() < 0.5);
     let master = http
         .get(format!("{base}{}", play["url"].as_str().unwrap()))
@@ -276,6 +279,8 @@ async fn falls_back_from_the_card(failure: &str) {
         tonemap: false,
         cuda: Some(CudaFilters { tonemap: false }),
         burn_in: None,
+        copy_video: None,
+        copy_audio: None,
     };
     let transcoder = Transcoder {
         ffmpeg: fake,

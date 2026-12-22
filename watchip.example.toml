@@ -37,6 +37,11 @@ video_encoder = "auto"
 # does a session after decoding fails on the card. Compiled GPU code is kept
 # in <data_dir>/cache/cuda unless CUDA_CACHE_PATH is set.
 hardware_decoding = "auto"
+# When the client plays the video but not the file's container (MKV in most
+# browsers) or its audio, copy the video into the stream unchanged and only
+# convert the audio. Needs a keyframe index in the file (MKV, WebM, MP4 and
+# MOV have one). Set to false to always re-encode instead.
+remux = true
 x264_preset = "veryfast"
 x264_crf = 21
 max_width = 1920

@@ -13,13 +13,16 @@ use tower_http::services::ServeFile;
 
 use super::items::{FileView, file_view};
 use crate::auth::AuthUser;
+use crate::db::items::MediaFile;
 use crate::db::items::{self, ItemKind};
 use crate::db::{users, watch};
 use crate::error::{ApiError, ApiResult};
-use crate::media::language;
 use crate::media::probe::{StreamInfo, default_audio_stream};
+use crate::media::{keyframes, language};
 use crate::playback::decision::{self, ClientCapabilities, PlayMethod};
-use crate::playback::hls::{self, BurnIn, CudaFilters, TranscodePlan, Transcoder};
+use crate::playback::hls::{
+    self, BurnIn, CopiedVideo, CudaFilters, Segments, TranscodePlan, Transcoder,
+};
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
 use crate::subtitles::online::Sources;
@@ -37,7 +40,8 @@ pub struct PlayRequest {
     subtitle: Option<String>,
     #[serde(default)]
     capabilities: ClientCapabilities,
-    /// Always transcode, e.g. when direct play failed on the client.
+    /// Always transcode, encoding the video and audio, e.g. when direct
+    /// play or a copied stream failed on the client.
     #[serde(default)]
     force_transcode: bool,
 }
@@ -53,6 +57,10 @@ pub struct PlayResponse {
     resume_secs: Option<f64>,
     /// Why direct play wasn't possible.
     reasons: Vec<String>,
+    /// HLS with the video copied unchanged (only the container changes).
+    copy_video: bool,
+    /// HLS with the audio copied unchanged too.
+    copy_audio: bool,
     file: FileView,
     audio_streams: Vec<StreamInfo>,
     selected_audio: Option<i64>,
@@ -178,6 +186,18 @@ pub async fn start(
             ));
         };
         let video = streams.iter().find(|s| s.kind == "video");
+        let config = &state.config.transcode;
+        let segment_secs = config.segment_seconds.clamp(2, 10);
+        // Copy the video when the client plays it as it is.
+        let copy_video = match video {
+            Some(video) if decision.copy_video && config.remux && !request.force_transcode => {
+                copied_video(&file, video, duration, segment_secs).await
+            }
+            _ => None,
+        };
+        let copy_audio = selected_audio
+            .filter(|_| copy_video.is_some() && decision.copy_audio)
+            .and_then(hls::audio_codec_name);
         let hdr = video
             .and_then(|v| v.color_transfer.as_deref())
             .is_some_and(|t| t == "smpte2084" || t == "arib-std-b67");
@@ -186,11 +206,10 @@ pub async fn start(
         let cuda = ffmpeg
             .cuda
             .as_ref()
-            .filter(|cuda| video.is_some_and(|v| cuda.decodes(v)))
+            .filter(|cuda| copy_video.is_none() && video.is_some_and(|v| cuda.decodes(v)))
             .map(|cuda| CudaFilters {
                 tonemap: hdr && cuda.tonemap,
             });
-        let config = &state.config.transcode;
         let max_width = request
             .capabilities
             .max_width
@@ -200,7 +219,7 @@ pub async fn start(
             encoder: ffmpeg.video_encoder.clone(),
             x264_preset: config.x264_preset.clone(),
             x264_crf: config.x264_crf,
-            segment_secs: config.segment_seconds.clamp(2, 10),
+            segment_secs,
             video_stream: video.map(|v| v.index),
             audio_stream: selected_audio.map(|a| a.index),
             source_width: file.width,
@@ -208,7 +227,7 @@ pub async fn start(
             max_width,
             max_video_bitrate_kbps: config.max_video_bitrate_kbps,
             audio_bitrate_kbps: config.audio_bitrate_kbps,
-            tonemap: hdr && ffmpeg.supports_tonemapping(),
+            tonemap: hdr && copy_video.is_none() && ffmpeg.supports_tonemapping(),
             cuda,
             burn_in: subtitle
                 .filter(|s| s.format == SubtitleFormat::Image)
@@ -216,6 +235,8 @@ pub async fn start(
                     TrackSource::Embedded(index) => BurnIn::Stream(*index),
                     TrackSource::External(path) => BurnIn::File(path.clone()),
                 }),
+            copy_video,
+            copy_audio,
         };
         let transcoder = Transcoder {
             ffmpeg: ffmpeg.ffmpeg.clone(),
@@ -226,6 +247,12 @@ pub async fn start(
         None
     };
 
+    let copy_video = hls_setup
+        .as_ref()
+        .is_some_and(|(plan, ..)| plan.copy_video.is_some());
+    let copy_audio = hls_setup
+        .as_ref()
+        .is_some_and(|(plan, ..)| plan.copy_audio.is_some());
     let subtitle = subtitle.map(|s| s.id.clone());
     let session = state.playback.create(NewSession {
         user_id: auth.user.id,
@@ -253,6 +280,8 @@ pub async fn start(
         duration_secs: file.duration_secs,
         resume_secs,
         reasons: decision.reasons,
+        copy_video,
+        copy_audio,
         audio_streams: streams
             .iter()
             .filter(|s| s.kind == "audio")
@@ -264,6 +293,49 @@ pub async fn start(
         online_subtitles,
         file: file_view(file, auth.user.is_admin),
     }))
+}
+
+/// The video of `file` set up for copying: its segments, which need the
+/// keyframes from the file's index. None when they can't be read or are
+/// too far apart, and the video gets encoded instead.
+async fn copied_video(
+    file: &MediaFile,
+    video: &StreamInfo,
+    duration: f64,
+    segment_secs: u32,
+) -> Option<CopiedVideo> {
+    let codec = hls::video_codec_name(video)?;
+    let container = file.container.clone()?;
+    let path = std::path::PathBuf::from(&file.path);
+    let started = std::time::Instant::now();
+    let read = tokio::task::spawn_blocking(move || keyframes::read(&path, &container)).await;
+    let segments = match read {
+        Ok(Ok(times)) => Segments::at_keyframes(&times, duration, segment_secs),
+        Ok(Err(err)) => Err(format!("{err:#}")),
+        Err(err) => Err(err.to_string()),
+    };
+    match segments {
+        Ok(segments) => {
+            tracing::debug!(
+                "copying the video of {}: {} segments, keyframes read in {:?}",
+                file.path,
+                segments.count(),
+                started.elapsed()
+            );
+            Some(CopiedVideo {
+                segments,
+                codec,
+                bitrate: file.bitrate.and_then(|b| u64::try_from(b).ok()),
+            })
+        }
+        Err(reason) => {
+            tracing::info!(
+                "encoding the video of {} instead of copying it: {reason}",
+                file.path
+            );
+            None
+        }
+    }
 }
 
 fn session(state: &AppState, id: &str) -> ApiResult<Arc<PlaySession>> {
@@ -323,10 +395,7 @@ pub async fn media_playlist(
     let session = session(&state, &id)?;
     let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
     hls.touch();
-    Ok(playlist_response(hls::media_playlist(
-        hls.duration,
-        hls.plan.segment_secs,
-    )))
+    Ok(playlist_response(hls.segments.playlist()))
 }
 
 pub async fn segment(
