@@ -6,6 +6,8 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
 ### Added
 
 - Updates from GitHub releases. Watchip checks for a new release twice a
@@ -20,6 +22,7 @@ follow [Semantic Versioning](https://semver.org/).
   program as `watchip-previous` and `web-previous`. Docker installs show the
   commands that pull the new image. Checks can be turned off under
   Settings, or with `check = false` under `[updates]` in `watchip.toml`.
+  Version 0.1.0 can't update itself, so install this release by hand.
 - Releases are signed: `SHA256SUMS.txt.minisig` is a
   [minisign](https://jedisct1.github.io/minisign/) signature of
   `SHA256SUMS.txt`.
@@ -104,5 +107,6 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.2.0
 [0.1.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.1.0
