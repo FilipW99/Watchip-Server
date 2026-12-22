@@ -86,7 +86,7 @@ public enum Format {
         return label
     }
 
-    static func codecLabel(_ codec: String) -> String {
+    public static func codecLabel(_ codec: String) -> String {
         switch codec {
         case "aac": "AAC"
         case "ac3": "AC-3"
@@ -103,7 +103,7 @@ public enum Format {
         }
     }
 
-    static func channelLabel(_ channels: Int) -> String {
+    public static func channelLabel(_ channels: Int) -> String {
         switch channels {
         case 1: "mono"
         case 2: "stereo"
