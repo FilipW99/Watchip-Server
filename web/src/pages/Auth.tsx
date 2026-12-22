@@ -4,6 +4,7 @@ import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 
 import { ApiError, type User, api, getServerUrl, setServerUrl, setToken } from '../api';
+import { Logo } from '../components/Logo';
 import { Button, TextField } from '../components/ui';
 import { usePageFocus } from '../hooks';
 
@@ -12,8 +13,7 @@ function AuthFrame({ title, intro, children }: { title: string; intro?: string; 
     <div class="auth-page">
       <div class="auth-card">
         <div class="brand brand-large">
-          <span class="brand-mark">▶</span>
-          <span class="brand-name">Watchip</span>
+          <Logo class="brand-logo" />
         </div>
         <h1>{title}</h1>
         {intro && <p class="muted">{intro}</p>}

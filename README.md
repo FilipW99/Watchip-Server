@@ -1,4 +1,9 @@
-# Watchip
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="branding/svg/wordmark.svg">
+    <img alt="Watchip" src="branding/svg/wordmark-light.svg" height="56">
+  </picture>
+</h1>
 
 [![CI](https://github.com/FilipW99/Watchip-Server/actions/workflows/ci.yml/badge.svg)](https://github.com/FilipW99/Watchip-Server/actions/workflows/ci.yml)
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue.svg)](LICENSE)
