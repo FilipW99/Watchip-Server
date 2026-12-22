@@ -12,9 +12,12 @@ still missing (see [Roadmap](#roadmap)).
 
 ## What works today
 
-- **Libraries** of movies or shows, scanned from one or more folders, with
-  periodic rescans. New, changed and deleted files are picked up; a folder that
-  goes missing (an unplugged drive) doesn't wipe the library.
+- **Libraries** of movies or shows, scanned from one or more folders. The
+  folders are watched, so new, changed and deleted files show up seconds
+  after they've finished copying, and only what changed is scanned; folders
+  on network shares are checked every minute instead (see
+  [How new files are found](#how-new-files-are-found)). A folder that goes
+  missing (an unplugged drive) doesn't wipe the library.
 - **Media info** for every file via `ffprobe`: container, codecs, resolution,
   HDR, audio and subtitle tracks.
 - **Metadata and artwork from TMDB**: titles, overviews, genres, ratings,
@@ -135,6 +138,37 @@ SubDL key there, or set `WATCHIP_SUBDL_API_KEY`.
 To reach Watchip from a TV or phone, use your computer's address on the
 local network, e.g. `http://192.168.1.20:8460`.
 
+### How new files are found
+
+Watchip watches library folders for changes, so a new episode shows up a
+few seconds after it has finished copying, and only the folders that
+changed are scanned. Every library is also scanned in full when Watchip
+starts, for whatever changed while it was off, and every 12 hours, to catch
+anything watching missed.
+
+Network shares are the exception. Linux, macOS and Windows only report
+changes made through the computer itself, so a file copied to a NAS from
+another computer raises no event on the Watchip server. Watchip recognises
+folders on NFS and SMB shares and on mounts such as rclone and sshfs, as
+well as folders shared into Docker Desktop or WSL, and checks those for
+changes every minute instead. It compares each folder's modification time,
+one small request per folder, and only lists the folders that changed.
+**Settings → Libraries** shows how each folder is watched. A video
+overwritten in place under the same name on a share doesn't change its
+folder's time; the 12-hourly scan picks it up. To check every folder this
+way, for example a mergerfs pool whose disks get files written to directly,
+set `poll_all = true`.
+
+On Linux, every watched folder takes one inotify watch, and the number of
+watches is limited per user. The limit is shared with other programs
+watching the same media, such as Plex or Jellyfin, also across Docker
+containers. If it runs out, Watchip checks that library folder every minute
+instead and says so in Settings. To raise the limit, run
+`sudo sysctl fs.inotify.max_user_watches=524288` on the host (and add
+`fs.inotify.max_user_watches=524288` to `/etc/sysctl.conf` to keep it).
+
+The settings for all this are under `[scanner]` in `watchip.toml`.
+
 ### Updating
 
 Watchip asks GitHub twice a day whether a new release is out, and shows it
@@ -251,7 +285,7 @@ crates/watchip-server/      The server (binary: watchip)
   migrations/               SQLite schema, embedded in the binary
   src/api/                  HTTP handlers (/api/...)
   src/db/                   Database queries
-  src/library/              Folder scanning and file-name parsing
+  src/library/              Folder scanning and watching, file-name parsing
   src/media/                Finding ffmpeg, ffprobe; NVIDIA (CUDA) support
   src/metadata/             TMDB client and image cache
   src/playback/             Direct play vs. transcode decision, HLS transcoder
@@ -363,5 +397,9 @@ including as a hosted service, you must offer them its source code.
   positioning (only the text is shown today)
 - Copying HEVC video into the stream as well (needs fragmented MP4 HLS
   segments), and copying video from MPEG-TS and AVI files
-- LG webOS packaging
-- Filesystem watching instead of periodic scans
+- Apps for TVs and phones, in this order:
+  - LG webOS, then Samsung TVs (Tizen), both packaging the web client
+  - Android, one app for phones and Google TV / Android TV (most Fire TV
+    devices can use it too)
+  - Apple, one Swift app for iPhone, iPad and Apple TV
+  - Roku, if people ask for it

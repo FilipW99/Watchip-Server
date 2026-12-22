@@ -8,6 +8,7 @@ use sqlx::SqlitePool;
 
 use crate::config::{Config, Paths};
 use crate::library::LibraryTasks;
+use crate::library::watch::LibraryWatch;
 use crate::media::ffmpeg::FfmpegInfo;
 use crate::playback::PlaybackManager;
 use crate::shutdown::Shutdown;
@@ -25,6 +26,7 @@ pub struct AppInner {
     pub http: reqwest::Client,
     pub ffmpeg: Option<FfmpegInfo>,
     pub tasks: LibraryTasks,
+    pub watch: LibraryWatch,
     pub playback: Arc<PlaybackManager>,
     pub subtitles: Arc<SubtitleCache>,
     pub online: OnlineState,
@@ -61,6 +63,7 @@ impl AppState {
             http,
             ffmpeg,
             tasks: LibraryTasks::default(),
+            watch: LibraryWatch::default(),
             playback,
             subtitles,
             online: OnlineState::default(),

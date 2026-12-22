@@ -1,9 +1,13 @@
-//! Libraries: scanning folders and keeping track of running scans.
+//! Libraries: scanning folders, watching them for changes, and keeping
+//! track of running scans.
 
+pub mod mounts;
 pub mod parse;
 pub mod scanner;
+pub mod watch;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -69,10 +73,13 @@ impl LibraryTasks {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ScanOptions {
     /// Look up metadata again for everything that isn't locked.
     pub refresh_metadata: bool,
+    /// Only scan these files and folders (and what's in them), which
+    /// changed. `None` scans the whole library.
+    pub paths: Option<Vec<PathBuf>>,
 }
 
 /// Starts a background scan followed by a metadata pass. Returns false if
@@ -96,7 +103,10 @@ pub fn start_scan(state: &AppState, library_id: i64, options: ScanOptions) -> bo
 }
 
 async fn run_scan(state: &AppState, library_id: i64, options: ScanOptions) -> anyhow::Result<()> {
-    scanner::scan_library(state, library_id).await?;
+    let report = scanner::scan_library(state, library_id, options.paths.as_deref()).await?;
+    if options.paths.is_some() && !report.changed() {
+        return Ok(());
+    }
     if options.refresh_metadata {
         items::reset_metadata(&state.db, library_id).await?;
     }
@@ -107,27 +117,37 @@ async fn run_scan(state: &AppState, library_id: i64, options: ScanOptions) -> an
     Ok(())
 }
 
-/// Rescans every library on an interval (if configured).
+/// Starts a full scan of every library.
+pub async fn scan_all(state: &AppState) {
+    match libraries::list(&state.db).await {
+        Ok(list) => {
+            for library in list {
+                start_scan(state, library.id, ScanOptions::default());
+            }
+        }
+        Err(err) => tracing::error!("listing libraries to scan: {err:#}"),
+    }
+}
+
+/// Scans every library on an interval, if configured. Without watching, the
+/// first scan is at start-up; while watching, the watcher does that one
+/// once it's watching, so nothing added in between is missed.
 pub fn spawn_periodic_scans(state: &AppState) {
-    let minutes = state.config.scanner.interval_minutes;
+    let config = &state.config.scanner;
+    let minutes = config.interval_minutes;
     if minutes == 0 {
         return;
     }
+    let watching = config.watch || config.poll_seconds > 0;
+    let period = Duration::from_secs(minutes * 60);
+    let first = tokio::time::Instant::now() + if watching { period } else { Duration::ZERO };
     let state = state.clone();
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(minutes * 60));
+        let mut interval = tokio::time::interval_at(first, period);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            // The first tick fires immediately: scan everything at startup.
             interval.tick().await;
-            match libraries::list(&state.db).await {
-                Ok(list) => {
-                    for library in list {
-                        start_scan(&state, library.id, ScanOptions::default());
-                    }
-                }
-                Err(err) => tracing::error!("listing libraries for scheduled scan: {err:#}"),
-            }
+            scan_all(&state).await;
         }
     });
 }
