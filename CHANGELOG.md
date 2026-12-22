@@ -8,6 +8,19 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Subtitles are synced to the speech. The first time a subtitle file is
+  shown (downloaded, or next to the video), Watchip finds where people
+  speak in the video and moves the subtitles to match: a constant delay,
+  and subtitles made for another frame rate (25 against 23.976 or 24 fps)
+  that drift further off as the film goes on. Subtitles that already match
+  are left alone, and so are ones that don't clearly match (made for
+  another cut). For a long video it reads ten two-minute stretches, once,
+  and one video at a time. In the player, *Subtitles → Timing…* moves
+  subtitles earlier or later by hand (0.1 s and 1 s steps, also with the
+  remote) while they keep showing, or syncs any track, embedded ones too.
+  Timings are saved per file for everyone, and Chromecasts get the moved
+  subtitles. Turn automatic syncing off with `sync_automatically = false`
+  under `[subtitles]`.
 - ASS/SSA subtitles keep their styling. The player draws them itself, laid
   out the way libass (mpv, VLC) does: fonts, sizes, colours, outlines,
   shadows and boxes, alignment, margins and positions, rotation, fades,
@@ -41,6 +54,13 @@ follow [Semantic Versioning](https://semver.org/).
   hour (`interval_minutes`), as a safety net for what watching can't see.
   Libraries are still scanned when Watchip starts, also with
   `interval_minutes = 0` while watching is on.
+- Building Watchip needs Rust 1.95 or newer (was 1.94).
+
+### Fixed
+
+- In Chrome, files whose timestamps don't start at zero (recordings and
+  files cut from a broadcast, for example) showed subtitles early by that
+  much when played directly, and saved a wrong position.
 
 ## [0.2.0] - 2026-12-22
 

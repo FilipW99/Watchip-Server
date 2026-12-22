@@ -86,7 +86,8 @@ probe_concurrency = 4
 search_interval_hours = 6
 # The first time a subtitle file (downloaded, or next to the video) is
 # shown, listen to the video's speech and fix the subtitles' timing if they
-# are clearly off. Reads a few minutes of audio spread over the file.
+# are clearly off. Reads up to 20 minutes of the video, spread over it, once
+# per video, and one video at a time.
 sync_automatically = true
 
 [cast]

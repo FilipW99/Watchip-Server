@@ -17,8 +17,8 @@ use crate::media::probe::{StreamInfo, default_audio_stream};
 use crate::media::speech::AudioTrack;
 use crate::playback::PlaySession;
 use crate::state::AppState;
-use crate::subtitles::sync::{self, Outcome, Timing};
 use crate::subtitles::convert::{ConvertJob, TextFormat};
+use crate::subtitles::sync::{self, Outcome, Timing};
 use crate::subtitles::{SubtitleFormat, SubtitleTrack, TrackSource};
 
 /// Largest offset that can be set by hand, in seconds.
@@ -36,6 +36,13 @@ pub struct TimingView {
     /// "in_sync" or "unsure".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync: Option<String>,
+}
+
+impl TimingView {
+    /// Whether the cues are shown anywhere else than the file says.
+    pub fn moves(&self) -> bool {
+        self.offset.abs() >= 0.0005 || (self.speed - 1.0).abs() > 1e-9
+    }
 }
 
 impl From<&TrackTiming> for TimingView {

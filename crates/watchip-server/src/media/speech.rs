@@ -88,7 +88,7 @@ impl Speech {
 /// The stretches of a file of `duration` seconds that are read, as (start,
 /// length) in seconds.
 pub fn windows(duration: f64) -> Vec<(f64, f64)> {
-    if !(duration > 0.0) {
+    if duration.is_nan() || duration <= 0.0 {
         return Vec::new();
     }
     if duration <= READ_WHOLE_SECS {

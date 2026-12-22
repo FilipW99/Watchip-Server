@@ -65,6 +65,58 @@ impl Timing {
     }
 }
 
+/// WebVTT with every cue moved by `timing`, for players that show a track
+/// as it is (Chromecasts). Cues that would end before the video starts are
+/// left out.
+pub fn retime_vtt(vtt: &str, timing: Timing) -> String {
+    let text = vtt.replace("\r\n", "\n");
+    let mut out = String::with_capacity(text.len());
+    for block in text.split("\n\n") {
+        let mut lines: Vec<String> = Vec::new();
+        let mut keep = true;
+        for line in block.lines() {
+            let Some((start, rest)) = line.split_once("-->") else {
+                lines.push(line.to_string());
+                continue;
+            };
+            let rest = rest.trim_start();
+            let (end, settings) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+            match (parse_time(start), parse_time(end)) {
+                (Some(start), Some(end)) => {
+                    let (start, end) = (timing.apply(start), timing.apply(end));
+                    if end <= 0.0 {
+                        keep = false;
+                        break;
+                    }
+                    let mut line = format!("{} --> {}", vtt_time(start), vtt_time(end));
+                    if !settings.trim().is_empty() {
+                        line.push(' ');
+                        line.push_str(settings.trim());
+                    }
+                    lines.push(line);
+                }
+                _ => lines.push(line.to_string()),
+            }
+        }
+        if keep && !lines.is_empty() {
+            out.push_str(&lines.join("\n"));
+            out.push_str("\n\n");
+        }
+    }
+    out
+}
+
+fn vtt_time(seconds: f64) -> String {
+    let ms = (seconds.max(0.0) * 1000.0).round() as u64;
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        ms / 3_600_000,
+        ms / 60_000 % 60,
+        ms / 1000 % 60,
+        ms % 1000
+    )
+}
+
 /// A cue's time on screen, in seconds on the subtitles' own timeline.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cue {
@@ -235,7 +287,7 @@ pub fn align(speech: &Speech, cues: &[Cue]) -> Alignment {
         true => (top - median) / (other - median),
         false => f64::INFINITY,
     };
-    if !(top > median) || prominence < MIN_PROMINENCE {
+    if top.is_nan() || median.is_nan() || top <= median || prominence < MIN_PROMINENCE {
         return Alignment {
             prominence,
             ..unsure
@@ -339,6 +391,23 @@ mod tests_support {
 mod tests {
     use super::tests_support::*;
     use super::*;
+
+    #[test]
+    fn retimes_webvtt() {
+        let vtt = "WEBVTT\r\n\r\n1\r\n00:00:01.000 --> 00:00:02.500\r\nGone\r\n\r\n\
+                   00:01:00.000 --> 00:01:02.000 line:90%\r\n<i>Kept</i>\r\ntwo lines\r\n";
+        let moved = retime_vtt(
+            vtt,
+            Timing {
+                offset: -3.0,
+                speed: 25.0 / 24.0,
+            },
+        );
+        assert_eq!(
+            moved,
+            "WEBVTT\n\n00:00:59.500 --> 00:01:01.583 line:90%\n<i>Kept</i>\ntwo lines\n\n"
+        );
+    }
 
     #[test]
     fn finds_an_offset() {

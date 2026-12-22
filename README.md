@@ -56,6 +56,14 @@ still missing (see [Roadmap](#roadmap)).
   download missing subtitles in your languages by itself after every scan.
   Downloads are saved next to the video, or in Watchip's data folder when
   the media folder is read-only.
+- **Subtitles in sync**: the first time a subtitle file is shown, Watchip
+  listens for where people speak in the video and moves the subtitles to
+  match, also when they were made for a release at another frame rate (25
+  against 23.976 fps) and drift further off as the film goes on. Subtitles
+  that already match are left alone, and so are ones that don't clearly
+  match at all (made for another cut). In the player, *Subtitles → Timing…*
+  moves them earlier or later by hand, or syncs any track on request; the
+  timing is saved with the file for everyone.
 - **Up next and autoplay**: in the last 30 seconds of an episode the player
   shows the next one (the next in the season, then the following season;
   specials lead only to other specials) and starts it when the episode
@@ -115,7 +123,7 @@ the `web` folder next to the binary and is found automatically.
 
 You need:
 
-- [Rust](https://rustup.rs) 1.94 or newer
+- [Rust](https://rustup.rs) 1.95 or newer
 - [Node.js](https://nodejs.org) 20.19+ (only to build the web client)
 - [ffmpeg](https://ffmpeg.org) with `ffprobe` (`brew install ffmpeg`,
   `apt install ffmpeg`, or a Windows build on `PATH`)
@@ -334,7 +342,8 @@ crates/watchip-server/      The server (binary: watchip)
   src/metadata/             TMDB client and image cache
   src/playback/             Direct play vs. transcode decision, HLS transcoder
   src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS,
-                            VobSub, online search and automatic downloads
+                            VobSub, online search and automatic downloads,
+                            syncing to the speech
   src/update/               Update checks, signature checks, self-install
   tests/                    End-to-end API, transcoding and subtitle tests
 web/                        Web client (Preact + TypeScript + Vite)
@@ -389,6 +398,16 @@ web/                        Web client (Preact + TypeScript + Vite)
    out the way libass does, as HTML over the video. The client draws the
    cues itself, so they look the same everywhere. Choosing an image track
    starts a transcode with the subtitles laid over the video.
+
+   A text track can have a timing (`timing` in the track's entry): its cue
+   written for time `t` is shown at `speed * t + offset`. The client applies
+   it; Chromecasts get the cues moved by the server (`{id}.vtt?offset=&speed=`).
+   Timings come from `POST /api/items/{id}/subtitles/sync`, which finds
+   where people speak with [Earshot](https://github.com/pykeio/earshot) (a
+   small voice activity model in Rust) on up to ten two-minute stretches of
+   the audio, cached under `<data dir>/cache/speech`, and slides the cues
+   over them at the usual frame-rate ratios; or from
+   `PUT /api/items/{id}/subtitles/timing` when set by hand.
 
 Stream URLs contain a random session id rather than the user's token, so
 `<video>` elements and native HLS players (Safari, TVs) can load them.

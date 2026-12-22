@@ -183,7 +183,7 @@ impl Server {
     }
 }
 
-fn track<'a>(play: &'a Value, external: bool) -> &'a Value {
+fn track(play: &Value, external: bool) -> &Value {
     play["subtitles"]
         .as_array()
         .unwrap()
@@ -301,6 +301,35 @@ async fn syncs_subtitles_to_speech() {
     let skipped = server.sync(item_id, &play, &external, true).await;
     assert_eq!(skipped["result"], "skipped");
     assert_eq!(skipped["timing"]["offset"], -3.5);
+
+    // Chromecasts get the cues moved by the server.
+    let url = format!(
+        "{}{}",
+        server.base,
+        track(&play, true)["url"].as_str().unwrap()
+    );
+    let first_cue = |vtt: String| {
+        vtt.lines()
+            .find(|l| l.contains("-->"))
+            .map(|l| l.to_string())
+            .unwrap()
+    };
+    let get = |url: String| {
+        let http = server.http.clone();
+        async move { http.get(url).send().await.unwrap().text().await.unwrap() }
+    };
+    let original = first_cue(get(url.clone()).await);
+    let moved = first_cue(get(format!("{url}?offset=-3.5&speed=1")).await);
+    let seconds = |line: &str| {
+        let t = line.split(" --> ").next().unwrap();
+        t.split(':').fold(0.0, |total, part| {
+            total * 60.0 + part.parse::<f64>().unwrap()
+        })
+    };
+    assert!(
+        (seconds(&original) - 3.5 - seconds(&moved)).abs() < 0.002,
+        "{original} / {moved}"
+    );
 
     // Embedded subtitles aren't synced automatically, but can be on request,
     // and these are in sync already.

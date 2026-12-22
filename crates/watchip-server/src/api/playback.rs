@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -505,11 +505,20 @@ pub async fn segment(
         .into_response())
 }
 
+/// Moves WebVTT cues for a player that can't (`subtitles::sync::Timing`).
+#[derive(Debug, Deserialize)]
+pub struct RetimeQuery {
+    offset: Option<f64>,
+    speed: Option<f64>,
+}
+
 /// A text subtitle track as WebVTT, or as ASS for an ASS/SSA track,
-/// converted (and cached) on first use.
+/// converted (and cached) on first use. WebVTT can be asked for with its
+/// cues moved (`?offset=&speed=`), which Chromecasts need.
 pub async fn subtitle(
     State(state): State<AppState>,
     Path((id, track)): Path<(String, String)>,
+    Query(retime): Query<RetimeQuery>,
 ) -> ApiResult<Response> {
     let (track_id, format) = track
         .rsplit_once('.')
@@ -550,7 +559,17 @@ pub async fn subtitle(
             ApiError::Unavailable("these subtitles couldn't be converted".into())
         })?;
     session.touch();
-    let body = tokio::fs::read(&path).await?;
+    let mut body = tokio::fs::read(&path).await?;
+    if format == TextFormat::WebVtt && (retime.offset.is_some() || retime.speed.is_some()) {
+        let timing = subtitles::sync::Timing {
+            offset: retime.offset.unwrap_or(0.0),
+            speed: retime.speed.unwrap_or(1.0),
+        };
+        if !(timing.offset.abs() <= 3600.0 && (0.5..=2.0).contains(&timing.speed)) {
+            return Err(ApiError::BadRequest("that timing is out of range".into()));
+        }
+        body = subtitles::sync::retime_vtt(&String::from_utf8_lossy(&body), timing).into_bytes();
+    }
     Ok((
         [
             (
