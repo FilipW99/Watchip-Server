@@ -60,8 +60,14 @@ contribution you agree that it is licensed under the same terms.
 The release workflow builds Linux (x86_64, arm64), macOS (Apple Silicon,
 Intel) and Windows archives, publishes them on the GitHub release with
 checksums, and pushes the Docker image to
-`ghcr.io/filipw99/watchip-server`. Tags with a hyphen, such as
-`v0.2.0-beta.1`, are published as pre-releases and don't move `latest`.
+`ghcr.io/filipw99/watchip-server`. The release notes are the version's
+section of `CHANGELOG.md`. Tags with a hyphen, such as `v0.2.0-beta.1`, are
+published as pre-releases and don't move `latest`.
+
+GitHub is often short of Mac machines, so the release and the Docker image
+don't wait for the Mac build; its archives are added to the release when it
+finishes. If GitHub cancelled it (the job waited 15 minutes without
+starting), open the workflow run and choose *Re-run failed jobs*.
 
 Release binaries include Watchip's subtitle API keys from repository
 secrets: OpenSubtitles.com from `OPENSUBTITLES_API_KEY` (or
