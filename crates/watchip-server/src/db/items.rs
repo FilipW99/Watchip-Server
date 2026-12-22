@@ -188,6 +188,35 @@ pub async fn children(pool: &SqlitePool, parent_id: i64) -> sqlx::Result<Vec<Ite
     .await
 }
 
+/// The episode to play after `episode`: the next one in its season, else the
+/// first one of the following season. Specials (season 0) are kept apart:
+/// a special leads to the next special, and the last episode of the last
+/// season leads nowhere rather than into the specials.
+pub async fn next_episode(pool: &SqlitePool, episode: &Item) -> sqlx::Result<Option<Item>> {
+    let Some(season_id) = episode.parent_id else {
+        return Ok(None);
+    };
+    let specials = episode.season_number == Some(0);
+    // Same order as the show's page: seasons by number, then episodes.
+    let episodes: Vec<Item> = sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {ITEM_COLUMNS} FROM items
+         WHERE kind = 'episode' AND parent_id IN (
+             SELECT s.id FROM items s
+             WHERE s.kind = 'season'
+               AND s.parent_id = (SELECT parent_id FROM items WHERE id = ?)
+               AND (COALESCE(s.season_number, 1) = 0) = ?)
+         ORDER BY season_number, episode_number, sort_title"
+    )))
+    .bind(season_id)
+    .bind(specials)
+    .fetch_all(pool)
+    .await?;
+    Ok(episodes
+        .into_iter()
+        .skip_while(|e| e.id != episode.id)
+        .nth(1))
+}
+
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SortOrder {
@@ -595,4 +624,138 @@ pub async fn prune_empty(pool: &SqlitePool, library_id: i64) -> sqlx::Result<u64
             .rows_affected();
     }
     Ok(removed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::libraries::{self, LibraryKind};
+
+    async fn add(
+        pool: &SqlitePool,
+        library_id: i64,
+        kind: ItemKind,
+        parent_id: Option<i64>,
+        season: Option<i64>,
+        episode: Option<i64>,
+    ) -> i64 {
+        let key = format!("{parent_id:?}|{kind:?}|{season:?}|{episode:?}");
+        upsert_item(
+            pool,
+            &NewItem {
+                library_id,
+                kind,
+                parent_id,
+                match_key: &key,
+                title: &key,
+                year: None,
+                season_number: season,
+                episode_number: episode,
+                tmdb_id: None,
+            },
+        )
+        .await
+        .unwrap()
+    }
+
+    async fn next_id(pool: &SqlitePool, id: i64) -> Option<i64> {
+        let episode = get(pool, id).await.unwrap();
+        next_episode(pool, &episode).await.unwrap().map(|e| e.id)
+    }
+
+    #[tokio::test]
+    async fn next_episode_follows_viewing_order() {
+        let pool = crate::db::connect_in_memory().await.unwrap();
+        let library = libraries::create(&pool, "Shows", LibraryKind::Shows, &[])
+            .await
+            .unwrap()
+            .id;
+        let show = add(&pool, library, ItemKind::Show, None, None, None).await;
+        let other_show = add(&pool, library, ItemKind::Show, None, Some(9), None).await;
+        // Added out of order, with a gap in the numbering.
+        let s2 = add(&pool, library, ItemKind::Season, Some(show), Some(2), None).await;
+        let s1 = add(&pool, library, ItemKind::Season, Some(show), Some(1), None).await;
+        let specials = add(&pool, library, ItemKind::Season, Some(show), Some(0), None).await;
+        let s2e1 = add(
+            &pool,
+            library,
+            ItemKind::Episode,
+            Some(s2),
+            Some(2),
+            Some(1),
+        )
+        .await;
+        let s1e3 = add(
+            &pool,
+            library,
+            ItemKind::Episode,
+            Some(s1),
+            Some(1),
+            Some(3),
+        )
+        .await;
+        let s1e1 = add(
+            &pool,
+            library,
+            ItemKind::Episode,
+            Some(s1),
+            Some(1),
+            Some(1),
+        )
+        .await;
+        let sp2 = add(
+            &pool,
+            library,
+            ItemKind::Episode,
+            Some(specials),
+            Some(0),
+            Some(2),
+        )
+        .await;
+        let sp1 = add(
+            &pool,
+            library,
+            ItemKind::Episode,
+            Some(specials),
+            Some(0),
+            Some(1),
+        )
+        .await;
+        let other_season = add(
+            &pool,
+            library,
+            ItemKind::Season,
+            Some(other_show),
+            Some(3),
+            None,
+        )
+        .await;
+        add(
+            &pool,
+            library,
+            ItemKind::Episode,
+            Some(other_season),
+            Some(3),
+            Some(1),
+        )
+        .await;
+
+        assert_eq!(next_id(&pool, s1e1).await, Some(s1e3), "skips the gap");
+        assert_eq!(
+            next_id(&pool, s1e3).await,
+            Some(s2e1),
+            "into the next season"
+        );
+        assert_eq!(
+            next_id(&pool, s2e1).await,
+            None,
+            "not into the specials or another show"
+        );
+        assert_eq!(
+            next_id(&pool, sp1).await,
+            Some(sp2),
+            "specials lead to specials"
+        );
+        assert_eq!(next_id(&pool, sp2).await, None);
+    }
 }

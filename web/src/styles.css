@@ -1165,6 +1165,75 @@ p {
   font-size: 1rem;
 }
 
+/* Up next: the next episode, offered near the end of one. Above the
+   player controls (z-index) so it can be clicked while they show. */
+.up-next {
+  position: absolute;
+  right: var(--page-x);
+  bottom: 2.5rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: 36rem;
+  max-width: 90%;
+  padding: 1rem;
+  border-radius: 0.9rem;
+  background: rgba(23, 26, 33, 0.94);
+  box-shadow: 0 1rem 3rem rgba(0, 0, 0, 0.6);
+  transition: bottom 0.25s ease;
+}
+.player.show-controls .up-next {
+  bottom: 13rem;
+}
+.up-next-still {
+  flex: 0 0 auto;
+  width: 12rem;
+  padding-bottom: 6.75rem;
+  margin-right: 1.1rem;
+  border-radius: 0.4rem;
+  overflow: hidden;
+  background: var(--bg);
+}
+.up-next-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.up-next-label {
+  color: var(--accent);
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.up-next-title {
+  margin: 0.3rem 0 0.8rem;
+  font-size: 1.15rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.up-next-code {
+  margin-right: 0.5rem;
+  color: var(--muted);
+}
+.up-next-actions {
+  display: flex;
+  flex-wrap: wrap;
+}
+.up-next-actions .btn {
+  margin-bottom: 0;
+}
+@media (max-width: 700px) {
+  .up-next {
+    left: var(--page-x);
+    width: auto;
+    max-width: none;
+  }
+  .up-next-still {
+    display: none;
+  }
+}
+
 @media (max-width: 700px) {
   .detail-main {
     flex-direction: column;

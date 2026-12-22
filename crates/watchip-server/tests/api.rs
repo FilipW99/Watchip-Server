@@ -237,6 +237,38 @@ async fn full_flow() {
     let episode1 = episodes[0]["id"].as_i64().unwrap();
     let episode2 = episodes[1]["id"].as_i64().unwrap();
 
+    // An episode names the one to play after it, for autoplay.
+    let detail = client.get(&format!("/api/items/{episode1}")).await;
+    assert_eq!(detail["next_episode"]["id"], episode2, "{detail}");
+    assert_eq!(detail["next_episode"]["title"], "Half Loop");
+    assert_eq!(detail["next_episode"]["show_title"], "Severance");
+    let detail = client.get(&format!("/api/items/{episode2}")).await;
+    assert!(detail["next_episode"].is_null(), "{detail}");
+
+    // Autoplay is on until turned off; preferences change one at a time.
+    let prefs = client.get("/api/auth/me/preferences").await;
+    assert_eq!(prefs["autoplay_next"], true);
+    let (status, _) = client
+        .call(
+            reqwest::Method::PUT,
+            "/api/auth/me/preferences",
+            Some(json!({"subtitle_language": "sv"})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    let (status, prefs) = client
+        .call(
+            reqwest::Method::PUT,
+            "/api/auth/me/preferences",
+            Some(json!({"autoplay_next": false})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(prefs["autoplay_next"], false);
+    assert_eq!(prefs["subtitle_language"], "swe", "left as it was");
+    let prefs = client.get("/api/auth/me/preferences").await;
+    assert_eq!(prefs["autoplay_next"], false);
+
     // Progress feeds "continue watching" and the show's on-deck episode.
     client
         .post(

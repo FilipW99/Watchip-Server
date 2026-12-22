@@ -17,6 +17,12 @@ follow [Semantic Versioning](https://semver.org/).
   encoded. The player shows *Direct stream* instead of *Transcoding*, and
   switches to encoding by itself if the browser can't play the copied
   stream. Turn it off with `remux = false` under `[transcode]`.
+- Up next and autoplay: in the last 30 seconds of an episode the player
+  shows the next one, and starts it when the episode ends. *Play now* skips
+  the credits and *Cancel* (or Back) keeps watching; it all works with the
+  remote's arrow keys, OK and Back. After three episodes in a row without a
+  button press, the player asks whether you're still watching instead.
+  Autoplay can be turned off per user under Settings → Playback.
 
 ## [0.1.0] - 2026-12-22
 

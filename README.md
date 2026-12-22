@@ -50,6 +50,14 @@ still missing (see [Roadmap](#roadmap)).
   download missing subtitles in your languages by itself after every scan.
   Downloads are saved next to the video, or in Watchip's data folder when
   the media folder is read-only.
+- **Up next and autoplay**: in the last 30 seconds of an episode the player
+  shows the next one (the next in the season, then the following season;
+  specials lead only to other specials) and starts it when the episode
+  ends. *Play now* skips the end credits, *Cancel* or Back keeps watching.
+  After three episodes in a row without a button press, Watchip asks
+  whether you're still watching instead of playing on. Each user can turn
+  autoplay off under **Settings → Playback**; the next episode is then
+  offered but only starts when chosen.
 - **Accounts**: an admin created on first run, plus additional users. Watch
   progress, watched state, resume and *next episode* are per user.
 
@@ -294,6 +302,5 @@ including as a hosted service, you must offer them its source code.
   positioning (only the text is shown today)
 - Copying HEVC video into the stream as well (needs fragmented MP4 HLS
   segments), and copying video from MPEG-TS and AVI files
-- Up-next / autoplay of the next episode
 - LG webOS packaging
 - Filesystem watching instead of periodic scans

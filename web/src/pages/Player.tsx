@@ -13,7 +13,7 @@ import type Hls from 'hls.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
 import {
-  type Item,
+  type ItemDetail,
   type PlayOptions,
   type PlayResponse,
   type SubtitleDownload,
@@ -25,6 +25,7 @@ import {
 } from '../api';
 import { detectCapabilities, usesNativeHls } from '../capabilities';
 import { OnlineSubtitlesDialog } from '../components/OnlineSubtitles';
+import { useUpNext } from '../components/UpNext';
 import { Button, Dialog, Icon, Spinner } from '../components/ui';
 import { episodeCode, formatDuration, languageName } from '../format';
 import { useInterval } from '../hooks';
@@ -46,7 +47,7 @@ interface Source {
 export function PlayerPage({ id, start }: { id: number; start: number | null }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
-  const [item, setItem] = useState<Item | null>(null);
+  const [item, setItem] = useState<ItemDetail | null>(null);
   const [source, setSource] = useState<Source | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paused, setPaused] = useState(true);
@@ -323,7 +324,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     const onPlaying = () => setBuffering(false);
     const onEnded = () => {
       report(true);
-      goBack();
+      if (!upNext.ended()) goBack();
     };
     const onError = () => {
       if (!source) return;
@@ -414,6 +415,18 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   // Back first hides the controls, then leaves.
   const dialogOpen = audioDialog || subtitleDialog || onlineDialog;
 
+  // The next episode, offered near the end and started when this one ends.
+  const upNext = useUpNext({
+    itemId: id,
+    next: item?.next_episode,
+    time,
+    duration: totalDuration,
+    controlsShown: overlay,
+    hideControls: () => setOverlay(false),
+    hidden: dialogOpen || !!error,
+    leave: stop,
+  });
+
   // Hide the controls again after a choice that didn't restart playback.
   useEffect(() => {
     const video = videoRef.current;
@@ -480,6 +493,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       }
       const dir = directionOf(event);
       if (!overlay) {
+        // The up-next card takes Left, Right and OK.
+        if (upNext.active && (dir === 'left' || dir === 'right' || code === KEY.ENTER)) return;
         if (dir === 'left' || dir === 'right') {
           consume();
           seekBy(dir === 'left' ? -SEEK_STEP : SEEK_STEP);
@@ -500,7 +515,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [overlay, paused, dialogOpen, pendingSeek, totalDuration, source]);
+  }, [overlay, paused, dialogOpen, pendingSeek, totalDuration, source, upNext.active]);
 
   // Focus the play button when the controls first appear.
   useEffect(() => {
@@ -603,6 +618,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           </div>
         </div>
       )}
+      {upNext.card}
       {!error && (
         <div class="player-overlay" data-nav-scope={overlay ? '' : undefined}>
           <div class="player-top">
