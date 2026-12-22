@@ -7,10 +7,13 @@
 //! burned into the video while transcoding.
 
 pub mod convert;
+pub mod extract;
+pub mod matroska;
 pub mod online;
 pub mod pgs;
 pub mod sidecar;
 pub mod sync;
+pub mod text;
 pub mod vobsub;
 
 use std::path::{Path, PathBuf};

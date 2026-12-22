@@ -658,3 +658,160 @@ async fn serves_ass_and_burns_in_vobsub() {
     let third = server.segment(&play, 2, work.path()).await;
     assert!(box_brightness(&third, 3.0) < 60, "no German at 15 s");
 }
+
+/// What ffmpeg itself makes of a track, as Watchip did before reading
+/// subtitles on its own; `&` is unescaped, which ffmpeg leaves out.
+fn ffmpeg_webvtt(video: &Path, stream: i64) -> String {
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(video)
+        .args([
+            "-map",
+            &format!("0:{stream}"),
+            "-c:s",
+            "webvtt",
+            "-f",
+            "webvtt",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+async fn extract(
+    video: &Path,
+    wanted: &[(i64, &str)],
+    at: Option<f64>,
+) -> (
+    watchip_server::subtitles::extract::Outcome,
+    Vec<String>,
+    Option<String>,
+) {
+    use watchip_server::subtitles::extract::{self, Job, Source, Wanted};
+    let wanted: Vec<Wanted> = wanted
+        .iter()
+        .map(|(stream, codec)| Wanted {
+            stream: *stream,
+            codec: codec.to_string(),
+            language: None,
+        })
+        .collect();
+    let job = Job::new(wanted.iter().map(|w| w.stream).collect());
+    let source = Source {
+        ffmpeg: "ffmpeg".into(),
+        ffprobe: "ffprobe".into(),
+        video: video.to_path_buf(),
+    };
+    let outcome = extract::run(&source, &wanted, at, &job).await.unwrap();
+    let tracks: Vec<_> = wanted
+        .iter()
+        .map(|w| job.track(w.stream).unwrap())
+        .collect();
+    let ass = tracks.iter().find_map(|t| t.ass());
+    let vtt = tracks
+        .iter()
+        .map(|t| t.webvtt().replace("&amp;", "&"))
+        .collect();
+    (outcome, vtt, ass)
+}
+
+#[tokio::test]
+async fn reads_embedded_subtitles_like_ffmpeg() {
+    if !have_ffmpeg() {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let srt = work.path().join("lines.srt");
+    let ass = work.path().join("signs.ass");
+    let mut lines = String::new();
+    let mut events = String::new();
+    for i in 0..60 {
+        let start = 1 + i * 2;
+        lines.push_str(&format!(
+            "{}\n00:{:02}:{:02},250 --> 00:{:02}:{:02},900\nLine {i} <i>in italics</i> & <font color=\"red\">red</font>\n\n",
+            i + 1,
+            start / 60,
+            start % 60,
+            (start + 1) / 60,
+            (start + 1) % 60
+        ));
+        events.push_str(&format!(
+            "Dialogue: 0,0:{:02}:{:02}.50,0:{:02}:{:02}.00,{},,0,0,0,,{{\\pos(10,10)\\b1}}Sign {i}{{\\b0}}\\Nnext\n",
+            start / 60,
+            start % 60,
+            (start + 1) / 60,
+            (start + 1) % 60,
+            if i % 2 == 0 { "Default" } else { "Italic" }
+        ));
+    }
+    std::fs::write(&srt, lines).unwrap();
+    std::fs::write(
+        &ass,
+        format!(
+            "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n\
+             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n\
+             Style: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\
+             Style: Italic,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,-1,0,0,100,100,0,0,1,2,2,2,10,10,10,1\n\n\
+             [Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n{events}"
+        ),
+    )
+    .unwrap();
+    // An MKV, which ffmpeg indexes every subtitle block of, and an MP4,
+    // whose subtitles only ffmpeg reads.
+    let mkv = work.path().join("movie.mkv");
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "color=c=black:size=160x90:rate=10"])
+        .arg("-i")
+        .arg(&srt)
+        .arg("-i")
+        .arg(&ass)
+        .args(["-map", "0:v", "-map", "1:0", "-map", "2:0", "-t", "125"])
+        .args(["-c:v", "libx264", "-preset", "ultrafast", "-g", "20"])
+        .args(["-c:s:0", "srt", "-c:s:1", "ass"])
+        .arg(&mkv)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let mp4 = work.path().join("movie.mp4");
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&mkv)
+        .args([
+            "-map", "0:0", "-map", "0:1", "-c:v", "copy", "-c:s", "mov_text",
+        ])
+        .arg(&mp4)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let srt_vtt = ffmpeg_webvtt(&mkv, 1);
+    let ass_vtt = ffmpeg_webvtt(&mkv, 2);
+    assert_eq!(srt_vtt.matches("-->").count(), 60, "{srt_vtt}");
+    assert!(ass_vtt.contains("<b>Sign 1</b>"), "{ass_vtt}");
+
+    for at in [None, Some(95.0)] {
+        let (outcome, vtt, script) = extract(&mkv, &[(1, "subrip"), (2, "ass")], at).await;
+        assert!(outcome.indexed, "read through the index");
+        assert_eq!(outcome.streams, vec![1, 2]);
+        assert_eq!(vtt[0], srt_vtt, "SRT from {at:?}");
+        assert_eq!(vtt[1], ass_vtt, "ASS from {at:?}");
+        let script = script.unwrap();
+        assert!(script.starts_with("[Script Info]\n"), "{script}");
+        assert!(
+            script.contains("Dialogue: 0,0:00:03.50,0:00:04.00,Italic,,0,0,0,,{\\pos(10,10)\\b1}Sign 1{\\b0}\\Nnext\n"),
+            "{script}"
+        );
+    }
+
+    // From the start, and from 95 s on and then the start up to there.
+    let mp4_vtt = ffmpeg_webvtt(&mp4, 1);
+    for at in [None, Some(95.0)] {
+        let (outcome, vtt, _) = extract(&mp4, &[(1, "mov_text")], at).await;
+        assert!(!outcome.indexed);
+        assert_eq!(vtt[0], mp4_vtt, "MP4 from {at:?}");
+    }
+}

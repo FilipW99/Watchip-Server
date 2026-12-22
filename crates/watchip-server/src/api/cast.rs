@@ -449,7 +449,7 @@ async fn media(
 /// Converts a text track to WebVTT ahead of the device asking for it:
 /// embedded tracks are read out of the whole video file the first time.
 fn prepare_subtitles(state: &AppState, session_id: &str, track_id: &str) {
-    let Some(ffmpeg) = state.ffmpeg.as_ref().map(|f| f.ffmpeg.clone()) else {
+    let Some(ffmpeg) = state.ffmpeg.as_ref() else {
         return;
     };
     let Some(session) = state.playback.get(session_id) else {
@@ -467,17 +467,18 @@ fn prepare_subtitles(state: &AppState, session_id: &str, track_id: &str) {
     let siblings = tracks
         .iter()
         .filter(|t| t.format == SubtitleFormat::Text)
-        .filter_map(|t| match t.source {
-            TrackSource::Embedded(index) => Some((index, TextFormat::WebVtt)),
-            TrackSource::External { .. } => None,
-        })
+        .filter(|t| matches!(t.source, TrackSource::Embedded(_)))
+        .cloned()
         .collect();
     let job = ConvertJob {
-        ffmpeg,
+        ffmpeg: ffmpeg.ffmpeg.clone(),
+        ffprobe: ffmpeg.ffprobe.clone(),
         video: session.file_path.clone(),
         track,
         format: TextFormat::WebVtt,
         siblings,
+        at: None,
+        partial: false,
     };
     let cache = state.subtitles.clone();
     tokio::spawn(async move {

@@ -28,7 +28,7 @@ use crate::playback::hls::{
 use crate::playback::keyframes;
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
-use crate::subtitles::convert::{ConvertJob, TextFormat};
+use crate::subtitles::convert::{ConvertJob, Prepared, TextFormat};
 use crate::subtitles::online::Sources;
 use crate::subtitles::{self, SubtitleFormat, SubtitleTrack, TrackSource};
 
@@ -524,20 +524,26 @@ pub async fn segment(
         .into_response())
 }
 
-/// Moves WebVTT cues for a player that can't (`subtitles::sync::Timing`).
-#[derive(Debug, Deserialize)]
-pub struct RetimeQuery {
+#[derive(Deserialize)]
+pub struct SubtitleQuery {
+    /// Where the viewer is, in seconds; an embedded track is read from
+    /// there first.
+    at: Option<f64>,
+    /// WebVTT cues moved for a player that can't move them itself (a
+    /// Chromecast): see `subtitles::sync::Timing`.
     offset: Option<f64>,
     speed: Option<f64>,
 }
 
 /// A text subtitle track as WebVTT, or as ASS for an ASS/SSA track,
-/// converted (and cached) on first use. WebVTT can be asked for with its
-/// cues moved (`?offset=&speed=`), which Chromecasts need.
+/// converted (and cached) on first use. While an embedded track is still
+/// being read, the answer is 202 Accepted with what has been found so far;
+/// ask again for more. WebVTT can be asked for with its cues moved
+/// (`?offset=&speed=`).
 pub async fn subtitle(
     State(state): State<AppState>,
     Path((id, track)): Path<(String, String)>,
-    Query(retime): Query<RetimeQuery>,
+    Query(query): Query<SubtitleQuery>,
 ) -> ApiResult<Response> {
     let (track_id, format) = track
         .rsplit_once('.')
@@ -550,6 +556,19 @@ pub async fn subtitle(
         .find(|t| t.id == track_id && t.format == SubtitleFormat::Text)
         .filter(|t| format == TextFormat::WebVtt || TextFormat::for_codec(&t.codec) == format)
         .ok_or(ApiError::NotFound)?;
+    let retime = match (format, query.offset, query.speed) {
+        (TextFormat::WebVtt, offset, speed) if offset.is_some() || speed.is_some() => {
+            let timing = subtitles::sync::Timing {
+                offset: offset.unwrap_or(0.0),
+                speed: speed.unwrap_or(1.0),
+            };
+            if !(timing.offset.abs() <= 3600.0 && (0.5..=2.0).contains(&timing.speed)) {
+                return Err(ApiError::BadRequest("that timing is out of range".into()));
+            }
+            Some(timing)
+        }
+        _ => None,
+    };
     let Some(ffmpeg) = &state.ffmpeg else {
         return Err(ApiError::Unavailable(
             "subtitles need ffmpeg, which isn't installed on the server".into(),
@@ -558,19 +577,22 @@ pub async fn subtitle(
     let siblings = tracks
         .iter()
         .filter(|t| t.format == SubtitleFormat::Text)
-        .filter_map(|t| match t.source {
-            TrackSource::Embedded(index) => Some((index, TextFormat::for_codec(&t.codec))),
-            TrackSource::External { .. } => None,
-        })
+        .filter(|t| matches!(t.source, TrackSource::Embedded(_)))
+        .cloned()
         .collect();
-    let path = state
+    let prepared = state
         .subtitles
         .text(ConvertJob {
             ffmpeg: ffmpeg.ffmpeg.clone(),
+            ffprobe: ffmpeg.ffprobe.clone(),
             video: session.file_path.clone(),
             track: track.clone(),
             format,
             siblings,
+            at: query.at.filter(|at| at.is_finite() && *at >= 0.0),
+            // The web client sends where the viewer is and asks again for
+            // the rest; other players (a Chromecast) load the track once.
+            partial: query.at.is_some(),
         })
         .await
         .map_err(|err| {
@@ -578,29 +600,37 @@ pub async fn subtitle(
             ApiError::Unavailable("these subtitles couldn't be converted".into())
         })?;
     session.touch();
-    let mut body = tokio::fs::read(&path).await?;
-    if format == TextFormat::WebVtt && (retime.offset.is_some() || retime.speed.is_some()) {
-        let timing = subtitles::sync::Timing {
-            offset: retime.offset.unwrap_or(0.0),
-            speed: retime.speed.unwrap_or(1.0),
-        };
-        if !(timing.offset.abs() <= 3600.0 && (0.5..=2.0).contains(&timing.speed)) {
-            return Err(ApiError::BadRequest("that timing is out of range".into()));
+    let content_type = HeaderValue::from_static(format.content_type());
+    Ok(match prepared {
+        Prepared::Ready(path) => {
+            let mut body = tokio::fs::read(&path).await?;
+            if let Some(timing) = retime {
+                body = subtitles::sync::retime_vtt(&String::from_utf8_lossy(&body), timing)
+                    .into_bytes();
+            }
+            (
+                [
+                    (header::CONTENT_TYPE, content_type),
+                    (
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("private, max-age=3600"),
+                    ),
+                ],
+                body,
+            )
+                .into_response()
         }
-        body = subtitles::sync::retime_vtt(&String::from_utf8_lossy(&body), timing).into_bytes();
-    }
-    Ok((
-        [
-            (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static(format.content_type()),
-            ),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=3600"),
-            ),
-        ],
-        body,
-    )
-        .into_response())
+        Prepared::Partial(text) => (
+            StatusCode::ACCEPTED,
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+            match retime {
+                Some(timing) => subtitles::sync::retime_vtt(&text, timing),
+                None => text,
+            },
+        )
+            .into_response(),
+    })
 }

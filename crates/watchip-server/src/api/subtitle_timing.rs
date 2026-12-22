@@ -17,7 +17,7 @@ use crate::media::probe::{StreamInfo, default_audio_stream};
 use crate::media::speech::AudioTrack;
 use crate::playback::PlaySession;
 use crate::state::AppState;
-use crate::subtitles::convert::{ConvertJob, TextFormat};
+use crate::subtitles::convert::{ConvertJob, Prepared, TextFormat};
 use crate::subtitles::sync::{self, Outcome, Timing};
 use crate::subtitles::{SubtitleFormat, SubtitleTrack, TrackSource};
 
@@ -211,18 +211,20 @@ pub async fn sync(
         .subtitles()
         .iter()
         .filter(|t| t.format == SubtitleFormat::Text)
-        .filter_map(|t| match t.source {
-            TrackSource::Embedded(index) => Some((index, TextFormat::for_codec(&t.codec))),
-            TrackSource::External { .. } => None,
-        })
+        .filter(|t| matches!(t.source, TrackSource::Embedded(_)))
+        .cloned()
         .collect();
-    // The cue times are read from WebVTT, also for ASS tracks.
+    // The cue times are read from WebVTT, also for ASS tracks, and from the
+    // whole track.
     let job = ConvertJob {
         ffmpeg: ffmpeg.ffmpeg.clone(),
+        ffprobe: ffmpeg.ffprobe.clone(),
         video: session.file_path.clone(),
         track: track.clone(),
         format: TextFormat::WebVtt,
         siblings,
+        at: None,
+        partial: false,
     };
 
     // Listening takes a while; it carries on if the player gives up
@@ -230,7 +232,9 @@ pub async fn sync(
     let task_state = state.clone();
     let video = session.file_path.clone();
     let alignment = tokio::spawn(async move {
-        let vtt = task_state.subtitles.text(job).await?;
+        let Prepared::Ready(vtt) = task_state.subtitles.text(job).await? else {
+            anyhow::bail!("the subtitles were only read in part");
+        };
         let text = tokio::fs::read_to_string(&vtt).await?;
         let cues = sync::dialogue_cues(&text);
         let speech = task_state

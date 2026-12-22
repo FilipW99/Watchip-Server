@@ -4,6 +4,7 @@
 //! itself carries no ffmpeg licence obligations.
 
 pub mod cuda;
+pub mod ebml;
 pub mod ffmpeg;
 pub mod keyframes;
 pub mod language;
