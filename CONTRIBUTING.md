@@ -64,6 +64,11 @@ checksums, and pushes the Docker image to
 section of `CHANGELOG.md`. Tags with a hyphen, such as `v0.2.0-beta.1`, are
 published as pre-releases and don't move `latest`.
 
+The Docker image contains Jellyfin's ffmpeg, which is under the GPL v3, so
+the workflow also names that ffmpeg version in the release notes and
+attaches its source to the release. Keep `THIRD-PARTY-NOTICES.md` up to
+date when the image gets other third-party software.
+
 GitHub is often short of Mac machines, so the release and the Docker image
 don't wait for the Mac build; its archives are added to the release when it
 finishes. If GitHub cancelled it (the job waited 15 minutes without

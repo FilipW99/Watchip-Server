@@ -17,6 +17,11 @@ follow [Semantic Versioning](https://semver.org/).
   encoded. The player shows *Direct stream* instead of *Transcoding*, and
   switches to encoding by itself if the browser can't play the copied
   stream. Turn it off with `remux = false` under `[transcode]`.
+- Licence notices in the Docker image, in `/usr/share/doc/watchip`:
+  Watchip's licence, the version of the ffmpeg build in the image with a
+  link to its source, and the licence of the Fraunhofer FDK AAC library
+  that comes with it. GitHub releases name that ffmpeg version and attach
+  its source. See `THIRD-PARTY-NOTICES.md`.
 
 ## [0.1.0] - 2026-12-22
 
