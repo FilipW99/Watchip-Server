@@ -18,7 +18,10 @@ use sha2::{Digest, Sha256};
 /// CONTRIBUTING.md. Add a new key here before releasing with it, and keep the
 /// old one for as long as servers may still update from a release signed
 /// with it.
-const RELEASE_KEYS: &[&str] = &[];
+const RELEASE_KEYS: &[&str] = &[
+    // Made 2026-12-22 with minisign 2.
+    "U0w0lYKZy8TJk1EnWylJCKbQgWHnge5l2UEYs0l1CTqbINhg6NHp+cRu",
+];
 
 /// The keys this build trusts.
 pub fn release_keys() -> Vec<PublicKey> {
