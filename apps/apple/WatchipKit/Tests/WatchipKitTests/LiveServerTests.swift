@@ -92,4 +92,33 @@ struct LiveServerTests {
         try await client.logout()
         await #expect(throws: WatchipError.self) { try await client.me() }
     }
+
+    /// An Apple TV shows a code; a signed-in phone enters it.
+    @Test func signInWithACode() async throws {
+        let phone = try await signIn()
+        let tv = WatchipClient(baseURL: phone.baseURL)
+        let code = try #require(try await tv.requestSignInCode(deviceName: "Apple TV"))
+        #expect(code.code.count == 6)
+        guard case .pending = try await tv.pollSignInCode(secret: code.secret) else {
+            Issue.record("expected pending")
+            return
+        }
+        // Case, spaces and dashes don't matter.
+        let typed = code.code.lowercased().prefix(3) + "-" + code.code.lowercased().suffix(3)
+        #expect(try await phone.approveSignInCode(String(typed)) == "Apple TV")
+        guard case .approved(let token, let user) = try await tv.pollSignInCode(secret: code.secret) else {
+            Issue.record("expected approved")
+            return
+        }
+        #expect(user.username == environment["WATCHIP_TEST_USER"])
+        #expect(try await tv.with(token: token).me().username == user.username)
+        // The token is given once.
+        guard case .expired = try await tv.pollSignInCode(secret: code.secret) else {
+            Issue.record("expected expired after use")
+            return
+        }
+        // A wrong code is refused.
+        await #expect(throws: WatchipError.self) { try await phone.approveSignInCode("ZZZZZZ") }
+        try await tv.with(token: token).logout()
+    }
 }

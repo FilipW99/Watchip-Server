@@ -43,6 +43,15 @@ swift test --package-path apps/apple/WatchipKit   # also runs on Linux
 CI builds both platforms and runs the package tests on every pull request
 that touches `apps/apple` ([`.github/workflows/apple.yml`](../../.github/workflows/apple.yml)).
 
+## Signing in
+
+The app asks for a server's address (or picks one found on the network)
+and remembers each server it has signed in to, as described in
+[docs/connecting.md](../../docs/connecting.md). Apple TV signs in with a
+code by default: it shows a code and a QR code of the server's `/link`
+page, and someone signed in on a phone or computer enters it. On iPhone
+and iPad, *Settings → Sign in a TV* enters such a code too.
+
 ## How it plays
 
 The app tells the server what the device plays (H.264, HEVC and AV1 when

@@ -281,6 +281,15 @@ public final class WatchipClient: Sendable {
         }
     }
 
+    /// Signs another device (a TV showing a code) in as this user. Returns
+    /// that device's name.
+    public func approveSignInCode(_ code: String) async throws -> String {
+        struct Body: Encodable { var code: String }
+        struct Answer: Decodable { var deviceName: String }
+        let answer: Answer = try await call("POST", "/api/auth/code/approve", body: Body(code: code))
+        return answer.deviceName
+    }
+
     // MARK: Browsing
 
     public func home() async throws -> Home {

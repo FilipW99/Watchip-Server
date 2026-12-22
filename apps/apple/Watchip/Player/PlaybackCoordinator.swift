@@ -196,7 +196,7 @@ final class PlaybackCoordinator: NSObject {
         let playerItem = AVPlayerItem(url: client.url(response.url))
         playerItem.externalMetadata = metadata()
         statusObservation = playerItem.observe(\.status, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor in self?.statusChanged() }
+            Task { @MainActor [weak self] in self?.statusChanged() }
         }
         pendingSeek = position > 1 ? position : nil
         awaitingStart = true
@@ -219,7 +219,7 @@ final class PlaybackCoordinator: NSObject {
             if let seek = pendingSeek {
                 pendingSeek = nil
                 player.seek(to: CMTime(seconds: seek, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
-                    Task { @MainActor in self?.player.play() }
+                    Task { @MainActor [weak self] in self?.player.play() }
                 }
             } else {
                 player.play()
@@ -258,8 +258,11 @@ final class PlaybackCoordinator: NSObject {
     /// Files with their own subtitle tracks (MP4 text) could show them
     /// twice: the app draws the chosen track itself.
     private func hideBuiltInSubtitles(_ playerItem: AVPlayerItem) {
-        if let group = playerItem.asset.mediaSelectionGroup(forMediaCharacteristic: .legible) {
-            playerItem.select(nil, in: group)
+        let asset = playerItem.asset
+        Task {
+            if let group = try? await asset.loadMediaSelectionGroup(for: .legible) {
+                playerItem.select(nil, in: group)
+            }
         }
     }
 
@@ -294,7 +297,7 @@ final class PlaybackCoordinator: NSObject {
             MainActor.assumeIsolated { self?.tick() }
         }
         rateObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
-            Task { @MainActor in self?.playingChanged() }
+            Task { @MainActor [weak self] in self?.playingChanged() }
         }
         endObserver = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification, object: nil, queue: .main

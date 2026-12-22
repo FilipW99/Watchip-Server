@@ -22,6 +22,9 @@ struct SettingsView: View {
 
             Section("Account") {
                 LabeledContent("Signed in as", value: session.user.username)
+                #if os(iOS)
+                NavigationLink("Sign in a TV") { ApproveCodeView(client: session.client) }
+                #endif
                 Button("Sign out", role: .destructive) {
                     Task { await app.signOut() }
                 }
