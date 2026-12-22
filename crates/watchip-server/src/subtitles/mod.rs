@@ -1,14 +1,16 @@
 //! Subtitles: finding a video's tracks, choosing one, and preparing it.
 //!
-//! Text subtitles (SRT, ASS, WebVTT, MP4 timed text, ...) are converted to
-//! WebVTT and drawn by the client, so they never force a transcode. Image
+//! Text subtitles are drawn by the client, so they never force a transcode:
+//! ASS/SSA as they are, so their styling and positioning can be shown, and
+//! the rest (SRT, WebVTT, MP4 timed text, ...) converted to WebVTT. Image
 //! subtitles (Blu-ray PGS, DVD VobSub, DVB) can't become text, so they are
 //! burned into the video while transcoding.
 
+pub mod convert;
 pub mod online;
 pub mod pgs;
 pub mod sidecar;
-pub mod webvtt;
+pub mod vobsub;
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +23,7 @@ use crate::media::probe::StreamInfo;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SubtitleFormat {
-    /// Converted to WebVTT and shown by the client.
+    /// Shown by the client, as WebVTT or ASS (see `convert::TextFormat`).
     Text,
     /// Burned into the video.
     Image,
@@ -61,8 +63,9 @@ pub fn codec_label(codec: &str) -> &str {
 pub enum TrackSource {
     /// A stream of the video file, by ffprobe index.
     Embedded(i64),
-    /// A separate subtitle file.
-    External(PathBuf),
+    /// A separate subtitle file, and which of its subtitle streams (only
+    /// VobSub files have more than one).
+    External { path: PathBuf, stream: usize },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -111,7 +114,10 @@ pub fn embedded_tracks(streams: &[StreamInfo]) -> Vec<SubtitleTrack> {
 
 fn external_track(file: sidecar::Sidecar) -> Option<SubtitleTrack> {
     let format = format_of(file.codec)?;
-    let digest = Sha256::digest(file.relative.as_bytes());
+    let digest = match file.stream {
+        0 => Sha256::digest(file.relative.as_bytes()),
+        n => Sha256::digest(format!("{}#{n}", file.relative).as_bytes()),
+    };
     Some(SubtitleTrack {
         id: format!("x{}", hex::encode(&digest[..6])),
         codec: file.codec.to_string(),
@@ -122,7 +128,10 @@ fn external_track(file: sidecar::Sidecar) -> Option<SubtitleTrack> {
         forced: file.forced,
         hearing_impaired: file.hearing_impaired,
         external: true,
-        source: TrackSource::External(file.path),
+        source: TrackSource::External {
+            path: file.path,
+            stream: file.stream,
+        },
     })
 }
 
