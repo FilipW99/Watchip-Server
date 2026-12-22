@@ -129,16 +129,54 @@ fn pick_newest(releases: Vec<ApiRelease>, include_prereleases: bool) -> Option<R
                     .unwrap_or_else(|| format!("Watchip {version}")),
                 notes,
                 url: r.html_url,
-                published_at: r
-                    .published_at
-                    .and_then(|t| humantime::parse_rfc3339(&t).ok())
-                    .map(crate::util::unix_secs),
+                published_at: r.published_at.as_deref().and_then(parse_timestamp),
                 prerelease,
                 assets: r.assets,
                 version,
             })
         })
         .max_by(|a, b| a.version.cmp(&b.version))
+}
+
+/// Unix seconds from a GitHub timestamp such as `2026-12-22T19:05:31Z`.
+fn parse_timestamp(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    let separators = [
+        (4, b'-'),
+        (7, b'-'),
+        (10, b'T'),
+        (13, b':'),
+        (16, b':'),
+        (19, b'Z'),
+    ];
+    if bytes.len() != 20 || separators.iter().any(|&(i, c)| bytes[i] != c) {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| -> Option<i64> {
+        let digits = text.get(range)?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    };
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    // Days since 1970-01-01 (Howard Hinnant's days_from_civil).
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    let days = era * 146_097 + day_of_era - 719_468;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 /// reqwest errors name the URL, which only repeats what the user can't act on.
@@ -193,6 +231,22 @@ mod tests {
         assert_eq!(newest.version.to_string(), "0.2.0-beta.1");
         assert!(newest.prerelease);
         assert!(pick_newest(vec![release("v1.0.0", true, true)], true).is_none());
+    }
+
+    #[test]
+    fn parses_github_timestamps() {
+        assert_eq!(parse_timestamp("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_timestamp("2000-02-29T00:00:00Z"), Some(951_782_400));
+        assert_eq!(parse_timestamp("2026-12-22T19:05:31Z"), Some(1_797_966_331));
+        for bad in [
+            "",
+            "2026-12-22",
+            "2026-12-22T19:05:31+01:00",
+            "2026-13-22T19:05:31Z",
+            "2026-1a-22T19:05:31Z",
+        ] {
+            assert_eq!(parse_timestamp(bad), None, "{bad}");
+        }
     }
 
     #[test]
