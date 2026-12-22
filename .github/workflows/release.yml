@@ -4,6 +4,12 @@ name: Release
 # release with the archives, and pushes the Docker image to
 # ghcr.io/<owner>/watchip-server. Other triggers only build, to check that
 # releasing still works.
+#
+# GitHub is often short of Mac machines: a Mac job can wait 15 minutes and
+# be cancelled without running. So the Docker image and the release don't
+# wait for the Mac build. The Mac archives are added to the release when
+# that build finishes; if it was cancelled, "Re-run failed jobs" adds them
+# later.
 
 on:
   push:
@@ -11,6 +17,12 @@ on:
     branches: [main]
     paths:
       - .github/workflows/release.yml
+      - .github/scripts/**
+      - docker/**
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/**
       - docker/**
   workflow_dispatch:
 
@@ -58,10 +70,6 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
             docker_arch: arm64
-          - target: aarch64-apple-darwin
-            os: macos-latest
-          - target: x86_64-apple-darwin
-            os: macos-latest
           - target: x86_64-pc-windows-msvc
             os: windows-latest
             exe: .exe
@@ -87,20 +95,7 @@ jobs:
           path: web-dist
       - name: Package
         shell: bash
-        run: |
-          if [ "$IS_RELEASE" = "true" ]; then version="${GITHUB_REF_NAME#v}"; else version="dev-${GITHUB_SHA::7}"; fi
-          name="watchip-${version}-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/watchip${{ matrix.exe }}" "dist/$name/"
-          cp -R web-dist "dist/$name/web"
-          cp README.md LICENSE CHANGELOG.md watchip.example.toml "dist/$name/"
-          cd dist
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a -tzip "$name.zip" "$name" > /dev/null
-          else
-            tar -czf "$name.tar.gz" "$name"
-          fi
-          rm -rf "$name"
+        run: bash .github/scripts/package.sh "${{ matrix.target }}" "${{ matrix.exe }}"
       - uses: actions/upload-artifact@v7
         with:
           name: archive-${{ matrix.target }}
@@ -112,6 +107,39 @@ jobs:
         with:
           name: docker-${{ matrix.docker_arch }}
           path: target/${{ matrix.target }}/release/watchip
+          if-no-files-found: error
+
+  # Both Mac archives come from one machine, so a release needs only one
+  # Mac. It is an Intel Mac, which cross-compiles for Apple silicon: GitHub
+  # flags its Apple-silicon Macs as short of capacity.
+  macos:
+    name: Build macOS (Apple silicon, Intel)
+    needs: web
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos
+      - run: cargo build --release --locked --package watchip-server --target aarch64-apple-darwin --target x86_64-apple-darwin
+        env:
+          WATCHIP_OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY || secrets.OPENSUBTITLE_API_KEY }}
+          WATCHIP_SUBDL_API_KEY: ${{ secrets.SUBDL_KEY }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: web
+          path: web-dist
+      - name: Package
+        run: |
+          bash .github/scripts/package.sh aarch64-apple-darwin
+          bash .github/scripts/package.sh x86_64-apple-darwin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-macos
+          path: dist/*
           if-no-files-found: error
 
   docker:
@@ -162,9 +190,47 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
+  # Publishes the release with the Linux and Windows archives (and the Mac
+  # ones, if that build has already finished). The notes are the version's
+  # section of CHANGELOG.md; GitHub's generated notes are used only if it
+  # has none. A release created by hand on GitHub gets the same notes.
   publish:
     name: Publish GitHub release
     needs: [build, docker]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: archive-*
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: Release notes
+        id: notes
+        run: |
+          bash .github/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+          if [ -s notes.md ]; then echo "generate=false" >> "$GITHUB_OUTPUT"; else echo "generate=true" >> "$GITHUB_OUTPUT"; fi
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          cat notes.md
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: Watchip ${{ steps.notes.outputs.version }}
+          body_path: notes.md
+          generate_release_notes: ${{ steps.notes.outputs.generate }}
+          files: dist/*
+          prerelease: ${{ contains(github.ref_name, '-') }}
+
+  # Adds the Mac archives to the published release, with checksums for
+  # every archive. Runs again with "Re-run failed jobs" after a cancelled
+  # Mac build.
+  publish-macos:
+    name: Add macOS archives to the release
+    needs: [macos, publish]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -177,8 +243,10 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      # Only files: the release's name and notes stay as publish left them.
       - uses: softprops/action-gh-release@v3
         with:
-          files: dist/*
-          generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            dist/*-apple-darwin.tar.gz
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
