@@ -5,6 +5,7 @@
 
 pub mod cuda;
 pub mod ffmpeg;
+pub mod keyframes;
 pub mod language;
 pub mod probe;
 

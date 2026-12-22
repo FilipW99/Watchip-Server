@@ -23,7 +23,7 @@ import {
   serverPath,
   stopPlaybackBeacon,
 } from '../api';
-import { detectCapabilities, supportsNativeHls } from '../capabilities';
+import { detectCapabilities, usesNativeHls } from '../capabilities';
 import { OnlineSubtitlesDialog } from '../components/OnlineSubtitles';
 import { Button, Dialog, Icon, Spinner } from '../components/ui';
 import { episodeCode, formatDuration, languageName } from '../format';
@@ -70,6 +70,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const hideTimer = useRef<number | undefined>(undefined);
   const seekTimer = useRef<number | undefined>(undefined);
   const pendingSeekRef = useRef<number | null>(null);
+  // Set once the browser failed on the original file or a copied stream:
+  // from then on the server encodes everything.
   const triedTranscode = useRef(false);
   const lastReported = useRef(0);
 
@@ -79,7 +81,11 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     setError(null);
     setBuffering(true);
     try {
-      const play = await api.play(id, { capabilities: detectCapabilities(), ...options });
+      const play = await api.play(id, {
+        capabilities: detectCapabilities(),
+        ...options,
+        force_transcode: triedTranscode.current || options.force_transcode,
+      });
       setSource({ play, start: startAt });
     } catch (err) {
       setError((err as Error).message);
@@ -90,6 +96,19 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     api.item(id).then(setItem).catch(() => undefined);
     startSession(start ?? 0);
   }, [id]);
+
+  // The server copied the video or audio into the stream and the browser
+  // can't play it after all: start again with everything encoded. False
+  // when there's nothing left to try.
+  const encodeInstead = (video: HTMLVideoElement, current: Source) => {
+    if (triedTranscode.current || !(current.play.copy_video || current.play.copy_audio)) return false;
+    triedTranscode.current = true;
+    startSession(video.currentTime || current.start, {
+      audio_stream: current.play.selected_audio === null ? undefined : current.play.selected_audio,
+      subtitle: subtitleRef.current || 'none',
+    });
+    return true;
+  };
 
   // Attach the source to the <video> element.
   useEffect(() => {
@@ -115,7 +134,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         begin();
       };
       video.addEventListener('loadedmetadata', onMeta, { once: true });
-    } else if (supportsNativeHls() && !/Chrome|Firefox/.test(navigator.userAgent)) {
+    } else if (usesNativeHls()) {
       // Safari and TVs with built-in HLS.
       video.src = url;
       video.addEventListener(
@@ -152,12 +171,14 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         hls.on(HlsClass.Events.MANIFEST_PARSED, begin);
         hls.on(HlsClass.Events.ERROR, (_event, data) => {
           if (!data.fatal || !hls) return;
+          if (data.type !== HlsClass.ErrorTypes.NETWORK_ERROR && encodeInstead(video, source)) return;
           if (recoveries < 3) {
             recoveries += 1;
             if (data.type === HlsClass.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
             else hls.startLoad();
             return;
           }
+          if (encodeInstead(video, source)) return;
           setError('Playback failed. The server may not be able to transcode this file.');
         });
         hls.loadSource(url);
@@ -310,11 +331,13 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         // The browser couldn't play the original file after all.
         triedTranscode.current = true;
         startSession(video.currentTime || source.start, {
-          force_transcode: true,
           subtitle: subtitleRef.current || 'none',
         });
       } else if (source.play.method === 'direct') {
         setError("This file can't be played.");
+      } else if (usesNativeHls()) {
+        // Native HLS (hls.js reports its own errors).
+        encodeInstead(video, source);
       }
     };
     video.addEventListener('timeupdate', onTime);
@@ -585,7 +608,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           <div class="player-top">
             <div class="player-title">{title}</div>
             {subtitle && <div class="player-subtitle">{subtitle}</div>}
-            {source && source.play.method === 'hls' && <div class="player-badge">Transcoding</div>}
+            {source && source.play.method === 'hls' && (
+              <div class="player-badge">{source.play.copy_video ? 'Direct stream' : 'Transcoding'}</div>
+            )}
           </div>
           <div class="player-controls">
             <div

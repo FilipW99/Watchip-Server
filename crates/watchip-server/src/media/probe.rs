@@ -40,6 +40,10 @@ pub struct StreamInfo {
     pub height: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pix_fmt: Option<String>,
+    /// Codec level of a video stream as ffprobe gives it, e.g. 41 for H.264
+    /// level 4.1. Missing for files probed before it was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<i64>,
     /// "smpte2084" (HDR10/PQ) or "arib-std-b67" (HLG) for HDR video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_transfer: Option<String>,
@@ -69,6 +73,7 @@ struct ProbeStream {
     width: Option<i64>,
     height: Option<i64>,
     channels: Option<i64>,
+    level: Option<i64>,
     color_transfer: Option<String>,
     #[serde(default)]
     disposition: Disposition,
@@ -144,6 +149,9 @@ fn to_file_info(probe: ProbeOutput, file: &Path) -> FileInfo {
             width: s.width,
             height: s.height,
             pix_fmt: s.pix_fmt.clone(),
+            level: s
+                .level
+                .filter(|level| *level > 0 && s.codec_type.as_deref() == Some("video")),
             color_transfer: s.color_transfer.clone(),
         })
         .collect();
@@ -223,9 +231,9 @@ mod tests {
     const SAMPLE: &str = r#"{
         "streams": [
             {"index": 0, "codec_type": "video", "codec_name": "hevc", "profile": "Main 10",
-             "pix_fmt": "yuv420p10le", "width": 3840, "height": 2160, "color_transfer": "smpte2084",
+             "level": 153, "pix_fmt": "yuv420p10le", "width": 3840, "height": 2160, "color_transfer": "smpte2084",
              "disposition": {"default": 1, "forced": 0, "attached_pic": 0}},
-            {"index": 1, "codec_type": "audio", "codec_name": "eac3", "channels": 6,
+            {"index": 1, "codec_type": "audio", "codec_name": "eac3", "channels": 6, "level": -99,
              "disposition": {"default": 0}, "tags": {"language": "eng", "title": "Surround"}},
             {"index": 2, "codec_type": "audio", "codec_name": "aac", "channels": 2,
              "disposition": {"default": 1}, "tags": {"language": "swe"}},
@@ -254,6 +262,8 @@ mod tests {
         let streams: Vec<StreamInfo> =
             serde_json::from_str(info.streams_json.as_deref().unwrap()).unwrap();
         assert_eq!(streams.len(), 5, "cover art is dropped");
+        assert_eq!(streams[0].level, Some(153));
+        assert_eq!(streams[1].level, None, "audio levels are dropped");
         assert_eq!(streams[3].language, None, "'und' language is dropped");
         assert!(streams[3].forced);
         assert_eq!(streams[4].language.as_deref(), Some("ger"), "normalised");
