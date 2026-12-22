@@ -59,6 +59,68 @@ fn make_video(path: &Path, audio_codec: &str, extra: &[&str]) {
     ffmpeg(&args, path);
 }
 
+/// Like `make_video` with AAC audio, but the audio starts 26 seconds in.
+fn make_late_video(path: &Path) {
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=640x360:rate=24000/1001",
+        "-itsoffset",
+        "26",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000",
+        "-t",
+        "60",
+        "-map",
+        "0:v",
+        "-map",
+        "1:a",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-profile:v",
+        "main",
+        "-x264-params",
+        "keyint=1000:scenecut=0:bframes=3",
+        "-force_key_frames",
+        KEYFRAMES,
+        "-c:a",
+        "aac",
+    ];
+    ffmpeg(&args, path);
+}
+
+/// Seconds of silence at the start of a file's audio.
+fn leading_silence(path: &Path) -> f64 {
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostats", "-i"])
+        .arg(path)
+        .args([
+            "-map",
+            "0:a:0",
+            "-af",
+            "silencedetect=noise=-50dB:duration=0.1",
+        ])
+        .args(["-f", "null", "-"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    let value = |key: &str| {
+        log.split(key)
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    match value("silence_start: ") {
+        Some(start) if start < 0.1 => value("silence_end: ").unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
 struct Probe {
     codec: String,
     profile: String,
@@ -127,6 +189,7 @@ async fn copies_video_into_hls() {
     make_video(&folder("Surround"), "ac3", &[]);
     // AAC audio: only the container is the problem.
     make_video(&folder("Stereo"), "aac", &[]);
+    make_late_video(&folder("Late"));
     // Written to a pipe: no Cues, so the video gets encoded.
     let no_index = folder("Streamed");
     let piped = Command::new("sh")
@@ -349,6 +412,40 @@ async fn copies_video_into_hls() {
     let (video, audio, keyframe) = probe(&out.path().join("stereo.ts"));
     assert!(keyframe && video.profile == "Main");
     assert_eq!(audio.unwrap().codec, "aac");
+
+    // AAC that starts 26 seconds in: converted, so that silence can come
+    // first. Segments 0 and 1 are silent, segment 2 (20.1 to 27.7 s) starts
+    // with silence.
+    let late = play(item("Late"), json!({})).await;
+    assert_eq!(late["copy_video"], true, "{late}");
+    assert_eq!(late["copy_audio"], false, "{late}");
+    let session = late["session_id"].as_str().unwrap();
+    for (index, silence) in [(0, 9.301), (1, 10.802), (2, 26.0 - 20.103), (3, 0.0)] {
+        let bytes = get(format!("{base}/api/play/{session}/hls/{index}.ts"))
+            .await
+            .bytes()
+            .await
+            .unwrap();
+        let path = out.path().join(format!("late{index}.ts"));
+        std::fs::write(&path, bytes).unwrap();
+        let (video, audio, keyframe) = probe(&path);
+        let audio = audio.unwrap_or_else(|| panic!("segment {index} has audio"));
+        assert!(keyframe && video.profile == "Main");
+        assert!(
+            (audio.start - video.start).abs() < 0.25
+                && (audio.duration - video.duration).abs() < 0.3,
+            "segment {index}: audio from {} for {}, video from {} for {}",
+            audio.start,
+            audio.duration,
+            video.start,
+            video.duration
+        );
+        let leading = leading_silence(&path);
+        assert!(
+            (leading - silence).abs() < 0.15,
+            "segment {index} starts with {leading} s of silence, expected {silence}"
+        );
+    }
 
     // Asking for a transcode encodes everything.
     let forced = play(item("Stereo"), json!({"force_transcode": true})).await;
