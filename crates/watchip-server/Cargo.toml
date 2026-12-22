@@ -23,6 +23,7 @@ chardetng = "1.0.0"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 directories = "6.0.0"
 dunce = "1.0.5"
+earshot = "2.0.0"
 encoding_rs = "0.8.44"
 flate2 = "1.1.11"
 futures = "0.3.34"

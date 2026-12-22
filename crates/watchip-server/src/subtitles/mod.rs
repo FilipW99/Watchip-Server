@@ -8,6 +8,7 @@
 pub mod online;
 pub mod pgs;
 pub mod sidecar;
+pub mod sync;
 pub mod webvtt;
 
 use std::path::{Path, PathBuf};

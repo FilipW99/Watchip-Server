@@ -5,6 +5,7 @@ use axum::extract::{Path, Query, State};
 use serde::{Deserialize, Serialize};
 
 use super::playback::{SubtitleView, subtitle_views};
+use super::subtitle_timing::attach_timings;
 use crate::auth::AuthUser;
 use crate::db::items::{self, ItemKind, MediaFile};
 use crate::db::users;
@@ -185,8 +186,10 @@ pub async fn download(
         .find(|t| t.source == TrackSource::External(saved.clone()))
         .map(|t| t.id.clone());
     session.set_subtitles(tracks);
+    let mut subtitles = subtitle_views(&session);
+    attach_timings(&state, file.id, &session.file_path, &mut subtitles).await?;
     Ok(Json(DownloadResponse {
         track_id,
-        subtitles: Some(subtitle_views(&session)),
+        subtitles: Some(subtitles),
     }))
 }

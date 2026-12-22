@@ -2,6 +2,7 @@
 
 pub mod items;
 pub mod libraries;
+pub mod subtitle_timing;
 pub mod subtitles;
 pub mod users;
 pub mod watch;

@@ -7,6 +7,7 @@ mod items;
 mod libraries;
 mod playback;
 mod settings;
+mod subtitle_timing;
 mod subtitles;
 mod system;
 mod update;
@@ -64,6 +65,11 @@ pub fn router(state: AppState) -> Router {
         .route(
             "/items/{id}/subtitles/online",
             get(subtitles::search).post(subtitles::download),
+        )
+        .route("/items/{id}/subtitles/sync", post(subtitle_timing::sync))
+        .route(
+            "/items/{id}/subtitles/timing",
+            put(subtitle_timing::set_timing),
         )
         .route("/play/{session}", delete(playback::stop))
         .route("/play/{session}/stream", get(playback::stream))

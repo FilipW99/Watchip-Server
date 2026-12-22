@@ -9,6 +9,7 @@ use sqlx::SqlitePool;
 use crate::config::{Config, Paths};
 use crate::library::LibraryTasks;
 use crate::media::ffmpeg::FfmpegInfo;
+use crate::media::speech::SpeechCache;
 use crate::playback::PlaybackManager;
 use crate::shutdown::Shutdown;
 use crate::subtitles::online::OnlineState;
@@ -27,6 +28,7 @@ pub struct AppInner {
     pub tasks: LibraryTasks,
     pub playback: Arc<PlaybackManager>,
     pub subtitles: Arc<SubtitleCache>,
+    pub speech: Arc<SpeechCache>,
     pub online: OnlineState,
     pub updater: Arc<Updater>,
     pub shutdown: Shutdown,
@@ -53,6 +55,7 @@ impl AppState {
             .build()?;
         let playback = Arc::new(PlaybackManager::new(paths.transcodes.clone()));
         let subtitles = Arc::new(SubtitleCache::new(paths.subtitle_cache.clone()));
+        let speech = Arc::new(SpeechCache::new(paths.speech_cache.clone()));
         let updater = Arc::new(Updater::detect(&config.updates, paths.web_dir.as_deref()));
         Ok(Self(Arc::new(AppInner {
             config,
@@ -63,6 +66,7 @@ impl AppState {
             tasks: LibraryTasks::default(),
             playback,
             subtitles,
+            speech,
             online: OnlineState::default(),
             updater,
             shutdown: Shutdown::default(),

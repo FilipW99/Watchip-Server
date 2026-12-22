@@ -12,6 +12,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use super::items::{FileView, file_view};
+use super::subtitle_timing::{TimingView, attach_timings};
 use crate::auth::AuthUser;
 use crate::db::items::MediaFile;
 use crate::db::items::{self, ItemKind};
@@ -79,6 +80,9 @@ pub struct SubtitleView {
     /// WebVTT for text tracks; image tracks are burned into the video.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// How the cues are moved to match the video, when they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing: Option<TimingView>,
 }
 
 /// A session's subtitle tracks with their WebVTT URLs.
@@ -90,6 +94,7 @@ pub fn subtitle_views(session: &PlaySession) -> Vec<SubtitleView> {
             url: (track.format == SubtitleFormat::Text)
                 .then(|| format!("/api/play/{}/subtitles/{}.vtt", session.id, track.id)),
             track,
+            timing: None,
         })
         .collect()
 }
@@ -279,6 +284,8 @@ pub async fn start(
         PlayMethod::Hls => format!("/api/play/{}/hls/master.m3u8", session.id),
     };
     let online_subtitles = Sources::load(&state).await?.any();
+    let mut subtitles = subtitle_views(&session);
+    attach_timings(&state, file.id, &session.file_path, &mut subtitles).await?;
     let resume_secs = watch::for_items(&state.db, auth.user.id, &[item_id])
         .await?
         .get(&item_id)
@@ -300,7 +307,7 @@ pub async fn start(
             .cloned()
             .collect(),
         selected_audio: selected_audio.map(|a| a.index),
-        subtitles: subtitle_views(&session),
+        subtitles,
         subtitle,
         online_subtitles,
         file: file_view(file, auth.user.is_admin),

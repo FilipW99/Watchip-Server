@@ -157,6 +157,9 @@ pub struct SubtitlesConfig {
     /// Look for missing subtitles this often (hours), besides after every
     /// library scan. 0 only searches after scans.
     pub search_interval_hours: u64,
+    /// Sync subtitle files (downloaded ones and those next to the video) to
+    /// the speech in the video the first time they're shown.
+    pub sync_automatically: bool,
     /// Base URL of the OpenSubtitles.com API. Only changed for testing.
     pub opensubtitles_api_url: String,
     /// Base URL of the SubDL API. Only changed for testing.
@@ -171,6 +174,7 @@ impl Default for SubtitlesConfig {
             opensubtitles_api_key: None,
             subdl_api_key: None,
             search_interval_hours: 6,
+            sync_automatically: true,
             opensubtitles_api_url: "https://api.opensubtitles.com/api/v1".to_string(),
             subdl_api_url: "https://api.subdl.com/api/v1".to_string(),
             subdl_download_url: "https://dl.subdl.com".to_string(),
@@ -248,6 +252,8 @@ pub struct Paths {
     pub database: PathBuf,
     pub image_cache: PathBuf,
     pub subtitle_cache: PathBuf,
+    /// Where speech was found in videos, for syncing subtitles.
+    pub speech_cache: PathBuf,
     /// The NVIDIA driver's compiler cache for CUDA filters.
     pub cuda_cache: PathBuf,
     /// Downloaded subtitles for videos in read-only folders.
@@ -273,6 +279,7 @@ impl Paths {
             database: data_dir.join("watchip.db"),
             image_cache: data_dir.join("cache").join("images"),
             subtitle_cache: data_dir.join("cache").join("subtitles"),
+            speech_cache: data_dir.join("cache").join("speech"),
             cuda_cache: data_dir.join("cache").join("cuda"),
             downloaded_subtitles: data_dir.join("subtitles"),
             transcodes,

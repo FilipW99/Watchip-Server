@@ -66,6 +66,10 @@ probe_concurrency = 4
 # subdl_api_key = ""
 # Look for missing subtitles this often (hours), besides after every scan.
 search_interval_hours = 6
+# The first time a subtitle file (downloaded, or next to the video) is
+# shown, listen to the video's speech and fix the subtitles' timing if they
+# are clearly off. Reads a few minutes of audio spread over the file.
+sync_automatically = true
 
 [updates]
 # Ask GitHub twice a day whether a new release is out, and show it under
