@@ -82,8 +82,9 @@ export const AIRPLAY_CAPABILITIES: Capabilities = {
 
 /** Whether an Apple TV plays the session as Safari got it. */
 export function airPlayCompatible(play: PlayResponse): boolean {
-  // Safari gets the same H.264 and AAC HLS an Apple TV takes.
-  if (play.method === 'hls') return true;
+  // Safari gets the same H.264 and AAC HLS an Apple TV takes, except for
+  // copied HEVC, which an Apple TV HD can't play.
+  if (play.method === 'hls') return !play.copy_video || play.file.video_codec === 'h264';
   const caps = AIRPLAY_CAPABILITIES;
   const file = play.file;
   const container = file.container === 'mov' ? 'mp4' : file.container;
@@ -95,4 +96,25 @@ export function airPlayCompatible(play: PlayResponse): boolean {
     (!file.video_codec || caps.video_codecs.indexOf(file.video_codec) >= 0) &&
     (!audioCodec || caps.audio_codecs.indexOf(audioCodec) >= 0)
   );
+}
+
+/** Whether the video has subtitles an Apple TV can show (text ones). */
+export function hasTextSubtitles(play: PlayResponse): boolean {
+  return play.subtitles.some((track) => track.format === 'text');
+}
+
+/**
+ * What to ask the server for while AirPlaying. Text subtitles only reach
+ * the Apple TV in an HLS playlist (as WebVTT renditions), so a video with
+ * any is always streamed as HLS then; its video is copied when the Apple
+ * TV plays it as it is.
+ */
+export function airPlayRequest(withSubtitles: boolean): {
+  capabilities: Capabilities;
+  hls_subtitles: boolean;
+} {
+  return {
+    capabilities: withSubtitles ? { ...AIRPLAY_CAPABILITIES, containers: [] } : AIRPLAY_CAPABILITIES,
+    hls_subtitles: true,
+  };
 }

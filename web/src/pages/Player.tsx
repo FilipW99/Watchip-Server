@@ -34,12 +34,13 @@ import { type AssScript, looksLikeAss, parseAss } from '../ass';
 import { detectCapabilities, usesNativeHls } from '../capabilities';
 import { AssSubtitles } from '../components/AssSubtitles';
 import {
-  AIRPLAY_CAPABILITIES,
   type CastTarget,
   airPlayCompatible,
+  airPlayRequest,
   airPlaySupported,
   castEnded,
   castTarget,
+  hasTextSubtitles,
   isAirPlaying,
   serverOrigin,
   setCastTarget,
@@ -68,6 +69,8 @@ interface Source {
   paused?: boolean;
   /** Playing on a Chromecast instead of here. */
   remote?: CastTarget;
+  /** Started for AirPlay: in formats an Apple TV plays, with text subtitles in the HLS playlist. */
+  airPlay?: boolean;
 }
 
 export function PlayerPage({ id, start }: { id: number; start: number | null }) {
@@ -119,6 +122,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   // what it played before, which ends when the new one starts.
   const castStarting = useRef(0);
   const remote = source && source.remote ? source.remote : null;
+  // For event handlers set up once.
+  const latestSource = useRef(source);
+  latestSource.current = source;
   // Whether the Chromecast plays, for timers; null when not casting.
   const castPlaying = useRef<boolean | null>(null);
 
@@ -127,14 +133,18 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const startSession = async (startAt: number, options: PlayOptions = {}, paused = false) => {
     setError(null);
     setBuffering(true);
+    // While AirPlaying, the Apple TV fetches the stream itself.
+    const airPlay = airPlayingRef.current;
+    const current = latestSource.current;
     try {
       const play = await api.play(id, {
-        // While AirPlaying, the Apple TV fetches the stream itself.
-        capabilities: airPlayingRef.current ? AIRPLAY_CAPABILITIES : detectCapabilities(),
+        ...(airPlay
+          ? airPlayRequest(!!current && hasTextSubtitles(current.play))
+          : { capabilities: detectCapabilities() }),
         ...options,
         force_transcode: triedTranscode.current || options.force_transcode,
       });
-      setSource({ play, start: startAt, paused });
+      setSource({ play, start: startAt, paused, airPlay });
     } catch (err) {
       setError((err as Error).message);
     }
@@ -605,9 +615,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   };
 
   // AirPlay hands the stream's address to the Apple TV, which plays fewer
-  // formats than Safari on a Mac: switch to one it plays when needed.
-  const latestSource = useRef(source);
-  latestSource.current = source;
+  // formats than Safari on a Mac, and which only gets subtitles from an HLS
+  // playlist: switch to such a stream when needed.
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !airPlaySupported()) return;
@@ -619,7 +628,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       airPlayingRef.current = wireless;
       setAirPlaying(wireless);
       const current = latestSource.current;
-      if (wireless && current && !current.remote && !airPlayCompatible(current.play)) {
+      const suitable =
+        !!current && (current.airPlay || (airPlayCompatible(current.play) && !hasTextSubtitles(current.play)));
+      if (wireless && current && !current.remote && !suitable) {
         startSession(video.currentTime || current.start, {
           audio_stream: current.play.selected_audio === null ? undefined : current.play.selected_audio,
           subtitle: subtitleRef.current || 'none',
@@ -633,6 +644,33 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       video.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', onWireless);
     };
   }, []);
+
+  // The playlist's subtitles, which Safari lists as text tracks: the Apple
+  // TV shows the chosen one while AirPlaying. Here the player draws its own.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !source || !source.airPlay || !airPlaySupported()) return;
+    const list = video.textTracks;
+    const inPlaylist = source.play.subtitles.filter((track) => track.format === 'text');
+    const apply = () => {
+      const chosen = airPlaying ? inPlaylist.findIndex((track) => track.id === subtitleId) : -1;
+      let n = 0;
+      for (let i = 0; i < list.length; i++) {
+        const track = list[i];
+        if (track.kind !== 'subtitles' && track.kind !== 'captions') continue;
+        const mode = n === chosen ? 'showing' : 'disabled';
+        if (track.mode !== mode) track.mode = mode;
+        n += 1;
+      }
+    };
+    apply();
+    list.addEventListener('addtrack', apply);
+    list.addEventListener('change', apply);
+    return () => {
+      list.removeEventListener('addtrack', apply);
+      list.removeEventListener('change', apply);
+    };
+  }, [source, airPlaying, subtitleId]);
 
   // ----- controls -----
 
@@ -890,6 +928,15 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         castSubtitle(track);
         return;
       }
+      if (airPlayingRef.current) {
+        // It isn't in the playlist the Apple TV has.
+        const video = videoRef.current;
+        startSession(video ? video.currentTime : source ? source.start : 0, {
+          ...playOptions(),
+          subtitle: track.id,
+        });
+        return;
+      }
       subtitleRef.current = track.id;
       setSubtitleId(track.id);
     }
@@ -909,7 +956,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       }}
     >
       <video ref={videoRef} class="player-video" playsInline preload="auto" {...{ 'x-webkit-airplay': 'allow' }} />
-      {assScript && videoRef.current && !error && !remote && (
+      {assScript && videoRef.current && !error && !remote && !airPlaying && (
         <AssSubtitles
           script={assScript}
           video={videoRef.current}
@@ -924,7 +971,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           <span>{notice}</span>
         </div>
       )}
-      {(activeCues.length > 0 || subtitleNotice) && !error && !remote && (
+      {(activeCues.length > 0 || subtitleNotice) && !error && !remote && !airPlaying && (
         <div class="player-subs" aria-hidden="true">
           {subtitleNotice && <div class="player-subs-notice">{subtitleNotice}</div>}
           {activeCues.map((cue, i) => (

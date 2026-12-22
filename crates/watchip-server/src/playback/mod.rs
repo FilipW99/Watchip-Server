@@ -33,6 +33,9 @@ pub struct PlaySession {
     pub file_path: PathBuf,
     pub method: PlayMethod,
     pub hls: Option<HlsStream>,
+    /// Text subtitles listed in the HLS playlist, for players that show
+    /// them themselves (an Apple TV over AirPlay).
+    pub renditions: Option<Renditions>,
     /// The file's subtitle tracks; updated when subtitles are downloaded.
     subtitles: RwLock<Vec<SubtitleTrack>>,
     pub created_at: i64,
@@ -73,6 +76,13 @@ pub struct PlaybackManager {
     transcode_root: PathBuf,
 }
 
+/// How an HLS playlist lists the text subtitle tracks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Renditions {
+    /// The track shown unless the viewer picks another.
+    pub default: Option<String>,
+}
+
 /// Details for a new session; `hls` is set for transcoded playback.
 pub struct NewSession {
     pub user_id: i64,
@@ -81,6 +91,8 @@ pub struct NewSession {
     pub file_path: PathBuf,
     pub hls: Option<(hls::TranscodePlan, f64, hls::Transcoder)>,
     pub subtitles: Vec<SubtitleTrack>,
+    /// List the text subtitles in the HLS playlist.
+    pub renditions: Option<Renditions>,
 }
 
 impl PlaybackManager {
@@ -113,6 +125,7 @@ impl PlaybackManager {
             file_id: new.file_id,
             file_path: new.file_path,
             method,
+            renditions: hls.as_ref().and(new.renditions),
             hls,
             subtitles: RwLock::new(new.subtitles),
             created_at: now(),

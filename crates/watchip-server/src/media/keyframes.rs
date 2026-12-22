@@ -23,22 +23,64 @@ pub fn has_index(container: &str) -> bool {
     matches!(container, "mkv" | "webm" | "mp4" | "mov")
 }
 
-/// Keyframe times of the file's first video track, in seconds on the
-/// file's own timeline (as ffmpeg reports them), ascending.
-pub fn read(path: &Path, container: &str) -> Result<Vec<f64>> {
+/// The keyframes listed in a file's index.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Index {
+    /// Keyframe times of the file's first video track, in seconds on the
+    /// file's own timeline (as ffmpeg reports them), ascending.
+    pub times: Vec<f64>,
+    /// How much data comes between the keyframes, when the index says.
+    pub bytes: Option<Bytes>,
+}
+
+/// Where each keyframe is in a file's data, in bytes, so that the data
+/// between two keyframes is the difference. In Matroska that is every
+/// track's data (the clusters); in MP4, the video's samples only.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bytes {
+    /// One per keyframe time.
+    pub at: Vec<u64>,
+    /// Where the last keyframe's stretch ends.
+    pub end: u64,
+}
+
+/// A keyframe as read from an index: its time and where it is.
+type Entry = (f64, Option<u64>);
+
+/// Reads the keyframes of the file's first video track from its index.
+pub fn read(path: &Path, container: &str) -> Result<Index> {
     let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
     let length = file.metadata()?.len();
     let mut reader = BufReader::with_capacity(64 * 1024, file);
-    let mut times = match container {
+    let (entries, end) = match container {
         "mkv" | "webm" => matroska::keyframes(&mut reader, length)?,
         "mp4" | "mov" => mp4::keyframes(&mut reader, length)?,
         other => bail!("{other} files have no keyframe index"),
     };
-    times.retain(|t| t.is_finite());
-    times.sort_by(f64::total_cmp);
-    times.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
-    ensure!(!times.is_empty(), "the index lists no video keyframes");
-    Ok(times)
+    let index = index(entries, end);
+    ensure!(
+        !index.times.is_empty(),
+        "the index lists no video keyframes"
+    );
+    Ok(index)
+}
+
+/// Sorts the entries by time, and keeps their positions when every entry
+/// has one and they grow with time.
+fn index(mut entries: Vec<Entry>, end: Option<u64>) -> Index {
+    entries.retain(|(t, _)| t.is_finite());
+    entries.sort_by(|a, b| a.0.total_cmp(&b.0));
+    entries.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-6);
+    let at: Option<Vec<u64>> = entries.iter().map(|(_, position)| *position).collect();
+    let bytes = at.zip(end).and_then(|(at, end)| {
+        let ascending = at.windows(2).all(|w| w[0] <= w[1]);
+        let within = at.last().is_none_or(|last| *last <= end);
+        (ascending && within).then_some(Bytes { at, end })
+    });
+    Index {
+        times: entries.into_iter().map(|(t, _)| t).collect(),
+        bytes,
+    }
 }
 
 /// Reads `length` bytes at `position`, refusing implausibly large elements.
@@ -201,6 +243,7 @@ mod matroska {
     const CUE_TIME: u32 = 0xB3;
     const CUE_TRACK_POSITIONS: u32 = 0xB7;
     const CUE_TRACK: u32 = 0xF7;
+    const CUE_CLUSTER_POSITION: u32 = 0xF1;
     const CLUSTER: u32 = 0x1F43_B675;
 
     /// Elements after the first cluster that are stepped over looking for
@@ -370,7 +413,12 @@ mod matroska {
         Ok(())
     }
 
-    pub fn keyframes<R: Read + Seek>(reader: &mut R, length: u64) -> Result<Vec<f64>> {
+    /// The video track's cue points, with the position of their cluster
+    /// (from the start of the segment's data), and where that data ends.
+    pub fn keyframes<R: Read + Seek>(
+        reader: &mut R,
+        length: u64,
+    ) -> Result<(Vec<Entry>, Option<u64>)> {
         let ebml = header(reader, 0)?;
         ensure!(ebml.id == EBML, "not a Matroska file");
         let segment = header(
@@ -445,7 +493,7 @@ mod matroska {
         let cues = found.cues.context("the file has no Cues (seek index)")?;
         let nanoseconds_per_unit = found.scale.unwrap_or(1_000_000) as f64;
 
-        let mut times = Vec::new();
+        let mut entries = Vec::new();
         for point in children(&cues) {
             let (id, body) = point?;
             if id != CUE_POINT {
@@ -453,26 +501,35 @@ mod matroska {
             }
             let mut time = None;
             let mut for_video = false;
+            let mut cluster = None;
             for child in children(body) {
                 let (id, value) = child?;
                 match id {
                     CUE_TIME => time = Some(uint(value)),
                     CUE_TRACK_POSITIONS => {
-                        for position in children(value) {
-                            let (id, value) = position?;
-                            if id == CUE_TRACK && uint(value) == track {
-                                for_video = true;
+                        let mut this_track = false;
+                        let mut position = None;
+                        for field in children(value) {
+                            let (id, value) = field?;
+                            match id {
+                                CUE_TRACK => this_track = uint(value) == track,
+                                CUE_CLUSTER_POSITION => position = Some(uint(value)),
+                                _ => {}
                             }
+                        }
+                        if this_track {
+                            for_video = true;
+                            cluster = position;
                         }
                     }
                     _ => {}
                 }
             }
             if let (Some(time), true) = (time, for_video) {
-                times.push(time as f64 * nanoseconds_per_unit / 1e9);
+                entries.push((time as f64 * nanoseconds_per_unit / 1e9, cluster));
             }
         }
-        Ok(times)
+        Ok((entries, Some(segment_end - segment_start)))
     }
 }
 
@@ -572,7 +629,12 @@ mod mp4 {
         Ok(timescale)
     }
 
-    pub fn keyframes<R: Read + Seek>(reader: &mut R, length: u64) -> Result<Vec<f64>> {
+    /// The video track's keyframes, with the size of the video's samples
+    /// before each, and the size of them all.
+    pub fn keyframes<R: Read + Seek>(
+        reader: &mut R,
+        length: u64,
+    ) -> Result<(Vec<Entry>, Option<u64>)> {
         // Find the moov box among the top-level boxes.
         let mut position = 0;
         let moov = loop {
@@ -599,15 +661,48 @@ mod mp4 {
             if &kind != b"trak" {
                 continue;
             }
-            if let Some(times) = video_keyframes(trak, movie_timescale)? {
-                return Ok(times);
+            if let Some(found) = video_keyframes(trak, movie_timescale)? {
+                return Ok(found);
             }
         }
         bail!("no video track with samples")
     }
 
-    /// Keyframe times of a video track, or None for other tracks.
-    fn video_keyframes(trak: &[u8], movie_timescale: u32) -> Result<Option<Vec<f64>>> {
+    /// Sample sizes from stsz: one size for every sample, or a table.
+    enum SampleSizes {
+        Fixed(u64),
+        Table(Vec<u32>),
+    }
+
+    impl SampleSizes {
+        fn read(stsz: &[u8]) -> Result<Self> {
+            let mut fields = Fields(stsz);
+            fields.skip(4)?; // version and flags
+            let size = fields.u32()?;
+            let count = fields.u32()? as usize;
+            if size != 0 {
+                return Ok(Self::Fixed(size as u64));
+            }
+            ensure!(count <= fields.0.len() / 4, "stsz is truncated");
+            Ok(Self::Table(
+                (0..count).map(|_| fields.u32()).collect::<Result<_>>()?,
+            ))
+        }
+
+        /// The size of sample `index`, counting from 0.
+        fn get(&self, index: usize) -> u64 {
+            match self {
+                Self::Fixed(size) => *size,
+                Self::Table(sizes) => sizes.get(index).copied().unwrap_or(0) as u64,
+            }
+        }
+    }
+
+    /// Keyframes of a video track, or None for other tracks.
+    fn video_keyframes(
+        trak: &[u8],
+        movie_timescale: u32,
+    ) -> Result<Option<(Vec<Entry>, Option<u64>)>> {
         let Some(hdlr) = path(trak, &[b"mdia", b"hdlr"])? else {
             return Ok(None);
         };
@@ -653,8 +748,14 @@ mod mp4 {
         };
 
         let shift = edit_shift(trak, timescale, movie_timescale)?;
+        // Without sizes (compact stz2 tables) the keyframes still do.
+        let sizes = match child(stbl, b"stsz")? {
+            Some(stsz) => Some(SampleSizes::read(stsz)?),
+            None => None,
+        };
+        let mut bytes: u64 = 0;
 
-        let mut times = Vec::new();
+        let mut entries = Vec::new();
         let mut sync_iter = sync.as_ref().map(|s| s.iter().copied().peekable());
         let mut ctts_runs = ctts.iter().copied();
         let mut ctts_run = ctts_runs.next();
@@ -684,13 +785,31 @@ mod mp4 {
                     None => true,
                 };
                 if is_sync {
-                    times.push((dts + offset) as f64 / timescale as f64 + shift);
+                    let time = (dts + offset) as f64 / timescale as f64 + shift;
+                    entries.push((time, sizes.as_ref().map(|_| bytes)));
+                }
+                if let Some(sizes) = &sizes {
+                    bytes += sizes.get(sample as usize - 1);
                 }
                 sample = sample.saturating_add(1);
                 dts += delta as i64;
             }
         }
-        Ok(Some(times))
+        // The rest of the samples, after the last keyframe.
+        if let Some(sizes) = &sizes {
+            let total = match sizes {
+                SampleSizes::Fixed(size) => {
+                    let samples: u64 = table(child(stbl, b"stts")?.context("no stts box")?)?
+                        .iter()
+                        .map(|(count, _)| *count as u64)
+                        .sum();
+                    size * samples
+                }
+                SampleSizes::Table(table) => table.iter().map(|s| *s as u64).sum(),
+            };
+            return Ok(Some((entries, Some(total.max(bytes)))));
+        }
+        Ok(Some((entries, None)))
     }
 
     /// How the edit list moves the track's timestamps, in seconds: empty
@@ -749,11 +868,11 @@ mod tests {
         ebml(id, &value.to_be_bytes())
     }
 
-    fn cue(time: u64, track: u64) -> Vec<u8> {
+    fn cue(time: u64, track: u64, cluster: u64) -> Vec<u8> {
         let mut body = ebml_uint(0xB3, time);
         body.extend(ebml(
             0xB7,
-            &[ebml_uint(0xF7, track), ebml_uint(0xF1, 0)].concat(),
+            &[ebml_uint(0xF7, track), ebml_uint(0xF1, cluster)].concat(),
         ));
         ebml(0xBB, &body)
     }
@@ -773,7 +892,13 @@ mod tests {
         let cluster = ebml(0x1F43_B675, &[0u8; 64]);
         let cues = ebml(
             0x1C53_BB6B,
-            &[cue(0, 2), cue(500, 1), cue(2002, 2), cue(4505, 2)].concat(),
+            &[
+                cue(0, 2, 100),
+                cue(500, 1, 150),
+                cue(2002, 2, 200),
+                cue(4505, 2, 300),
+            ]
+            .concat(),
         );
         // A SeekHead of fixed size so the positions can be computed.
         let seek = |id: u32, position: u64| {
@@ -803,8 +928,18 @@ mod tests {
         for with_seek_head in [true, false] {
             let data = matroska(with_seek_head);
             let length = data.len() as u64;
-            let times = matroska::keyframes(&mut Cursor::new(data), length).unwrap();
-            assert_eq!(times, [0.0, 2.002, 4.505], "only the video track's cues");
+            let (entries, end) = matroska::keyframes(&mut Cursor::new(data), length).unwrap();
+            let read = index(entries, end);
+            assert_eq!(
+                read.times,
+                [0.0, 2.002, 4.505],
+                "only the video track's cues"
+            );
+            let bytes = read.bytes.expect("cluster positions");
+            assert_eq!(bytes.at, [100, 200, 300]);
+            // The segment's data: everything after the EBML header (30
+            // bytes) and the segment's own header (12).
+            assert_eq!(bytes.end, length - 42);
         }
     }
 
@@ -833,7 +968,11 @@ mod tests {
         let stts = full_box(b"stts", &[0, 1, 10, 1001]);
         let ctts = full_box(b"ctts", &[0, 1, 10, 2002]);
         let stss = full_box(b"stss", &[0, 2, 1, 6]);
-        let stbl = mp4_box(b"stbl", &[stsd, stts, ctts, stss].concat());
+        let stsz = full_box(
+            b"stsz",
+            &[0, 0, 10, 5000, 100, 100, 100, 100, 4000, 200, 200, 200, 200],
+        );
+        let stbl = mp4_box(b"stbl", &[stsd, stts, ctts, stss, stsz].concat());
         let minf = mp4_box(b"minf", &stbl);
         let mdia = mp4_box(b"mdia", &[mdhd, hdlr, minf].concat());
         let tkhd = full_box(b"tkhd", &[0x0000_0003, 0, 0]);
@@ -858,7 +997,9 @@ mod tests {
         let frame = 1001.0 / 24000.0;
         let data = mp4(false);
         let length = data.len() as u64;
-        let times = mp4::keyframes(&mut Cursor::new(data), length).unwrap();
+        let (entries, end) = mp4::keyframes(&mut Cursor::new(data), length).unwrap();
+        let read = index(entries, end);
+        let times = read.times;
         let expected = [2.0 * frame, 7.0 * frame];
         assert!(
             times
@@ -868,10 +1009,18 @@ mod tests {
                 && times.len() == 2,
             "{times:?}"
         );
+        // The video's samples before each keyframe, and all of them.
+        assert_eq!(
+            read.bytes,
+            Some(Bytes {
+                at: vec![0, 5400],
+                end: 10200
+            })
+        );
 
         let data = mp4(true);
         let length = data.len() as u64;
-        let times = mp4::keyframes(&mut Cursor::new(data), length).unwrap();
+        let times = index_of(mp4::keyframes(&mut Cursor::new(data), length).unwrap()).times;
         let expected = [0.5, 0.5 + 5.0 * frame];
         assert!(
             times
@@ -881,6 +1030,10 @@ mod tests {
                 && times.len() == 2,
             "{times:?}"
         );
+    }
+
+    fn index_of((entries, end): (Vec<Entry>, Option<u64>)) -> Index {
+        index(entries, end)
     }
 
     #[test]
