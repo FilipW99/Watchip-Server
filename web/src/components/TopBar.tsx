@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 
 import type { Library, User } from '../api';
 import { link } from '../router';
+import { Logo } from './Logo';
 import { Icon } from './ui';
 
 export function TopBar({ libraries, user, active, updateAvailable }: {
@@ -31,9 +32,8 @@ export function TopBar({ libraries, user, active, updateAvailable }: {
   );
   return (
     <header class="topbar" data-nav-fixed>
-      <div class="brand" aria-label="Watchip">
-        <span class="brand-mark">▶</span>
-        <span class="brand-name">Watchip</span>
+      <div class="brand">
+        <Logo class="brand-logo" />
       </div>
       <nav class="topbar-nav">
         {tab('home', link.home(), 'Home')}
