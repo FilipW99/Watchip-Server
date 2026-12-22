@@ -7,6 +7,11 @@ comes with Watchip's Docker image.
 The release archives for Linux, macOS and Windows don't include ffmpeg.
 You install it yourself, under its own licence.
 
+Neither includes Google's Cast SDK (the Web Sender). When the web client
+is opened in Chrome over HTTPS, the player loads it from Google
+(`www.gstatic.com`) to cast to Chromecasts, under Google's terms; it isn't
+distributed with Watchip.
+
 ## ffmpeg in the Docker image
 
 The Docker image (`ghcr.io/filipw99/watchip-server`, and images built from

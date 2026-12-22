@@ -298,6 +298,8 @@ export type CastAction = 'play' | 'pause' | 'stop';
 
 export interface PlayOptions {
   force_transcode?: boolean;
+  /** List text subtitles in the HLS playlist, for an Apple TV over AirPlay. */
+  hls_subtitles?: boolean;
   audio_stream?: number;
   /** A subtitle track id, or 'none'. Left out, the server picks. */
   subtitle?: string;

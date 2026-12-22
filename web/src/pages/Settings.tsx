@@ -15,6 +15,7 @@ import {
   type User,
   api,
 } from '../api';
+import { publicHttps } from '../cast';
 import { Button, Dialog, ErrorMessage, Spinner, TextField } from '../components/ui';
 import { SUBTITLE_LANGUAGES, formatBytes, formatDate, languageName, timeAgo } from '../format';
 import { useAsync, useInterval, usePageFocus } from '../hooks';
@@ -629,8 +630,9 @@ function CastingSection() {
       <h2>Casting</h2>
       <p class="muted">
         The player's cast button plays videos on Chromecasts and Google TVs. Watchip finds them on its network and
-        controls them itself, so it works from any browser and the TV app. In Safari, the same button offers AirPlay
-        to an Apple TV.
+        controls them itself, so it works from any browser and the TV app. When Watchip is opened over HTTPS, Chrome
+        also offers the Chromecasts on the viewer's own network and casts to them itself, for when Watchip runs
+        somewhere else. In Safari, the same button offers AirPlay to an Apple TV.
       </p>
       <p class="muted">
         {cast.server_url
@@ -703,10 +705,19 @@ function discoveryNote(devices: CastDevices, count: number): string {
   }
   if (devices.discovery === 'off') return 'Watchip is not looking for Chromecasts.';
   if (count) return '';
+  if (publicHttps()) {
+    // Host networking wouldn't help a server out on the internet.
+    return (
+      'None found. Watchip only finds Chromecasts on its own network, and viewers reach this one over the ' +
+      "internet: Chrome casts to the Chromecasts in their homes itself, from the player's Cast button."
+    );
+  }
   if (devices.docker) {
     return (
       'None found. Watchip runs in Docker, where it only sees Chromecasts if the container uses host networking ' +
-      '(network_mode: host). Or add them by address below.'
+      '(network_mode: host). Only do that when this machine is on the same home network as the Chromecasts: host ' +
+      'networking also opens port 8460 (plain http, no TLS) to every network the machine is on, unless bind ' +
+      '(WATCHIP_BIND) limits it. Or add Chromecasts by address below.'
     );
   }
   return 'None found yet. Chromecasts answer within a few seconds when they are on the same network as Watchip.';

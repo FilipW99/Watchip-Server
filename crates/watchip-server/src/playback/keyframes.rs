@@ -77,9 +77,10 @@ pub async fn find(state: &AppState, file: &MediaFile, video: &StreamInfo) -> Out
         };
         let (read, start) = tokio::join!(read, start);
         match read {
-            Ok(Ok(times)) => {
+            Ok(Ok(index)) => {
                 return Ok(Keyframes {
-                    times,
+                    times: index.times,
+                    bytes: index.bytes,
                     // The playlist counts from the file's start time, like
                     // an encoded stream and the subtitles.
                     origin: start.unwrap_or(0.0),
@@ -156,6 +157,7 @@ fn scanned((start, times): (f64, Vec<f64>)) -> Keyframes {
         times,
         origin: start,
         source: KeyframeSource::Scan,
+        bytes: None,
     }
 }
 

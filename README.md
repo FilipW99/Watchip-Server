@@ -309,10 +309,20 @@ The cast button in the player appears when there is somewhere to cast to:
   themselves; image subtitles (PGS, VobSub) are burned into the video.
   Files a Chromecast can't play (HEVC, DTS sound, 4K on older models) are
   converted like for any other client.
+- **Chromecasts on your own network, from Chrome**, when Watchip is opened
+  over HTTPS (Chrome on a computer or Android). This is for a Watchip that
+  runs somewhere else, such as a hosted server, which can't see the
+  Chromecasts in your home: Chrome finds them and casts itself, with
+  Google's Cast SDK, which the player loads from Google in Chrome on HTTPS
+  pages (it isn't part of Watchip). The player is a remote here too, and
+  saves the watch progress while the page stays open. The Chromecast
+  fetches the video from Watchip's HTTPS address, so that address needs a
+  certificate the Chromecast trusts (Let's Encrypt is fine).
 - **Apple TV, from Safari** on a Mac, iPhone or iPad, with AirPlay. Safari
   hands the stream's address to the Apple TV, so Watchip switches to H.264
-  first if needed. Subtitles drawn by the web client don't reach the Apple
-  TV yet.
+  first if needed. Text subtitles reach the Apple TV inside the HLS stream
+  (as WebVTT), so a video with any plays as HLS while AirPlaying; image
+  subtitles are burned in.
 
 Either way the TV loads the video from Watchip itself, so it needs an
 address it can reach. Chromecasts get the address you opened Watchip at,
@@ -321,10 +331,15 @@ or Watchip's own network address when that is `localhost`; set
 doesn't work from a page opened at `localhost`.
 
 Watchip only finds Chromecasts on its own network. In Docker that takes
-host networking (`--network host`, or `network_mode: host` in Compose).
-Otherwise, or for a Chromecast on another subnet, add it by its IP address
-under **Settings → Casting**. `enabled = false` under `[cast]` turns
-Chromecast support off.
+host networking (`--network host`, or `network_mode: host` in Compose),
+which only helps when Watchip runs on the same home network as the
+Chromecasts. Host networking also opens Watchip's port (plain http) on
+every network the machine is on, whatever `ports` said; behind a reverse
+proxy on the same machine, set `WATCHIP_BIND=127.0.0.1:8460` too. Otherwise,
+or for a Chromecast on another subnet, add it by its IP address under
+**Settings → Casting**. On a server out on the internet, leave Docker's
+networking alone and cast from Chrome. `enabled = false` under `[cast]`
+turns Chromecast support off, Chrome's casting included.
 
 ## Development
 
@@ -462,8 +477,21 @@ WebVTT side tracks. A task per cast follows the device's media status: it
 saves watch progress every 10 seconds, marks the video watched at the end,
 notices when the cast is stopped or replaced on the TV, and loads an
 encoded stream if the device fails on the original file. The web client
-polls `GET /api/cast/devices/{id}` once a second while casting. AirPlay
-needs nothing from the server: Safari's `<video>` element does it.
+polls `GET /api/cast/devices/{id}` once a second while casting.
+
+Casting from Chrome (`web/src/chromecast.ts`) does the same from the page,
+with the Web Sender SDK: it starts a playback session with the same
+capabilities, loads it into the Default Media Receiver with the session's
+absolute HTTPS URLs, follows the media status, saves progress, and falls
+back to an encoded stream. Chrome rejoins the cast after a reload; the
+playback session's details are kept in `sessionStorage` for that.
+
+AirPlay needs little from the server: Safari's `<video>` element hands
+the stream over. A session started with `hls_subtitles` lists the text
+tracks in the HLS master playlist as WebVTT renditions
+(`subtitles/{id}.m3u8`), whose cues carry an `X-TIMESTAMP-MAP` onto the
+segments' timestamps and the track's synced timing, and the player
+selects the chosen one in Safari's text tracks.
 
 ### The LG webOS app (planned)
 

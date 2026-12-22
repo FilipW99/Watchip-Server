@@ -347,6 +347,16 @@ async fn follow(
                     .status
                     .send_modify(|status| apply_media_status(status, &message.payload));
             }
+            // Replies to this sender's own requests (launching, stopping)
+            // are for the request: an old one, such as the status asked
+            // for just before launching, would undo the launch here.
+            // Changes on the device come with request id 0.
+            (NS_RECEIVER, "RECEIVER_STATUS")
+                if message
+                    .payload
+                    .get("requestId")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|id| id != 0) => {}
             (NS_RECEIVER, "RECEIVER_STATUS") => {
                 let ours = app.as_ref().is_some_and(|app| {
                     running_app(&message.payload).is_some_and(|r| r.session_id == app.session_id)

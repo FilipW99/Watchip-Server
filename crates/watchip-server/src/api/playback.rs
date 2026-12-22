@@ -12,7 +12,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use super::items::{FileView, file_view};
-use super::subtitle_timing::{TimingView, attach_timings};
+use super::subtitle_timing::{self, TimingView, attach_timings};
 use crate::auth::AuthUser;
 use crate::db::items::MediaFile;
 use crate::db::items::{self, ItemKind};
@@ -23,10 +23,11 @@ use crate::media::language;
 use crate::media::probe::{self, StreamInfo, default_audio_stream};
 use crate::playback::decision::{self, ClientCapabilities, PlayMethod};
 use crate::playback::hls::{
-    self, BurnIn, CopiedVideo, CudaFilters, SegmentFormat, Segments, TranscodePlan, Transcoder,
+    self, BurnIn, CopiedVideo, CudaFilters, SegmentFormat, Segments, SubtitleRendition,
+    TranscodePlan, Transcoder,
 };
 use crate::playback::keyframes;
-use crate::playback::{NewSession, PlaySession};
+use crate::playback::{NewSession, PlaySession, Renditions};
 use crate::state::AppState;
 use crate::subtitles::convert::{ConvertJob, Prepared, TextFormat};
 use crate::subtitles::online::Sources;
@@ -47,6 +48,11 @@ pub struct PlayRequest {
     /// play or a copied stream failed on the client.
     #[serde(default)]
     pub force_transcode: bool,
+    /// List the text subtitle tracks in an HLS playlist as WebVTT
+    /// renditions, for a player that shows them itself (an Apple TV, which
+    /// AirPlay hands the playlist to).
+    #[serde(default)]
+    pub hls_subtitles: bool,
 }
 
 #[derive(Serialize)]
@@ -300,6 +306,11 @@ pub async fn start_session(
     let copy_audio = hls_setup
         .as_ref()
         .is_some_and(|(plan, ..)| plan.copy_audio.is_some());
+    let renditions = request.hls_subtitles.then(|| Renditions {
+        default: subtitle
+            .filter(|s| s.format == SubtitleFormat::Text)
+            .map(|s| s.id.clone()),
+    });
     let subtitle = subtitle.map(|s| s.id.clone());
     let session = state.playback.create(NewSession {
         user_id: auth.user.id,
@@ -308,6 +319,7 @@ pub async fn start_session(
         file_path: file.path.clone().into(),
         hls: hls_setup,
         subtitles: tracks,
+        renditions,
     });
     let url = match session.method {
         PlayMethod::Direct => format!("/api/play/{}/stream", session.id),
@@ -469,7 +481,57 @@ pub async fn master_playlist(
 ) -> ApiResult<Response> {
     let session = session(&state, &id)?;
     let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
-    Ok(playlist_response(hls::master_playlist(&hls.plan)))
+    let subtitles = match &session.renditions {
+        Some(renditions) => subtitle_renditions(&session.subtitles(), renditions),
+        None => Vec::new(),
+    };
+    Ok(playlist_response(hls::master_playlist(
+        &hls.plan, &subtitles,
+    )))
+}
+
+/// The text subtitle tracks as HLS renditions, each with its own playlist
+/// (see `subtitle`).
+fn subtitle_renditions(
+    tracks: &[SubtitleTrack],
+    renditions: &Renditions,
+) -> Vec<SubtitleRendition> {
+    let mut names: Vec<String> = Vec::new();
+    tracks
+        .iter()
+        .filter(|t| t.format == SubtitleFormat::Text)
+        .enumerate()
+        .map(|(i, track)| {
+            let language = track.language.as_deref();
+            let mut name = track
+                .title
+                .clone()
+                .filter(|t| !t.trim().is_empty())
+                .or_else(|| {
+                    language
+                        .and_then(language::english_name)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("Subtitles {}", i + 1));
+            if track.hearing_impaired && !name.contains("SDH") {
+                name.push_str(" (SDH)");
+            }
+            // Names must differ within the group.
+            let base = name.clone();
+            let mut n = 2;
+            while names.contains(&name) {
+                name = format!("{base} {n}");
+                n += 1;
+            }
+            names.push(name.clone());
+            SubtitleRendition {
+                uri: format!("../subtitles/{}.m3u8", track.id),
+                name,
+                language: language.map(|l| language::to_short(l).unwrap_or(l).to_string()),
+                default: renditions.default.as_deref() == Some(track.id.as_str()),
+            }
+        })
+        .collect()
 }
 
 pub async fn media_playlist(
@@ -530,9 +592,12 @@ pub struct SubtitleQuery {
     /// there first.
     at: Option<f64>,
     /// WebVTT cues moved for a player that can't move them itself (a
-    /// Chromecast): see `subtitles::sync::Timing`.
+    /// Chromecast, an Apple TV): see `subtitles::sync::Timing`.
     offset: Option<f64>,
     speed: Option<f64>,
+    /// Set by HLS renditions: map the cue times to the segments'
+    /// timestamps.
+    hls: Option<String>,
 }
 
 /// A text subtitle track as WebVTT, or as ASS for an ASS/SSA track,
@@ -545,6 +610,9 @@ pub async fn subtitle(
     Path((id, track)): Path<(String, String)>,
     Query(query): Query<SubtitleQuery>,
 ) -> ApiResult<Response> {
+    if let Some(track_id) = track.strip_suffix(".m3u8") {
+        return subtitle_playlist(&state, &id, track_id).await;
+    }
     let (track_id, format) = track
         .rsplit_once('.')
         .and_then(|(id, ext)| Some((id, TextFormat::from_extension(ext)?)))
@@ -601,12 +669,28 @@ pub async fn subtitle(
         })?;
     session.touch();
     let content_type = HeaderValue::from_static(format.content_type());
+    // For an HLS rendition, where the playlist starts in the segments'
+    // timestamps.
+    let map = match (&query.hls, &session.hls) {
+        (Some(_), Some(hls)) if format == TextFormat::WebVtt => Some(hls.plan.playlist_start_90k()),
+        _ => None,
+    };
+    // Cues moved first: the map is a header line.
+    let adjust = |text: String| {
+        let text = match retime {
+            Some(timing) => subtitles::sync::retime_vtt(&text, timing),
+            None => text,
+        };
+        match map {
+            Some(start) => hls::map_vtt_timestamps(&text, start),
+            None => text,
+        }
+    };
     Ok(match prepared {
         Prepared::Ready(path) => {
             let mut body = tokio::fs::read(&path).await?;
-            if let Some(timing) = retime {
-                body = subtitles::sync::retime_vtt(&String::from_utf8_lossy(&body), timing)
-                    .into_bytes();
+            if retime.is_some() || map.is_some() {
+                body = adjust(String::from_utf8_lossy(&body).into_owned()).into_bytes();
             }
             (
                 [
@@ -626,11 +710,35 @@ pub async fn subtitle(
                 (header::CONTENT_TYPE, content_type),
                 (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
             ],
-            match retime {
-                Some(timing) => subtitles::sync::retime_vtt(&text, timing),
-                None => text,
-            },
+            adjust(text),
         )
             .into_response(),
     })
+}
+
+/// The playlist of a text track's HLS rendition: the whole track as one
+/// WebVTT segment, with its cues moved by the track's timing (the player
+/// can't move them itself).
+async fn subtitle_playlist(state: &AppState, id: &str, track_id: &str) -> ApiResult<Response> {
+    let session = session(state, id)?;
+    let hls = session.hls.as_ref().ok_or(ApiError::NotFound)?;
+    if session.renditions.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    let track = session
+        .subtitles()
+        .into_iter()
+        .find(|t| t.id == track_id && t.format == SubtitleFormat::Text)
+        .ok_or(ApiError::NotFound)?;
+    // Read now: the timing can change while the video plays.
+    let timing =
+        subtitle_timing::moving(state, session.file_id, &track, &session.file_path).await?;
+    let mut vtt = format!("{track_id}.vtt?hls=1");
+    if let Some(timing) = timing {
+        vtt.push_str(&format!("&offset={}&speed={}", timing.offset, timing.speed));
+    }
+    Ok(playlist_response(hls::subtitle_playlist(
+        hls.duration,
+        &vtt,
+    )))
 }

@@ -83,6 +83,21 @@ async fn stored(
     Ok(row.filter(|row| Some(row.version.as_str()) == version))
 }
 
+/// A track's stored timing when it moves the cues, for players the server
+/// moves them for.
+pub async fn moving(
+    state: &AppState,
+    file_id: i64,
+    track: &SubtitleTrack,
+    video: &Path,
+) -> ApiResult<Option<TimingView>> {
+    let version = track_version(track, video).await;
+    Ok(stored(state, file_id, track, version.as_deref())
+        .await?
+        .map(|row| TimingView::from(&row))
+        .filter(TimingView::moves))
+}
+
 /// Adds the stored timing to the tracks that have one.
 pub async fn attach_timings(
     state: &AppState,

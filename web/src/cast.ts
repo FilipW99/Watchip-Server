@@ -1,12 +1,52 @@
 // Casting from the player: to Chromecasts, which the server finds and
-// controls (so it works in any browser, over plain http), and to Apple TVs
-// with AirPlay, which only Safari offers.
+// controls (so it works in any browser, over plain http), or which Chrome
+// finds and casts to itself when the page is opened over HTTPS (for a
+// server that isn't on the viewer's network; see chromecast.ts), and to
+// Apple TVs with AirPlay, which only Safari offers.
 
-import { type Capabilities, type CastState, type PlayResponse, getServerUrl } from './api';
+import {
+  type CastAction,
+  type CastPlayOptions,
+  type Capabilities,
+  type CastState,
+  type CastStatus,
+  type PlayResponse,
+  api,
+  getServerUrl,
+} from './api';
+import { CHROME_TARGET_ID, chromeCaster } from './chromecast';
 
 export interface CastTarget {
   id: string;
   name: string;
+  /** Cast by Chrome itself (Google's Cast SDK) rather than by the server. */
+  chrome?: boolean;
+}
+
+/** A Chromecast Chrome casts to, by its name. */
+export function chromeTarget(name: string): CastTarget {
+  return { id: CHROME_TARGET_ID, name, chrome: true };
+}
+
+/** Plays on a cast target and controls it, through the server or Chrome. */
+export interface Caster {
+  status(): Promise<CastStatus | null>;
+  play(options: CastPlayOptions): Promise<CastStatus>;
+  control(action: CastAction): Promise<CastStatus>;
+  seek(position: number): Promise<CastStatus>;
+  /** A subtitle track id, or 'none'. */
+  subtitle(trackId: string): Promise<CastStatus>;
+}
+
+export function caster(target: CastTarget): Caster {
+  if (target.chrome) return chromeCaster;
+  return {
+    status: () => api.castStatus(target.id),
+    play: (options) => api.castPlay(target.id, options),
+    control: (action) => api.castControl(target.id, action),
+    seek: (position) => api.castSeek(target.id, position),
+    subtitle: (trackId) => api.castSubtitle(target.id, trackId),
+  };
 }
 
 const TARGET_KEY = 'watchip.cast';
@@ -19,7 +59,8 @@ export function castTarget(): CastTarget | null {
   try {
     const saved = window.sessionStorage.getItem(TARGET_KEY);
     const target = saved ? (JSON.parse(saved) as CastTarget) : null;
-    return target && typeof target.id === 'string' && typeof target.name === 'string' ? target : null;
+    if (!target || typeof target.id !== 'string' || typeof target.name !== 'string') return null;
+    return target.chrome ? chromeTarget(target.name) : { id: target.id, name: target.name };
   } catch {
     return null;
   }
@@ -27,8 +68,12 @@ export function castTarget(): CastTarget | null {
 
 export function setCastTarget(target: CastTarget | null) {
   try {
-    if (target) window.sessionStorage.setItem(TARGET_KEY, JSON.stringify({ id: target.id, name: target.name }));
-    else window.sessionStorage.removeItem(TARGET_KEY);
+    if (target) {
+      const saved: CastTarget = { id: target.id, name: target.name, chrome: target.chrome || undefined };
+      window.sessionStorage.setItem(TARGET_KEY, JSON.stringify(saved));
+    } else {
+      window.sessionStorage.removeItem(TARGET_KEY);
+    }
   } catch {
     // Storage may be unavailable; casting then lasts as long as the player.
   }
@@ -37,6 +82,39 @@ export function setCastTarget(target: CastTarget | null) {
 /** The address this page reaches the server at; the device likely can too. */
 export function serverOrigin(): string {
   return getServerUrl() || window.location.origin;
+}
+
+/**
+ * Whether this page was opened over HTTPS at an address on the internet,
+ * not one on a home network: Watchip then likely runs on a hosted server,
+ * on another network than the viewers' Chromecasts.
+ */
+export function publicHttps(): boolean {
+  let url: URL;
+  try {
+    url = new URL(serverOrigin());
+  } catch {
+    return false;
+  }
+  return url.protocol === 'https:' && !privateHost(url.hostname);
+}
+
+/** Whether a host name or address can only be on a local network. */
+export function privateHost(host: string): boolean {
+  const name = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  // Single-label names ("nas", "localhost") and local-only domains.
+  if (name.indexOf('.') < 0 && name.indexOf(':') < 0) return true;
+  if (/\.(local|localhost|lan|home|internal|localdomain|home\.arpa)$/.test(name)) return true;
+  const v4 = /^(\d+)\.(\d+)\.\d+\.\d+$/.exec(name);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    return (
+      a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)
+    );
+  }
+  // IPv6: loopback, unique local (fc00::/7) and link-local (fe80::/10).
+  return name === '::1' || /^f[cd][0-9a-f]{0,2}:/.test(name) || /^fe[89ab][0-9a-f]?:/.test(name);
 }
 
 /** Whether a cast is over (it can't be controlled any more). */
@@ -82,8 +160,9 @@ export const AIRPLAY_CAPABILITIES: Capabilities = {
 
 /** Whether an Apple TV plays the session as Safari got it. */
 export function airPlayCompatible(play: PlayResponse): boolean {
-  // Safari gets the same H.264 and AAC HLS an Apple TV takes.
-  if (play.method === 'hls') return true;
+  // Safari gets the same H.264 and AAC HLS an Apple TV takes, except for
+  // copied HEVC, which an Apple TV HD can't play.
+  if (play.method === 'hls') return !play.copy_video || play.file.video_codec === 'h264';
   const caps = AIRPLAY_CAPABILITIES;
   const file = play.file;
   const container = file.container === 'mov' ? 'mp4' : file.container;
@@ -95,4 +174,25 @@ export function airPlayCompatible(play: PlayResponse): boolean {
     (!file.video_codec || caps.video_codecs.indexOf(file.video_codec) >= 0) &&
     (!audioCodec || caps.audio_codecs.indexOf(audioCodec) >= 0)
   );
+}
+
+/** Whether the video has subtitles an Apple TV can show (text ones). */
+export function hasTextSubtitles(play: PlayResponse): boolean {
+  return play.subtitles.some((track) => track.format === 'text');
+}
+
+/**
+ * What to ask the server for while AirPlaying. Text subtitles only reach
+ * the Apple TV in an HLS playlist (as WebVTT renditions), so a video with
+ * any is always streamed as HLS then; its video is copied when the Apple
+ * TV plays it as it is.
+ */
+export function airPlayRequest(withSubtitles: boolean): {
+  capabilities: Capabilities;
+  hls_subtitles: boolean;
+} {
+  return {
+    capabilities: withSubtitles ? { ...AIRPLAY_CAPABILITIES, containers: [] } : AIRPLAY_CAPABILITIES,
+    hls_subtitles: true,
+  };
 }

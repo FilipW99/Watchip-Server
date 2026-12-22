@@ -305,6 +305,8 @@ async fn load(
             subtitle: options.subtitle.clone(),
             capabilities: cast::capabilities(),
             force_transcode,
+            // The Chromecast gets text subtitles as side tracks.
+            hls_subtitles: false,
         };
         let play = start_session(state, auth, item_id, request).await?;
         let encoded = play.method == PlayMethod::Hls && !play.copy_video && !play.copy_audio;

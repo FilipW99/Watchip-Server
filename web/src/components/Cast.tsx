@@ -2,28 +2,37 @@
 // plays on another screen.
 
 import { type CastDevices, type CastState, type Item, imageUrl } from '../api';
+import { type CastTarget, publicHttps } from '../cast';
 import { Button, Dialog } from './ui';
 
 export function CastDialog({
   devices,
   casting,
   airPlay,
+  chrome,
   onLocal,
   onDevice,
   onAirPlay,
+  onChrome,
   onClose,
 }: {
   devices: CastDevices | null;
   /** The device being cast to, if any. */
-  casting: string | null;
+  casting: CastTarget | null;
   /** Offer AirPlay (Safari, with an AirPlay device around). */
   airPlay: boolean;
+  /** Offer Chrome's own list of Chromecasts (Chrome, on an HTTPS page). */
+  chrome: boolean;
   onLocal: () => void;
   onDevice: (id: string, name: string) => void;
   onAirPlay: () => void;
+  onChrome: () => void;
   onClose: () => void;
 }) {
   const list = devices && devices.enabled ? devices.devices : [];
+  // The server's device being cast to.
+  const castingId = casting && !casting.chrome ? casting.id : null;
+  const fromChrome = casting && casting.chrome ? casting : null;
   return (
     <Dialog title="Play on" onClose={onClose}>
       <div class="option-list">
@@ -34,25 +43,37 @@ export function CastDialog({
         >
           {casting === null ? 'This device' : 'This device (stop casting)'}
         </button>
+        {fromChrome && (
+          <button class="option focusable active" data-autofocus="" onClick={onClose}>
+            {fromChrome.name}
+          </button>
+        )}
         {list.map((device) => (
           <button
             key={device.id}
-            class={`option focusable${device.id === casting ? ' active' : ''}`}
-            data-autofocus={device.id === casting ? '' : undefined}
+            class={`option focusable${device.id === castingId ? ' active' : ''}`}
+            data-autofocus={device.id === castingId ? '' : undefined}
             onClick={() => onDevice(device.id, device.name)}
           >
             {device.name}
             {device.model && device.model !== device.name && <span class="option-note"> · {device.model}</span>}
           </button>
         ))}
+        {chrome && (
+          <button class="option focusable" onClick={onChrome}>
+            {list.length > 0 || fromChrome ? 'Another Chromecast…' : 'Chromecast…'}
+          </button>
+        )}
         {airPlay && casting === null && (
           <button class="option focusable" onClick={onAirPlay}>
             AirPlay…
           </button>
         )}
       </div>
-      {devices && devices.enabled && list.length === 0 && <p class="muted cast-note">{noDevicesNote(devices)}</p>}
-      {list.length === 0 && !airPlay && (
+      {devices && devices.enabled && list.length === 0 && !chrome && (
+        <p class="muted cast-note">{noDevicesNote(devices)}</p>
+      )}
+      {list.length === 0 && !airPlay && !chrome && (
         <div class="dialog-actions">
           <Button autofocus onClick={onClose}>
             Close
@@ -67,6 +88,10 @@ function noDevicesNote(devices: CastDevices): string {
   const add = 'An admin can add one by its address under Settings, Casting.';
   if (devices.discovery === 'failed') {
     return `Watchip couldn't look for Chromecasts (${devices.discovery_error || 'unknown error'}). ${add}`;
+  }
+  if (publicHttps()) {
+    // A hosted server: the viewer's Chromecasts are on another network.
+    return "No Chromecasts found on Watchip's network. Chrome can cast to the ones on yours: open Watchip in Chrome.";
   }
   if (devices.docker) {
     return (

@@ -94,6 +94,9 @@ const AFTER_KEYFRAME_SECS: f64 = 0.01;
 /// zero). Any constant works: players line up the timeline from the
 /// segments themselves.
 const COPY_TIMESTAMP_OFFSET: &str = "10";
+/// ffmpeg's MPEG-TS muxer starts timestamps this much late (its default
+/// mux delay, twice), copied or not.
+const MPEGTS_DELAY_SECS: f64 = 1.4;
 /// Copied video: cut points given to one ffmpeg run. Command lines have a
 /// length limit (32 767 characters on Windows); a run is replaced when it
 /// gets past them, normally long after being stopped for running ahead.
@@ -219,6 +222,8 @@ pub struct Keyframes {
     /// files read through, 0 for files with an index.
     pub origin: f64,
     pub source: KeyframeSource,
+    /// How much data lies between the keyframes, when the index says.
+    pub bytes: Option<IndexBytes>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,6 +236,8 @@ pub enum KeyframeSource {
     /// `AUDIO_PREROLL_SECS`).
     Scan,
 }
+
+pub use crate::media::keyframes::Bytes as IndexBytes;
 
 /// Video processing on an NVIDIA card: decoding with `-hwaccel cuda`,
 /// scaling with `scale_cuda`.
@@ -296,15 +303,32 @@ impl TranscodePlan {
         by_resolution.min(self.max_video_bitrate_kbps)
     }
 
+    /// The stream's BANDWIDTH: for copied video the peak bitrate of a
+    /// segment, as HLS asks (Apple's players complain about segments over
+    /// it), plus the audio and what the container adds.
     pub fn bandwidth_bps(&self) -> u64 {
         if let Some(copy) = &self.copy_video {
-            let height = self.source_height.unwrap_or(1080);
-            let estimate = match height {
-                ..=720 => 5_000_000,
-                721..=1088 => 15_000_000,
-                _ => 40_000_000,
+            let average = copy.bitrate.filter(|b| *b > 0);
+            let video = match (copy.segments.peak_bps(), average) {
+                (Some(peak), average) => peak.max(average.unwrap_or(0)),
+                // Without sizes in the index: twice the average, a guess
+                // that stays above most peaks.
+                (None, Some(average)) => average * 2,
+                (None, None) => match self.source_height.unwrap_or(1080) {
+                    ..=720 => 10_000_000,
+                    721..=1088 => 30_000_000,
+                    _ => 80_000_000,
+                },
             };
-            return copy.bitrate.filter(|b| *b > 0).unwrap_or(estimate);
+            let audio = match (self.audio_stream, self.copy_audio.as_deref()) {
+                (None, _) => 0,
+                (Some(_), None) => self.audio_bitrate_kbps as u64 * 1000,
+                // Copied audio at the most its format usually takes.
+                (Some(_), Some("ec-3")) => 1_536_000,
+                (Some(_), Some("ac-3")) => 640_000,
+                (Some(_), Some(_)) => 512_000,
+            };
+            return (video + audio) * 21 / 20;
         }
         let audio = if self.audio_stream.is_some() {
             self.audio_bitrate_kbps as u64
@@ -312,6 +336,26 @@ impl TranscodePlan {
             0
         };
         (self.video_bitrate_kbps() as u64 + audio) * 1000
+    }
+
+    /// Where the playlist starts in the segments' timestamps, in MPEG-TS
+    /// units (90 kHz): WebVTT renditions map their cue times to it with
+    /// X-TIMESTAMP-MAP, since players line subtitles up by timestamp.
+    pub fn playlist_start_90k(&self) -> u64 {
+        let (start, format) = match &self.copy_video {
+            // Encoded segments count from zero.
+            None => (0.0, SegmentFormat::Ts),
+            // Copied ones keep the file's timestamps, moved later.
+            Some(copy) => (
+                copy.segments.origin() + COPY_TIMESTAMP_OFFSET.parse::<f64>().unwrap_or(0.0),
+                copy.format,
+            ),
+        };
+        let delay = match format {
+            SegmentFormat::Ts => MPEGTS_DELAY_SECS,
+            SegmentFormat::Fmp4 => 0.0,
+        };
+        ((start + delay) * 90_000.0).round() as u64
     }
 
     /// How the stream's segments are packaged.
@@ -897,6 +941,8 @@ pub struct Segments {
     target: u32,
     /// Set when the segments start on the video's keyframes.
     keyframes: Option<KeyframeCuts>,
+    /// The bitrate of the busiest segment, from the index's sizes.
+    peak_bps: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -931,6 +977,7 @@ impl Segments {
             duration,
             target: segment_secs + 1,
             keyframes: None,
+            peak_bps: None,
         }
     }
 
@@ -954,6 +1001,8 @@ impl Segments {
         };
         let target = segment_secs as f64;
         let mut starts = vec![0.0];
+        // Which keyframe each segment starts with.
+        let mut first_keyframes = vec![0];
         let mut runs = vec![RunStart {
             seek: None,
             video: first,
@@ -966,6 +1015,7 @@ impl Segments {
                 continue;
             }
             starts.push(start);
+            first_keyframes.push(i);
             runs.push(match keyframes.source {
                 KeyframeSource::Index => {
                     let previous = times[i - 1];
@@ -993,11 +1043,28 @@ impl Segments {
                 }
             });
         }
+        let peak_bps = keyframes.bytes.as_ref().and_then(|bytes| {
+            let at = |keyframe: usize| bytes.at.get(keyframe).copied().unwrap_or(bytes.end);
+            let mut ends: Vec<usize> = first_keyframes[1..].to_vec();
+            ends.push(times.len());
+            first_keyframes
+                .iter()
+                .zip(ends)
+                .enumerate()
+                .map(|(segment, (&first, end))| {
+                    let length =
+                        starts.get(segment + 1).copied().unwrap_or(duration) - starts[segment];
+                    let size = at(end).saturating_sub(at(first));
+                    (size as f64 * 8.0 / length.max(1.0)) as u64
+                })
+                .max()
+        });
         let mut segments = Self {
             starts,
             duration,
             target: 0,
             keyframes: Some(KeyframeCuts { origin, runs }),
+            peak_bps,
         };
         let longest = (0..segments.count())
             .map(|i| segments.length(i))
@@ -1013,6 +1080,17 @@ impl Segments {
 
     pub fn count(&self) -> u32 {
         self.starts.len() as u32
+    }
+
+    /// The bitrate of the busiest segment, when the file's index tells.
+    pub fn peak_bps(&self) -> Option<u64> {
+        self.peak_bps
+    }
+
+    /// Where the playlist starts on the file's timeline: 0 for encoded
+    /// video, which starts at zero.
+    pub fn origin(&self) -> f64 {
+        self.keyframes.as_ref().map_or(0.0, |cuts| cuts.origin)
     }
 
     /// Start of a segment in seconds; the end of the file past the last.
@@ -1071,8 +1149,48 @@ pub fn media_playlist(duration: f64, segment_secs: u32) -> String {
     Segments::fixed(duration, segment_secs).playlist(SegmentFormat::Ts)
 }
 
-/// The master playlist pointing at the single variant.
-pub fn master_playlist(plan: &TranscodePlan) -> String {
+/// A text subtitle track in the master playlist.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubtitleRendition {
+    /// Its playlist, relative to the master playlist.
+    pub uri: String,
+    pub name: String,
+    /// An RFC 5646 language tag.
+    pub language: Option<String>,
+    /// Shown unless the viewer picks another.
+    pub default: bool,
+}
+
+/// Group of the subtitle renditions.
+const SUBTITLE_GROUP: &str = "subs";
+
+/// The master playlist pointing at the single variant, with the subtitle
+/// tracks as renditions when there are any.
+pub fn master_playlist(plan: &TranscodePlan, subtitles: &[SubtitleRendition]) -> String {
+    // Quoted strings can't hold quotes or line breaks.
+    let quoted = |text: &str| -> String {
+        text.chars()
+            .map(|c| if c == '"' || c.is_control() { '\'' } else { c })
+            .collect()
+    };
+    let mut media = String::new();
+    for rendition in subtitles {
+        let _ = write!(
+            media,
+            "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"{SUBTITLE_GROUP}\",NAME=\"{}\"",
+            quoted(&rendition.name)
+        );
+        if let Some(language) = &rendition.language {
+            let _ = write!(media, ",LANGUAGE=\"{}\"", quoted(language));
+        }
+        let yes_no = |value: bool| if value { "YES" } else { "NO" };
+        let _ = writeln!(
+            media,
+            ",DEFAULT={},AUTOSELECT=YES,FORCED=NO,URI=\"{}\"",
+            yes_no(rendition.default),
+            quoted(&rendition.uri)
+        );
+    }
     let mut info = format!("BANDWIDTH={}", plan.bandwidth_bps());
     let (size, video, audio) = match &plan.copy_video {
         Some(copy) => (
@@ -1090,7 +1208,34 @@ pub fn master_playlist(plan: &TranscodePlan) -> String {
         None => video.to_string(),
     };
     let _ = write!(info, ",CODECS=\"{codecs}\"");
-    format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:{info}\nmain.m3u8\n")
+    if !subtitles.is_empty() {
+        let _ = write!(info, ",SUBTITLES=\"{SUBTITLE_GROUP}\"");
+    }
+    format!("#EXTM3U\n#EXT-X-VERSION:3\n{media}#EXT-X-STREAM-INF:{info}\nmain.m3u8\n")
+}
+
+/// The media playlist of a WebVTT rendition: the whole track as one
+/// segment.
+pub fn subtitle_playlist(duration: f64, vtt_uri: &str) -> String {
+    format!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:0\n\
+         #EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:{duration:.6},\n{vtt_uri}\n#EXT-X-ENDLIST\n",
+        duration.ceil().max(1.0) as u64
+    )
+}
+
+/// Adds X-TIMESTAMP-MAP to a WebVTT file's header, so that its cue times
+/// (from the playlist's start) line up with the segments' timestamps.
+pub fn map_vtt_timestamps(vtt: &str, playlist_start_90k: u64) -> String {
+    let map = format!("X-TIMESTAMP-MAP=MPEGTS:{playlist_start_90k},LOCAL:00:00:00.000");
+    let vtt = vtt.strip_prefix('\u{feff}').unwrap_or(vtt);
+    match vtt.find('\n') {
+        Some(end) => {
+            let (first, rest) = vtt.split_at(end);
+            format!("{}\n{map}{rest}", first.trim_end_matches('\r'))
+        }
+        None => format!("{}\n{map}\n", vtt.trim_end()),
+    }
 }
 
 struct Job {
@@ -1786,7 +1931,7 @@ mod tests {
         };
         assert_eq!(small.output_size(), Some((1278, 532)));
         assert_eq!(plan().video_bitrate_kbps(), 8_000);
-        assert!(master_playlist(&plan()).contains("RESOLUTION=1920x1080"));
+        assert!(master_playlist(&plan(), &[]).contains("RESOLUTION=1920x1080"));
     }
 
     #[test]
@@ -2273,7 +2418,111 @@ mod tests {
             times: times.to_vec(),
             origin: 0.0,
             source: KeyframeSource::Index,
+            bytes: None,
         }
+    }
+
+    #[test]
+    fn lists_subtitle_renditions() {
+        let subtitles = [
+            SubtitleRendition {
+                uri: "../subtitles/3.m3u8".into(),
+                name: "English \"forced\"".into(),
+                language: Some("en".into()),
+                default: false,
+            },
+            SubtitleRendition {
+                uri: "../subtitles/abc.m3u8".into(),
+                name: "Svenska".into(),
+                language: Some("sv".into()),
+                default: true,
+            },
+        ];
+        let master = master_playlist(&plan(), &subtitles);
+        assert!(
+            master.contains(
+                "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English 'forced'\",\
+                 LANGUAGE=\"en\",DEFAULT=NO,AUTOSELECT=YES,FORCED=NO,URI=\"../subtitles/3.m3u8\"\n"
+            ),
+            "{master}"
+        );
+        assert!(
+            master.contains("DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"../subtitles/abc.m3u8\"")
+        );
+        assert!(
+            master.contains(",SUBTITLES=\"subs\"\nmain.m3u8\n"),
+            "{master}"
+        );
+        assert!(!master_playlist(&plan(), &[]).contains("SUBTITLES"));
+
+        let playlist = subtitle_playlist(5400.25, "3.vtt?hls=1");
+        assert!(
+            playlist.contains("#EXT-X-TARGETDURATION:5401\n"),
+            "{playlist}"
+        );
+        assert!(playlist.contains("#EXTINF:5400.250000,\n3.vtt?hls=1\n#EXT-X-ENDLIST\n"));
+    }
+
+    #[test]
+    fn maps_webvtt_to_the_segments_timestamps() {
+        // Encoded MPEG-TS starts at 1.4 s.
+        assert_eq!(plan().playlist_start_90k(), 126_000);
+        // Copied video keeps the file's timestamps, 10 s later.
+        assert_eq!(copy_plan(false).playlist_start_90k(), 1_026_000);
+        let mut late = copy_plan(false);
+        let copy = late.copy_video.as_mut().unwrap();
+        copy.segments = Segments::at_keyframes(
+            &Keyframes {
+                origin: 2.0,
+                ..indexed(&KEYFRAMES)
+            },
+            50.0,
+            6,
+        )
+        .unwrap();
+        copy.format = SegmentFormat::Fmp4;
+        assert_eq!(late.playlist_start_90k(), 1_080_000);
+
+        let map = "X-TIMESTAMP-MAP=MPEGTS:126000,LOCAL:00:00:00.000";
+        assert_eq!(
+            map_vtt_timestamps("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n", 126_000),
+            format!("WEBVTT\n{map}\n\n00:00:01.000 --> 00:00:02.000\nHi\n")
+        );
+        assert_eq!(
+            map_vtt_timestamps("\u{feff}WEBVTT\r\n\r\n", 126_000),
+            format!("WEBVTT\n{map}\n\r\n")
+        );
+        assert_eq!(
+            map_vtt_timestamps("WEBVTT", 0),
+            "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n"
+        );
+    }
+
+    #[test]
+    fn bandwidth_is_the_busiest_segment() {
+        // 1 MB a second, but 5 MB a second from 20.103 to 27.736 s, which
+        // is the third segment.
+        let position = |t: f64| (1e6 * t + 4e6 * (t - 20.103).clamp(0.0, 27.736 - 20.103)) as u64;
+        let keyframes = Keyframes {
+            bytes: Some(IndexBytes {
+                at: KEYFRAMES.iter().map(|t| position(*t)).collect(),
+                end: position(60.019),
+            }),
+            ..indexed(&KEYFRAMES)
+        };
+        let segments = Segments::at_keyframes(&keyframes, 60.019, 6).unwrap();
+        assert_eq!(segments.start(2), 20.103);
+        let peak = segments.peak_bps().unwrap();
+        assert!((39_999_990..=40_000_010).contains(&peak), "{peak}");
+
+        let mut plan = copy_plan(false);
+        plan.copy_video.as_mut().unwrap().segments = segments;
+        // The peak, AAC at 192 kb/s and 5% for the container.
+        let bandwidth = plan.bandwidth_bps();
+        assert!(
+            (42_201_590..=42_201_610).contains(&bandwidth),
+            "{bandwidth}"
+        );
     }
 
     /// Where runs for each segment seek to.
@@ -2343,6 +2592,7 @@ mod tests {
             times: times.iter().map(|t| t + 1.4).collect(),
             origin: 1.4,
             source: KeyframeSource::Scan,
+            bytes: None,
         }
     }
 
@@ -2575,19 +2825,21 @@ mod tests {
 
     #[test]
     fn describes_copied_streams() {
-        let master = master_playlist(&copy_plan(true));
+        let master = master_playlist(&copy_plan(true), &[]);
+        // Without sizes from the index: twice the file's 12 Mb/s, the
+        // copied AC-3 and 5% for the container.
         assert!(
-            master.contains("BANDWIDTH=12000000,RESOLUTION=1920x1080"),
+            master.contains("BANDWIDTH=25872000,RESOLUTION=1920x1080"),
             "{master}"
         );
         assert!(master.contains("CODECS=\"avc1.640029,ac-3\""), "{master}");
-        let master = master_playlist(&copy_plan(false));
+        let master = master_playlist(&copy_plan(false), &[]);
         assert!(
             master.contains("CODECS=\"avc1.640029,mp4a.40.2\""),
             "{master}"
         );
         // Encoded video keeps its description.
-        assert!(master_playlist(&plan()).contains("CODECS=\"avc1.640028,mp4a.40.2\""));
+        assert!(master_playlist(&plan(), &[]).contains("CODECS=\"avc1.640028,mp4a.40.2\""));
 
         let stream =
             |codec: &str, profile: Option<&str>, level: Option<i64>, height: i64| StreamInfo {
@@ -2809,7 +3061,7 @@ mod tests {
             ),
             "{playlist}"
         );
-        assert!(master_playlist(&plan).contains("CODECS=\"hvc1.2.4.L153.B0,mp4a.40.2\""));
+        assert!(master_playlist(&plan, &[]).contains("CODECS=\"hvc1.2.4.L153.B0,mp4a.40.2\""));
         // H.264 stays in MPEG-TS.
         assert_eq!(copy_plan(false).segment_format(), SegmentFormat::Ts);
         assert!(
@@ -2912,6 +3164,7 @@ mod tests {
             times: KEYFRAMES.iter().map(|t| t + 5.0).collect(),
             origin: 5.0,
             source: KeyframeSource::Index,
+            bytes: None,
         };
         let segments = Segments::at_keyframes(&keyframes, 60.019, 6).unwrap();
         let plain = Segments::at_keyframes(&indexed(&KEYFRAMES), 60.019, 6).unwrap();
