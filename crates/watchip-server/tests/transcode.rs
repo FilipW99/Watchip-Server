@@ -227,3 +227,101 @@ async fn transcodes_and_seeks() {
         .unwrap();
     assert_eq!(response.status().as_u16(), 404);
 }
+
+/// Decoding on an NVIDIA card, faked: a script standing in for ffmpeg fails
+/// the way the card does for some formats (`failure`) when asked to decode
+/// there, and runs the real ffmpeg otherwise. Each call is logged.
+#[cfg(unix)]
+async fn falls_back_from_the_card(failure: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    use watchip_server::playback::hls::{CudaFilters, HlsStream, TranscodePlan, Transcoder};
+
+    if !have_ffmpeg() {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let calls = work.path().join("calls.log");
+    let fake = work.path().join("ffmpeg");
+    let script = format!(
+        "#!/bin/sh\necho \"$*\" >> '{calls}'\ncase \" $* \" in\n  *\" -hwaccel cuda \"*) {failure} ;;\nesac\nexec '{real}' \"$@\"\n",
+        calls = calls.display(),
+        real = which::which("ffmpeg").unwrap().display(),
+    );
+    std::fs::write(&fake, script).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let source = work.path().join("clip.mkv");
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25"])
+        .args(["-t", "30", "-c:v", "libx264", "-preset", "ultrafast"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let plan = TranscodePlan {
+        encoder: "libx264".into(),
+        x264_preset: "ultrafast".into(),
+        x264_crf: 23,
+        segment_secs: 6,
+        video_stream: Some(0),
+        audio_stream: None,
+        source_width: Some(640),
+        source_height: Some(360),
+        max_width: 1920,
+        max_video_bitrate_kbps: 4_000,
+        audio_bitrate_kbps: 128,
+        tonemap: false,
+        cuda: Some(CudaFilters { tonemap: false }),
+        burn_in: None,
+    };
+    let transcoder = Transcoder {
+        ffmpeg: fake,
+        cuda: None,
+    };
+    let stream = HlsStream::new(work.path().join("session"), source, plan, 30.0, transcoder);
+
+    // The card fails at segment 3; the processor takes over from there.
+    let segment = stream
+        .segment(3)
+        .await
+        .expect("segment 3 after falling back");
+    assert!(stream.fell_back_to_processor());
+    let (start3, duration3) = probe_times(&segment);
+    assert!((duration3 - 6.0).abs() < 0.2, "segment 3 lasts {duration3}");
+    // Seeking back starts ffmpeg again, on the processor.
+    let segment = stream.segment(0).await.expect("segment 0");
+    let (start0, duration0) = probe_times(&segment);
+    assert!((duration0 - 6.0).abs() < 0.2, "segment 0 lasts {duration0}");
+    assert!((start3 - start0 - 18.0).abs() < 0.1);
+
+    let calls = std::fs::read_to_string(&calls).unwrap();
+    let calls: Vec<&str> = calls.lines().collect();
+    assert_eq!(calls.len(), 3, "{calls:#?}");
+    assert!(calls[0].contains("-hwaccel cuda") && calls[0].contains("-start_number 3"));
+    assert!(!calls[1].contains("-hwaccel") && calls[1].contains("-start_number 3"));
+    assert!(!calls[2].contains("-hwaccel") && calls[2].contains("-start_number 0"));
+    assert!(calls[1].contains("scale=w=") && !calls[1].contains("scale_cuda"));
+    stream.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn falls_back_when_the_card_fails() {
+    falls_back_from_the_card(
+        "echo 'Impossible to convert between the formats supported by the filter' >&2; exit 1",
+    )
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn falls_back_when_the_card_hangs() {
+    let started = std::time::Instant::now();
+    falls_back_from_the_card("exec sleep 600").await;
+    if have_ffmpeg() {
+        assert!(started.elapsed() >= Duration::from_secs(10));
+    }
+}

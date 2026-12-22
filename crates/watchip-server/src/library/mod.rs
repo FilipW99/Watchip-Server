@@ -87,6 +87,10 @@ pub fn start_scan(state: &AppState, library_id: i64, options: ScanOptions) -> bo
             tracing::error!("scan of library {library_id} failed: {err:#}");
         }
         state.tasks.finish(library_id);
+        // A scan writes a lot; keep the write-ahead log from staying large.
+        if let Err(err) = crate::db::checkpoint(&state.db).await {
+            tracing::debug!("checkpointing the database after a scan: {err}");
+        }
     });
     true
 }

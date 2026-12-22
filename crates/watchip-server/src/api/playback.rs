@@ -19,7 +19,7 @@ use crate::error::{ApiError, ApiResult};
 use crate::media::language;
 use crate::media::probe::{StreamInfo, default_audio_stream};
 use crate::playback::decision::{self, ClientCapabilities, PlayMethod};
-use crate::playback::hls::{self, BurnIn, TranscodePlan};
+use crate::playback::hls::{self, BurnIn, CudaFilters, TranscodePlan, Transcoder};
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
 use crate::subtitles::online::Sources;
@@ -181,6 +181,15 @@ pub async fn start(
         let hdr = video
             .and_then(|v| v.color_transfer.as_deref())
             .is_some_and(|t| t == "smpte2084" || t == "arib-std-b67");
+        // Decode on the card when it's known to handle the format; HDR
+        // conversion happens there too with tonemap_cuda.
+        let cuda = ffmpeg
+            .cuda
+            .as_ref()
+            .filter(|cuda| video.is_some_and(|v| cuda.decodes(v)))
+            .map(|cuda| CudaFilters {
+                tonemap: hdr && cuda.tonemap,
+            });
         let config = &state.config.transcode;
         let max_width = request
             .capabilities
@@ -200,6 +209,7 @@ pub async fn start(
             max_video_bitrate_kbps: config.max_video_bitrate_kbps,
             audio_bitrate_kbps: config.audio_bitrate_kbps,
             tonemap: hdr && ffmpeg.supports_tonemapping(),
+            cuda,
             burn_in: subtitle
                 .filter(|s| s.format == SubtitleFormat::Image)
                 .map(|s| match &s.source {
@@ -207,7 +217,11 @@ pub async fn start(
                     TrackSource::External(path) => BurnIn::File(path.clone()),
                 }),
         };
-        Some((plan, duration, ffmpeg.ffmpeg.clone()))
+        let transcoder = Transcoder {
+            ffmpeg: ffmpeg.ffmpeg.clone(),
+            cuda: ffmpeg.cuda.clone(),
+        };
+        Some((plan, duration, transcoder))
     } else {
         None
     };

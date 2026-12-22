@@ -14,6 +14,9 @@ use anyhow::Context;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
 
+/// Bytes of write-ahead log kept after a checkpoint.
+const JOURNAL_SIZE_LIMIT: i64 = 64 * 1024 * 1024;
+
 pub async fn connect(path: &Path) -> anyhow::Result<SqlitePool> {
     let options = SqliteConnectOptions::new()
         .filename(path)
@@ -21,7 +24,10 @@ pub async fn connect(path: &Path) -> anyhow::Result<SqlitePool> {
         .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Normal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(10));
+        .busy_timeout(Duration::from_secs(10))
+        // Shrink the write-ahead log back to this size after checkpoints;
+        // a full library scan grows it to hundreds of megabytes.
+        .pragma("journal_size_limit", JOURNAL_SIZE_LIMIT.to_string());
     let pool = SqlitePoolOptions::new()
         .max_connections(8)
         .connect_with(options)
@@ -41,6 +47,15 @@ pub async fn connect_in_memory() -> anyhow::Result<SqlitePool> {
         .await?;
     migrate(&pool).await?;
     Ok(pool)
+}
+
+/// Copies the write-ahead log into the database and empties it, e.g. after a
+/// library scan. Readers that are still busy can leave part of it for later.
+pub async fn checkpoint(pool: &SqlitePool) -> sqlx::Result<()> {
+    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
+        .execute(pool)
+        .await
+        .map(|_| ())
 }
 
 async fn migrate(pool: &SqlitePool) -> anyhow::Result<()> {

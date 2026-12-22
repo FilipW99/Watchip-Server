@@ -21,10 +21,27 @@ follow [Semantic Versioning](https://semver.org/).
   languages under Settings → Subtitles.
 - CI on Linux, macOS and Windows; release builds for five platforms and a
   Docker image published on version tags.
+- With `h264_nvenc`, video is also decoded and scaled on the NVIDIA card,
+  and HDR is converted to SDR there with Jellyfin's ffmpeg (`tonemap_cuda`).
+  4K files that transcoded at half of real time on a slow server processor
+  now run at about four times real time, and 4K HDR plays at all. Formats
+  the card can't decode stay on the processor, and a session whose decoding
+  fails on the card switches to the processor by itself. Turn it off with
+  `hardware_decoding = "off"` under `[transcode]`.
+- The compiled code of the CUDA filters is kept in `<data dir>/cache/cuda`
+  and prepared at start-up, so the first viewer doesn't wait half a minute.
 
 ### Changed
 
 - Minimum supported Rust is now 1.94.
+- The Docker images ship Jellyfin's ffmpeg build instead of Debian's.
+- HDR is converted to SDR after scaling the picture down instead of before,
+  which is twice as fast on the processor.
+
+### Fixed
+
+- The database's write-ahead log (`watchip.db-wal`) no longer stays at
+  hundreds of megabytes after a library scan.
 
 ### Security
 

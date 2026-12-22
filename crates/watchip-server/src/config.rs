@@ -80,6 +80,8 @@ pub struct TranscodeConfig {
     /// H.264 encoder: "libx264" (software), "h264_videotoolbox" (macOS),
     /// "h264_nvenc" (NVIDIA), "h264_qsv" (Intel) or "auto".
     pub video_encoder: String,
+    /// With h264_nvenc, also decode, scale and convert HDR on the card.
+    pub hardware_decoding: HardwareDecoding,
     /// x264 speed preset when using libx264.
     pub x264_preset: String,
     /// x264 constant rate factor when using libx264 (lower is better quality).
@@ -106,6 +108,7 @@ impl Default for TranscodeConfig {
             ffmpeg_path: None,
             ffprobe_path: None,
             video_encoder: "auto".to_string(),
+            hardware_decoding: HardwareDecoding::Auto,
             x264_preset: "veryfast".to_string(),
             x264_crf: 21,
             max_width: 1920,
@@ -116,6 +119,16 @@ impl Default for TranscodeConfig {
             temp_dir: None,
         }
     }
+}
+
+/// Whether video is decoded on the graphics card while transcoding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HardwareDecoding {
+    /// When the encoder, ffmpeg and the video's format allow it.
+    #[default]
+    Auto,
+    Off,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -211,6 +224,8 @@ pub struct Paths {
     pub database: PathBuf,
     pub image_cache: PathBuf,
     pub subtitle_cache: PathBuf,
+    /// The NVIDIA driver's compiler cache for CUDA filters.
+    pub cuda_cache: PathBuf,
     /// Downloaded subtitles for videos in read-only folders.
     pub downloaded_subtitles: PathBuf,
     pub transcodes: PathBuf,
@@ -232,6 +247,7 @@ impl Paths {
             database: data_dir.join("watchip.db"),
             image_cache: data_dir.join("cache").join("images"),
             subtitle_cache: data_dir.join("cache").join("subtitles"),
+            cuda_cache: data_dir.join("cache").join("cuda"),
             downloaded_subtitles: data_dir.join("subtitles"),
             transcodes,
             web_dir: config.server.web_dir.clone().or_else(find_web_dir),
@@ -290,11 +306,13 @@ mod tests {
 
             [transcode]
             video_encoder = "libx264"
+            hardware_decoding = "off"
             "#,
         )
         .unwrap();
         assert_eq!(config.server.bind.port(), 9000);
         assert_eq!(config.transcode.video_encoder, "libx264");
+        assert_eq!(config.transcode.hardware_decoding, HardwareDecoding::Off);
         assert_eq!(config.transcode.segment_seconds, 6);
         assert_eq!(config.metadata.language, "en-US");
     }

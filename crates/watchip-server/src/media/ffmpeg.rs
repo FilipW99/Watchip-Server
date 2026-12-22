@@ -3,10 +3,12 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 use serde::Serialize;
 
 use super::background_command;
+use super::cuda::Cuda;
 use crate::config::TranscodeConfig;
 
 #[derive(Debug, Clone, Serialize)]
@@ -20,6 +22,12 @@ pub struct FfmpegInfo {
     pub encoders: BTreeSet<String>,
     #[serde(skip)]
     pub filters: BTreeSet<String>,
+    /// Hardware decoders (`-hwaccel` methods).
+    #[serde(skip)]
+    pub hwaccels: BTreeSet<String>,
+    /// Set when transcodes decode and scale on an NVIDIA card.
+    #[serde(skip)]
+    pub cuda: Option<Arc<Cuda>>,
 }
 
 impl FfmpegInfo {
@@ -34,8 +42,9 @@ impl FfmpegInfo {
 const KNOWN_H264_ENCODERS: &[&str] = &["libx264", "h264_videotoolbox", "h264_nvenc", "h264_qsv"];
 
 /// Looks for ffmpeg and ffprobe. Returns `None` when either is missing; the
-/// server still runs, but can't read media info or transcode.
-pub async fn detect(config: &TranscodeConfig) -> Option<FfmpegInfo> {
+/// server still runs, but can't read media info or transcode. `cuda_cache`
+/// is where compiled GPU code is kept when decoding on an NVIDIA card.
+pub async fn detect(config: &TranscodeConfig, cuda_cache: &Path) -> Option<FfmpegInfo> {
     let ffmpeg = config
         .ffmpeg_path
         .clone()
@@ -60,7 +69,19 @@ pub async fn detect(config: &TranscodeConfig) -> Option<FfmpegInfo> {
         .await
         .map(|out| parse_filters(&out))
         .unwrap_or_default();
+    let hwaccels = run_stdout(&ffmpeg, &["-hide_banner", "-hwaccels"])
+        .await
+        .map(|out| parse_hwaccels(&out))
+        .unwrap_or_default();
     let video_encoder = choose_encoder(&config.video_encoder, &encoders);
+    let cuda = Cuda::detect(
+        config.hardware_decoding,
+        &video_encoder,
+        &hwaccels,
+        &filters,
+        cuda_cache,
+    )
+    .map(Arc::new);
 
     Some(FfmpegInfo {
         ffmpeg,
@@ -69,6 +90,8 @@ pub async fn detect(config: &TranscodeConfig) -> Option<FfmpegInfo> {
         video_encoder,
         encoders,
         filters,
+        hwaccels,
+        cuda,
     })
 }
 
@@ -123,6 +146,18 @@ fn parse_filters(output: &str) -> BTreeSet<String> {
                     .all(|c| matches!(c, 'T' | 'S' | 'C' | 'A' | '.' | '|'));
             (flags_ok && io.contains("->") && is_name(name)).then(|| name.to_string())
         })
+        .collect()
+}
+
+fn parse_hwaccels(output: &str) -> BTreeSet<String> {
+    // "Hardware acceleration methods:" followed by one name per line.
+    output
+        .lines()
+        .skip_while(|line| !line.trim_end().ends_with(':'))
+        .skip(1)
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && is_name(name))
+        .map(str::to_string)
         .collect()
 }
 
@@ -192,6 +227,15 @@ mod tests {
         assert!(filters.contains("zscale"));
         assert!(filters.contains("tonemap"));
         assert!(!filters.contains("="));
+    }
+
+    #[test]
+    fn parses_hwaccel_list() {
+        let out = "Hardware acceleration methods:\nvdpau\ncuda\nvaapi\nqsv\n\n";
+        let hwaccels = parse_hwaccels(out);
+        assert_eq!(hwaccels.len(), 4);
+        assert!(hwaccels.contains("cuda"));
+        assert!(parse_hwaccels("Hardware acceleration methods:\n\n").is_empty());
     }
 
     #[test]

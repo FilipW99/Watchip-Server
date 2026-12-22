@@ -30,6 +30,13 @@ language = "en-US"
 # "auto" picks VideoToolbox on macOS and libx264 elsewhere. Other options:
 # "libx264", "h264_videotoolbox", "h264_nvenc" (NVIDIA), "h264_qsv" (Intel).
 video_encoder = "auto"
+# With "h264_nvenc", also decode, scale and convert HDR on the NVIDIA card:
+# "auto" or "off". Needs an ffmpeg with the cuda hwaccel and scale_cuda; HDR
+# conversion on the card needs tonemap_cuda (Jellyfin's ffmpeg, as in the
+# Docker image). Formats the card can't decode stay on the processor, and so
+# does a session after decoding fails on the card. Compiled GPU code is kept
+# in <data_dir>/cache/cuda unless CUDA_CACHE_PATH is set.
+hardware_decoding = "auto"
 x264_preset = "veryfast"
 x264_crf = 21
 max_width = 1920

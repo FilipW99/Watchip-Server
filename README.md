@@ -28,7 +28,9 @@ still missing (see [Roadmap](#roadmap)).
   requests).
 - **On-the-fly transcoding** to H.264/AAC HLS with ffmpeg for everything else,
   including instant seeking anywhere in the file. Uses VideoToolbox on macOS;
-  libx264, NVENC and Quick Sync are supported.
+  libx264, NVENC and Quick Sync are supported. With NVENC, decoding, scaling
+  and HDR to SDR conversion run on the NVIDIA card as well, so 4K HDR plays
+  even on a slow server processor.
 - **Subtitles**, embedded or in files next to the video. Text subtitles (SRT,
   ASS/SSA, WebVTT, MP4 timed text) are converted to WebVTT and drawn by the
   client, so they never force a transcode; files in older encodings such as
@@ -56,10 +58,17 @@ docker run -d --name watchip -p 8460:8460 \
   ghcr.io/filipw99/watchip-server:latest
 ```
 
-Images are published for every tagged release. The image includes ffmpeg
-and runs on x86_64 and arm64 (Raspberry Pi 4/5,
-most NAS boxes). See [`docker/compose.yml`](docker/compose.yml) for a
-Compose file. Add libraries for folders under `/media` in Settings.
+Images are published for every tagged release. The image includes
+[Jellyfin's ffmpeg build](https://github.com/jellyfin/jellyfin-ffmpeg) and
+runs on x86_64 and arm64 (Raspberry Pi 4/5, most NAS boxes). See
+[`docker/compose.yml`](docker/compose.yml) for a Compose file. Add libraries
+for folders under `/media` in Settings.
+
+With an NVIDIA graphics card, install the
+[NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/),
+add `--gpus all` to `docker run`, and set `video_encoder = "h264_nvenc"` in
+`watchip.toml` in the data volume. Watchip then decodes, scales and converts
+HDR on the card too; compiled GPU code is cached in `/data/cache/cuda`.
 
 ### From a release download
 
@@ -179,7 +188,7 @@ crates/watchip-server/      The server (binary: watchip)
   src/api/                  HTTP handlers (/api/...)
   src/db/                   Database queries
   src/library/              Folder scanning and file-name parsing
-  src/media/                Finding ffmpeg, ffprobe
+  src/media/                Finding ffmpeg, ffprobe; NVIDIA (CUDA) support
   src/metadata/             TMDB client and image cache
   src/playback/             Direct play vs. transcode decision, HLS transcoder
   src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS,
@@ -202,6 +211,11 @@ web/                        Web client (Preact + TypeScript + Vite)
    timestamps offset to match the playlist, so seeking is immediate and the
    player never notices the restart. ffmpeg is stopped when it gets far ahead
    of playback or nobody is watching, and old segments are deleted.
+   With `h264_nvenc`, formats the card is known to decode (H.264 8-bit, HEVC
+   8- and 10-bit, VC-1, and AV1 on cards that pass a check at start-up) are
+   decoded, scaled and, with `tonemap_cuda`, converted from HDR on the card.
+   If ffmpeg fails there, or produces nothing for 10 seconds, the session
+   continues on the processor.
 
 4. Subtitles: the response lists every subtitle track and which one to
    show. Text tracks come from `/api/play/{session}/subtitles/{id}.vtt`,

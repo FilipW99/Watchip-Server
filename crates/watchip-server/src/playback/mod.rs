@@ -78,7 +78,7 @@ pub struct NewSession {
     pub item_id: i64,
     pub file_id: i64,
     pub file_path: PathBuf,
-    pub hls: Option<(hls::TranscodePlan, f64, PathBuf)>,
+    pub hls: Option<(hls::TranscodePlan, f64, hls::Transcoder)>,
     pub subtitles: Vec<SubtitleTrack>,
 }
 
@@ -93,14 +93,14 @@ impl PlaybackManager {
     pub fn create(&self, new: NewSession) -> Arc<PlaySession> {
         let id = random_id(16);
         let (method, hls) = match new.hls {
-            Some((plan, duration, ffmpeg)) => (
+            Some((plan, duration, transcoder)) => (
                 PlayMethod::Hls,
                 Some(HlsStream::new(
                     self.transcode_root.join(&id),
                     new.file_path.clone(),
                     plan,
                     duration,
-                    ffmpeg,
+                    transcoder,
                 )),
             ),
             None => (PlayMethod::Direct, None),

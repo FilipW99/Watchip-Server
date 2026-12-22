@@ -29,7 +29,7 @@ pub async fn build_state(config: Config) -> anyhow::Result<AppState> {
     playback::clean_transcode_root(&paths.transcodes);
 
     let db = db::connect(&paths.database).await?;
-    let ffmpeg = media::ffmpeg::detect(&config.transcode).await;
+    let ffmpeg = media::ffmpeg::detect(&config.transcode, &paths.cuda_cache).await;
     match &ffmpeg {
         Some(info) => tracing::info!(
             "using {} (video encoder {})",
@@ -64,6 +64,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         state.playback.clone(),
         state.config.transcode.idle_timeout_secs,
     );
+    media::cuda::spawn_warm_up(state.ffmpeg.as_ref(), &state.paths.transcodes);
     library::spawn_periodic_scans(&state);
     subtitles::webvtt::spawn_cleanup(state.subtitles.clone());
     subtitles::online::auto::spawn_periodic(&state);
@@ -74,10 +75,19 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     tracing::info!("Watchip {VERSION} listening on http://{bind}");
 
     let playback = state.playback.clone();
+    let db = state.db.clone();
     axum::serve(listener, app(state))
         .with_graceful_shutdown(shutdown_signal())
         .await?;
     playback.stop_all().await;
+    // Closing the last connection lets SQLite checkpoint and remove the
+    // write-ahead log.
+    if tokio::time::timeout(std::time::Duration::from_secs(5), db.close())
+        .await
+        .is_err()
+    {
+        tracing::warn!("the database was still busy at shutdown");
+    }
     Ok(())
 }
 
