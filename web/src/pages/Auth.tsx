@@ -11,8 +11,9 @@ import { usePageFocus } from '../hooks';
 import { restoreFocus } from '../nav';
 import { isTv } from '../platform';
 
-function AuthFrame({ title, intro, wide, children }: {
-  title: string;
+/** The centred card with the logo that sign-in pages (and the TV apps' server picker) use. */
+export function AuthFrame({ title, intro, wide, children }: {
+  title?: string;
   intro?: string;
   wide?: boolean;
   children: ComponentChildren;
@@ -23,7 +24,7 @@ function AuthFrame({ title, intro, wide, children }: {
         <div class="brand brand-large">
           <Logo class="brand-logo" />
         </div>
-        <h1>{title}</h1>
+        {title && <h1>{title}</h1>}
         {intro && <p class="muted">{intro}</p>}
         {children}
       </div>

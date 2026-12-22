@@ -971,6 +971,9 @@ p {
     transform: rotate(360deg);
   }
 }
+.offline-actions {
+  text-align: center;
+}
 .error-box {
   max-width: 36rem;
   margin: 10vh auto;

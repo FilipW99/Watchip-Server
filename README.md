@@ -9,7 +9,7 @@
 [![Licence: AGPL-3.0](https://img.shields.io/badge/licence-AGPL--3.0-blue.svg)](LICENSE)
 
 Watchip is a self-hosted media server: point it at your movie and TV folders
-and watch them from a browser or, later, a TV app. It is an early-stage
+and watch them from a browser or the LG and Samsung TV apps. It is an early-stage
 alternative to Plex and Jellyfin, written in Rust.
 
 **Status: v0.1, early development.** The basics work end to end; plenty is
@@ -29,9 +29,14 @@ still missing (see [Roadmap](#roadmap)).
   posters, backdrops, and season/episode details. Images are cached on the
   server. Wrong matches can be fixed from the web client.
 - **Web client designed for TVs**: everything works with arrow keys, OK and
-  Back (as well as mouse and keyboard), so it can be packaged as an LG webOS
-  app. Home screen with *Continue watching* and *Recently added*, library
-  grids, show/season/episode pages, search, settings.
+  Back (as well as mouse and keyboard), so TVs run it too. Home screen with
+  *Continue watching* and *Recently added*, library grids,
+  show/season/episode pages, search, settings.
+- **LG and Samsung TV apps** (webOS 5 and Tizen 5.5, 2020 TVs and newer):
+  they find Watchip servers on the TV's network, or take an address, and
+  open that server's own web client, so they always match the server's
+  version. Not in LG's or Samsung's store yet; see
+  [The TV apps](#the-tv-apps) for installing them with Developer Mode.
 - **Direct play** of files the client supports, with seeking (HTTP range
   requests).
 - **Direct stream** when the client plays the video but not the container or
@@ -378,9 +383,11 @@ crates/watchip-server/      The server (binary: watchip)
   src/update/               Update checks, signature checks, self-install
   tests/                    End-to-end API, transcoding and subtitle tests
 docs/connecting.md          How apps find and connect to a server
+apps/webos/, apps/tizen/    LG and Samsung TV app manifests and install steps
 web/                        Web client (Preact + TypeScript + Vite)
   src/nav.ts                Arrow-key (spatial) navigation for TV remotes
   src/pages/                Screens
+  src/tv/                   The TV apps' server picker (tv.html)
 ```
 
 ### How playback works
@@ -493,20 +500,29 @@ tracks in the HLS master playlist as WebVTT renditions
 segments' timestamps and the track's synced timing, and the player
 selects the chosen one in Safari's text tracks.
 
-### The LG webOS app (planned)
+### The TV apps
 
-The web client is built for it already:
+The LG ([`apps/webos`](apps/webos)) and Samsung ([`apps/tizen`](apps/tizen))
+apps contain only a server picker, built from `web/src/tv` with
+`cd web && npm run tv`. It finds servers by asking every address on the
+TV's network for `/api/server` on port 8460 (web apps can't use DNS-SD),
+or takes an address, remembers the servers used, and reconnects to the
+last one on start. Then it opens that server's web client full screen in
+a frame, so the client is always the server's own version. The client
+signs the TV in with a code entered on a phone, and tells the app when
+Back should close it or *Change server* was chosen (see
+[docs/connecting.md](docs/connecting.md)).
 
 - All navigation works with the remote's arrow keys, OK and Back (key code
-  461), and the Magic Remote pointer.
-- The bundle targets Chromium 68 (webOS 5, 2020 TVs and newer), and the CSS
-  avoids features older TV browsers lack.
-- The client can talk to a server other than the one that served it (the
-  *Connect to your server* screen appears when loaded from a file), and the
-  API allows cross-origin requests with bearer tokens.
+  461 on LG, 10009 on Samsung), the media keys, and the Magic Remote pointer.
+- The bundles target Chromium 68 (webOS 5 and Tizen 5.5, 2020 TVs and
+  newer), and the CSS avoids features older TV browsers lack.
 
-Packaging means adding an `appinfo.json` and icon, then installing with LG's
-`ares` CLI and Developer Mode on the TV.
+Each release has the LG package (`watchip-webos-<version>.ipk`). Samsung
+TVs only install apps signed for them, so the Samsung package is built
+with Tizen Studio. The READMEs in [`apps/webos`](apps/webos/README.md) and
+[`apps/tizen`](apps/tizen/README.md) have the steps for installing on your
+own TV with Developer Mode.
 
 ## Distribution notes
 
@@ -541,7 +557,8 @@ including as a hosted service, you must offer them its source code.
 ## Roadmap
 
 - Apps for TVs and phones, in this order:
-  - LG webOS, then Samsung TVs (Tizen), both packaging the web client
+  - LG webOS and Samsung TVs (Tizen): done, apart from getting them into
+    LG's and Samsung's stores
   - Android, one app for phones and Google TV / Android TV (most Fire TV
     devices can use it too)
   - Apple, one Swift app for iPhone, iPad and Apple TV

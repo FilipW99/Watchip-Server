@@ -1,7 +1,7 @@
 name: Release
 
 # Pushing a tag like v0.2.0 builds every platform, publishes a GitHub
-# release with the archives, and pushes the Docker image to
+# release with the archives and the LG TV app, and pushes the Docker image to
 # ghcr.io/<owner>/watchip-server. The image contains Jellyfin's ffmpeg
 # (GPL v3), so the release also names that ffmpeg version and attaches its
 # source. Other triggers only build, to check that releasing still works.
@@ -54,6 +54,15 @@ jobs:
         with:
           name: web
           path: web/dist
+          if-no-files-found: error
+      # The LG TV app, attached to the release (Samsung's needs a
+      # certificate for each TV, so it's built by whoever installs it).
+      - run: npm run tv
+        working-directory: web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-webos
+          path: apps/webos/build/*.ipk
           if-no-files-found: error
 
   build:

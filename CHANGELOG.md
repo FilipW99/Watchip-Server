@@ -21,6 +21,16 @@ follow [Semantic Versioning](https://semver.org/).
   and the TV signs in. Any browser can sign in this way under *Sign in
   with a code*, and *Settings → Sign in a TV with a code* opens the page
   for entering one.
+- Apps for LG TVs (webOS 5 and newer) and Samsung TVs (Tizen 5.5 and
+  newer, both 2020 TVs on). They find Watchip servers on the TV's network,
+  or take an address, and open that server's own web client full screen,
+  so the client always matches the server. They remember the servers
+  used and reconnect to the last one (finding it again if its address
+  changed). Back on the home screen closes the app, and *Settings → Change
+  server* returns to the list. Releases include the LG package
+  (`watchip-webos-<version>.ipk`); `cd web && npm run tv` builds both. See
+  `apps/webos/README.md` and `apps/tizen/README.md` for installing them in
+  Developer Mode.
 - Subtitles are synced to the speech. The first time a subtitle file is
   shown (downloaded, or next to the video), Watchip finds where people
   speak in the video and moves the subtitles to match: a constant delay,

@@ -5,3 +5,6 @@ web/dist/
 .github/
 docker/context/
 *.db
+web/dist-tv/
+apps/webos/build/
+apps/tizen/build/

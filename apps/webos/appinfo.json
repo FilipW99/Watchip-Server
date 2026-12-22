@@ -1,0 +1,16 @@
+{
+  "id": "io.github.filipw99.watchip",
+  "version": "0.3.0",
+  "vendor": "Watchip",
+  "type": "web",
+  "main": "index.html",
+  "title": "Watchip",
+  "appDescription": "Watch your own Watchip media server",
+  "icon": "icon-80.png",
+  "largeIcon": "icon-130.png",
+  "iconColor": "#0e1014",
+  "splashBackground": "splash-1920x1080.png",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "requiredACG": ["network.query"]
+}

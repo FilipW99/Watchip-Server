@@ -100,6 +100,13 @@ jobs:
       - run: npm ci
       # Type check, build, and check the bundle still parses on webOS 5.
       - run: npm run build
+      # The LG and Samsung apps' server picker, and the LG package.
+      - run: npm run tv
+      - uses: actions/upload-artifact@v7
+        with:
+          name: watchip-webos
+          path: apps/webos/build/*.ipk
+          if-no-files-found: error
 
   deny:
     name: Licences and advisories

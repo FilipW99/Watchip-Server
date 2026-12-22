@@ -2,6 +2,7 @@ import { render } from 'preact';
 
 import { App } from './app';
 import { initNavigation } from './nav';
+import { tellTvApp } from './shell';
 import './styles.css';
 
 // TVs tell people to open <server>/link to sign them in with a code. The
@@ -18,3 +19,4 @@ if (LINK_PATH.test(window.location.pathname)) {
 
 initNavigation();
 render(<App />, document.getElementById('app')!);
+tellTvApp('ready');

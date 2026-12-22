@@ -23,9 +23,11 @@ import { navigate } from '../router';
 
 const SOURCE_URL = 'https://github.com/FilipW99/Watchip-Server';
 
-export function SettingsPage({ user, onSignOut, onLibrariesChanged, onUpdateStatus }: {
+export function SettingsPage({ user, onSignOut, onChangeServer, onLibrariesChanged, onUpdateStatus }: {
   user: User;
   onSignOut: () => void;
+  /** In the TV apps: back to their list of servers. */
+  onChangeServer?: () => void;
   onLibrariesChanged: () => void;
   onUpdateStatus: (status: UpdateStatus) => void;
 }) {
@@ -39,7 +41,7 @@ export function SettingsPage({ user, onSignOut, onLibrariesChanged, onUpdateStat
       {user.is_admin && <UsersSection self={user} />}
       {user.is_admin && <CastingSection />}
       <PlaybackSection />
-      <AccountSection user={user} onSignOut={onSignOut} />
+      <AccountSection user={user} onSignOut={onSignOut} onChangeServer={onChangeServer} />
       {user.is_admin && <UpdatesSection onStatus={onUpdateStatus} />}
       {user.is_admin && <StatusSection />}
       <section class="settings-section">
@@ -775,7 +777,11 @@ function PlaybackSection() {
 
 // ----- account -----
 
-function AccountSection({ user, onSignOut }: { user: User; onSignOut: () => void }) {
+function AccountSection({ user, onSignOut, onChangeServer }: {
+  user: User;
+  onSignOut: () => void;
+  onChangeServer?: () => void;
+}) {
   const [changing, setChanging] = useState(false);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -805,6 +811,7 @@ function AccountSection({ user, onSignOut }: { user: User; onSignOut: () => void
         <Button onClick={() => setChanging(true)}>Change password</Button>
         <Button onClick={() => navigate('/link')}>Sign in a TV with a code</Button>
         <Button onClick={onSignOut}>Sign out</Button>
+        {onChangeServer && <Button onClick={onChangeServer}>Change server</Button>}
       </div>
       {changing && (
         <Dialog title="Change password" onClose={() => setChanging(false)}>

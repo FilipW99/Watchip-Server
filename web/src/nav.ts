@@ -33,8 +33,12 @@ export const KEY = {
   REWIND: 412,
   FAST_FORWARD: 417,
   SPACE: 32,
+  /** Samsung remotes' play/pause key (MediaPlayPause). */
+  TIZEN_PLAY_PAUSE: 10252,
   /** The subtitle (CC) key on TV remotes that have one. */
   SUBTITLES: 460,
+  /** Samsung remotes' subtitle key (Caption). */
+  TIZEN_CAPTION: 10221,
   C: 67,
 };
 
