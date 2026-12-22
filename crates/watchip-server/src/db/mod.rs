@@ -76,6 +76,12 @@ pub mod settings {
     pub const SUBDL_API_KEY: &str = "subdl_api_key";
     /// Comma-separated ISO 639-2/B codes.
     pub const AUTO_SUBTITLE_LANGUAGES: &str = "auto_subtitle_languages";
+    /// "true" or "false"; see `update::UpdateSettings`.
+    pub const UPDATE_CHECK: &str = "update_check";
+    pub const UPDATE_AUTOMATIC: &str = "update_automatic";
+    pub const UPDATE_PRERELEASES: &str = "update_prereleases";
+    /// JSON `update::LastUpdate`.
+    pub const UPDATE_LAST: &str = "update_last";
 
     pub async fn get(pool: &SqlitePool, key: &str) -> sqlx::Result<Option<String>> {
         sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")

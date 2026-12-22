@@ -17,6 +17,7 @@ pub struct Config {
     pub transcode: TranscodeConfig,
     pub scanner: ScannerConfig,
     pub subtitles: SubtitlesConfig,
+    pub updates: UpdatesConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -203,6 +204,25 @@ fn non_empty(value: Option<&str>) -> Option<String> {
         .map(str::to_string)
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdatesConfig {
+    /// Ask GitHub for new releases. When false, Watchip never checks, and
+    /// checking can't be turned on from the web client.
+    pub check: bool,
+    /// Base URL of the GitHub API. Only changed for testing.
+    pub github_api_url: String,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self {
+            check: true,
+            github_api_url: "https://api.github.com".to_string(),
+        }
+    }
+}
+
 impl Default for ScannerConfig {
     fn default() -> Self {
         Self {
@@ -233,6 +253,8 @@ pub struct Paths {
     /// Downloaded subtitles for videos in read-only folders.
     pub downloaded_subtitles: PathBuf,
     pub transcodes: PathBuf,
+    /// Database copies made before updates.
+    pub backups: PathBuf,
     pub web_dir: Option<PathBuf>,
 }
 
@@ -254,6 +276,7 @@ impl Paths {
             cuda_cache: data_dir.join("cache").join("cuda"),
             downloaded_subtitles: data_dir.join("subtitles"),
             transcodes,
+            backups: data_dir.join("backups"),
             web_dir: config.server.web_dir.clone().or_else(find_web_dir),
             data_dir,
         })
@@ -320,6 +343,7 @@ mod tests {
         assert_eq!(config.transcode.segment_seconds, 6);
         assert!(config.transcode.remux);
         assert_eq!(config.metadata.language, "en-US");
+        assert!(config.updates.check);
     }
 
     #[test]

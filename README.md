@@ -60,6 +60,10 @@ still missing (see [Roadmap](#roadmap)).
   offered but only starts when chosen.
 - **Accounts**: an admin created on first run, plus additional users. Watch
   progress, watched state, resume and *next episode* are per user.
+- **Updates**: Watchip tells admins when a new release is out. Release
+  downloads update themselves, by a button press or automatically when
+  nobody is watching, and only from releases signed with Watchip's key (see
+  [Updating](#updating)).
 
 ## Running it
 
@@ -130,6 +134,48 @@ SubDL key there, or set `WATCHIP_SUBDL_API_KEY`.
 
 To reach Watchip from a TV or phone, use your computer's address on the
 local network, e.g. `http://192.168.1.20:8460`.
+
+### Updating
+
+Watchip asks GitHub twice a day whether a new release is out, and shows it
+under **Settings → Updates** (admins also see a dot on Settings). Nothing
+but that request is sent; turn it off there, or with `check = false` under
+`[updates]` in `watchip.toml`.
+
+- **Release downloads** update themselves. Press *Install and restart*, or
+  leave *Install updates automatically* on: a release is then installed a
+  day after it comes out (so a broken one can be withdrawn first), at a
+  time when nobody is watching. Watchip downloads the archive for your
+  system and installs it only if its checksum is in the release's
+  `SHA256SUMS.txt` and that file's signature matches the key built into
+  Watchip. It then checks that the new program starts, copies the database
+  to `backups/` in the data folder (the last three copies are kept), swaps
+  the program and the `web` folder, and restarts, keeping its process id, so
+  a service manager such as systemd doesn't notice. The old version stays
+  next to it as `watchip-previous` and `web-previous`: to go back, stop
+  Watchip, rename those two back to `watchip` and `web`, and put back the
+  database copy. Watchip needs write access to its own folder for this;
+  otherwise Settings says why it can't update itself.
+- **Docker**: a container can't replace its own image, so Settings shows
+  the commands instead. With Compose, `docker compose pull && docker
+  compose up -d` in the folder with `compose.yml`; your data volume stays as
+  it is. To have this happen by itself, run that command from a nightly
+  cron job or systemd timer, or use a container updater such as
+  [What's Up Docker](https://github.com/getwud/wud). Use the `latest` tag
+  to follow releases; `0.2` stays on 0.2.x.
+- **Built from source**: Settings only tells you about new releases; pull
+  and build again.
+
+To check a download by hand, verify the checksums' signature with
+[minisign](https://jedisct1.github.io/minisign/) (version 2 or later for a
+key starting with `U0`) and the public key from
+[`verify.rs`](crates/watchip-server/src/update/verify.rs), then the
+archive's checksum:
+
+```bash
+minisign -V -m SHA256SUMS.txt -x SHA256SUMS.txt.minisig -P <public key>
+sha256sum --check --ignore-missing SHA256SUMS.txt
+```
 
 ### Command line
 
@@ -211,6 +257,7 @@ crates/watchip-server/      The server (binary: watchip)
   src/playback/             Direct play vs. transcode decision, HLS transcoder
   src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS,
                             online search and automatic downloads
+  src/update/               Update checks, signature checks, self-install
   tests/                    End-to-end API, transcoding and subtitle tests
 web/                        Web client (Preact + TypeScript + Vite)
   src/nav.ts                Arrow-key (spatial) navigation for TV remotes

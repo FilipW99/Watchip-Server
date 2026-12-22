@@ -59,8 +59,11 @@ COPY bin/${TARGETARCH}/watchip /usr/local/bin/watchip
 COPY web /usr/share/watchip/web
 COPY doc /usr/share/doc/watchip/
 
+# WATCHIP_PACKAGE tells Watchip it runs in this image, so for updates it
+# shows how to pull a new image instead of replacing its own files.
 ENV WATCHIP_DATA_DIR=/data \
     WATCHIP_BIND=0.0.0.0:8460 \
+    WATCHIP_PACKAGE=docker \
     WATCHIP_WEB_DIR=/usr/share/watchip/web \
     PATH=/usr/lib/jellyfin-ffmpeg:$PATH \
     NVIDIA_DRIVER_CAPABILITIES=compute,video,utility

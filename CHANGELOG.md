@@ -8,6 +8,21 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Updates from GitHub releases. Watchip checks for a new release twice a
+  day and shows it to admins under Settings → Updates, with its release
+  notes, and with a dot on Settings. Release downloads (Linux, macOS,
+  Windows) install it themselves, with *Install and restart* or
+  automatically: a day after the release comes out, when nobody is
+  watching. Before installing, Watchip checks the download against the
+  release's checksums, whose signature must match the key built into
+  Watchip, checks that the new program runs, and backs up the database to
+  `backups/` in the data folder. The previous version is kept next to the
+  program as `watchip-previous` and `web-previous`. Docker installs show the
+  commands that pull the new image. Checks can be turned off under
+  Settings, or with `check = false` under `[updates]` in `watchip.toml`.
+- Releases are signed: `SHA256SUMS.txt.minisig` is a
+  [minisign](https://jedisct1.github.io/minisign/) signature of
+  `SHA256SUMS.txt`.
 - Up next and autoplay: in the last 30 seconds of an episode the player
   shows the next one, and starts it when the episode ends. *Play now* skips
   the credits and *Cancel* (or Back) keeps watching; it all works with the

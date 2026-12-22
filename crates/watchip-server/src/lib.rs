@@ -9,15 +9,20 @@ pub mod library;
 pub mod media;
 pub mod metadata;
 pub mod playback;
+pub mod shutdown;
 pub mod state;
 pub mod subtitles;
+pub mod update;
 pub mod util;
 pub mod web;
+
+use std::future::IntoFuture;
 
 use anyhow::Context;
 use axum::Router;
 
 use config::{Config, Paths};
+use shutdown::Outcome;
 use state::AppState;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -50,8 +55,8 @@ pub fn app(state: AppState) -> Router {
     api::router(state).merge(web::router(web_dir))
 }
 
-/// Runs the server until Ctrl-C.
-pub async fn serve(config: Config) -> anyhow::Result<()> {
+/// Runs the server until Ctrl-C, or until an update asks for a restart.
+pub async fn serve(config: Config) -> anyhow::Result<Outcome> {
     let bind = config.server.bind;
     let state = build_state(config).await?;
     tracing::info!("data directory: {}", state.paths.data_dir.display());
@@ -68,6 +73,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     library::spawn_periodic_scans(&state);
     subtitles::webvtt::spawn_cleanup(state.subtitles.clone());
     subtitles::online::auto::spawn_periodic(&state);
+    update::spawn_periodic(&state);
 
     let listener = tokio::net::TcpListener::bind(bind)
         .await
@@ -76,9 +82,30 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
 
     let playback = state.playback.clone();
     let db = state.db.clone();
-    axum::serve(listener, app(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    let shutdown = state.shutdown.clone();
+    tokio::spawn({
+        let shutdown = shutdown.clone();
+        async move {
+            shutdown_signal().await;
+            tracing::info!("shutting down");
+            shutdown.request(Outcome::Stop);
+        }
+    });
+    let server = axum::serve(listener, app(state)).with_graceful_shutdown({
+        let shutdown = shutdown.clone();
+        async move {
+            shutdown.wait().await;
+        }
+    });
+    // Open connections (a video being streamed, say) get a few seconds to
+    // finish once a stop is requested.
+    tokio::select! {
+        result = server.into_future() => result?,
+        _ = async {
+            shutdown.wait().await;
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+        } => tracing::info!("closing connections that were still open"),
+    }
     playback.stop_all().await;
     // Closing the last connection lets SQLite checkpoint and remove the
     // write-ahead log.
@@ -88,7 +115,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
     {
         tracing::warn!("the database was still busy at shutdown");
     }
-    Ok(())
+    Ok(shutdown.wait().await)
 }
 
 async fn shutdown_signal() {
@@ -109,5 +136,4 @@ async fn shutdown_signal() {
         _ = ctrl_c => {},
         _ = terminate => {},
     }
-    tracing::info!("shutting down");
 }

@@ -233,6 +233,55 @@ export interface SettingsUpdate {
   auto_subtitle_languages?: string[];
 }
 
+/** How the server was installed, which decides how it's updated. */
+export type InstallationKind = 'archive' | 'docker' | 'docker_source' | 'source' | 'package';
+
+export interface UpdateSettings {
+  check: boolean;
+  automatic: boolean;
+  prereleases: boolean;
+}
+
+export interface ReleaseInfo {
+  version: string;
+  name: string;
+  /** Markdown, from the release on GitHub. */
+  notes: string;
+  url: string;
+  published_at: number | null;
+  prerelease: boolean;
+}
+
+export type InstallProgress =
+  | { phase: 'idle' }
+  | { phase: 'downloading'; version: string; downloaded: number; total: number }
+  | { phase: 'installing'; version: string }
+  | { phase: 'restarting'; version: string }
+  | { phase: 'failed'; version: string; error: string };
+
+export interface UpdateStatus {
+  current_version: string;
+  installation: InstallationKind;
+  package: string | null;
+  docker_image: string | null;
+  /** Whether the server can install updates itself. */
+  can_install: boolean;
+  cannot_install: string | null;
+  settings: UpdateSettings;
+  /** The server's configuration file turns checks off. */
+  check_disabled: boolean;
+  checking: boolean;
+  last_checked: number | null;
+  check_error: string | null;
+  /** The newest release, even when it's the running version. */
+  latest: ReleaseInfo | null;
+  update_available: boolean;
+  /** When an automatic install may start (Unix seconds). */
+  automatic_after: number | null;
+  install: InstallProgress;
+  last_update: { from: string; to: string; at: number } | null;
+}
+
 export interface SystemStatus {
   version: string;
   data_dir: string;
@@ -418,6 +467,10 @@ export const api = {
   updateSettings: (body: SettingsUpdate) =>
     request<Settings>('PUT', '/api/settings', body),
   status: () => request<SystemStatus>('GET', '/api/system/status'),
+  updateStatus: () => request<UpdateStatus>('GET', '/api/system/update'),
+  setUpdateSettings: (body: Partial<UpdateSettings>) => request<UpdateStatus>('PUT', '/api/system/update', body),
+  checkForUpdates: () => request<UpdateStatus>('POST', '/api/system/update/check'),
+  installUpdate: (version: string) => request<UpdateStatus>('POST', '/api/system/update/install', { version }),
   browse: (path: string | null) =>
     request<FsListing>('GET', path ? `/api/fs?path=${encodeURIComponent(path)}` : '/api/fs'),
   users: () => request<User[]>('GET', '/api/users'),

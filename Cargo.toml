@@ -17,3 +17,12 @@ unsafe_code = "forbid"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# Hashing and unpacking hundreds of megabytes unoptimized takes minutes,
+# which the update tests do with the (debug) program itself.
+[profile.dev.package.sha2]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3

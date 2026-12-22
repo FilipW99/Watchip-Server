@@ -90,6 +90,8 @@ jobs:
           WATCHIP_OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY || secrets.OPENSUBTITLE_API_KEY }}
           # And the SubDL key (the SUBDL_KEY repository secret).
           WATCHIP_SUBDL_API_KEY: ${{ secrets.SUBDL_KEY }}
+          # Released archives can update themselves from later releases.
+          WATCHIP_RELEASE_BUILD: ${{ env.IS_RELEASE }}
       - uses: actions/download-artifact@v8
         with:
           name: web
@@ -129,6 +131,7 @@ jobs:
         env:
           WATCHIP_OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY || secrets.OPENSUBTITLE_API_KEY }}
           WATCHIP_SUBDL_API_KEY: ${{ secrets.SUBDL_KEY }}
+          WATCHIP_RELEASE_BUILD: ${{ env.IS_RELEASE }}
       - uses: actions/download-artifact@v8
         with:
           name: web
@@ -249,6 +252,13 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      # Servers update themselves only from releases signed with Watchip's
+      # key (see sign.sh).
+      - name: Sign the checksums
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: bash .github/scripts/sign.sh dist/SHA256SUMS.txt "${GITHUB_REF_NAME#v}"
       - name: Release notes
         id: notes
         env:
@@ -285,10 +295,21 @@ jobs:
           merge-multiple: true
       - name: Checksums
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: actions/checkout@v7
+        with:
+          path: source
+      - name: Sign the checksums
+        working-directory: source
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+        run: bash .github/scripts/sign.sh ../dist/SHA256SUMS.txt "${GITHUB_REF_NAME#v}"
       # Only files: the release's name and notes stay as publish left them.
+      # The signature replaces the one publish uploaded.
       - uses: softprops/action-gh-release@v3
         with:
           files: |
             dist/*-apple-darwin.tar.gz
             dist/SHA256SUMS.txt
-          fail_on_unmatched_files: true
+            dist/SHA256SUMS.txt.minisig
+          fail_on_unmatched_files: false

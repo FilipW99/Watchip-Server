@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
 import {
   type Library,
@@ -11,6 +11,7 @@ import {
   setServerUrl,
   setToken,
 } from './api';
+import { useInterval } from './hooks';
 import { TopBar } from './components/TopBar';
 import { ErrorMessage, Spinner } from './components/ui';
 import { ConnectPage, LoginPage, SetupPage } from './pages/Auth';
@@ -31,6 +32,8 @@ export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [libraries, setLibraries] = useState<Library[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const bootVersion = useRef<string | null>(null);
 
   const boot = async () => {
     setPhase('loading');
@@ -41,6 +44,7 @@ export function App() {
     try {
       const info = await api.server();
       setServer(info);
+      bootVersion.current = info.version;
       if (info.setup_required) {
         setPhase('setup');
         return;
@@ -73,6 +77,34 @@ export function App() {
   useEffect(() => {
     if (phase === 'ready') loadLibraries();
   }, [phase]);
+
+  // Admins see a dot on Settings when a new version is out.
+  const isAdmin = phase === 'ready' && !!user && user.is_admin;
+  const loadUpdateStatus = () => {
+    if (isAdmin) {
+      api
+        .updateStatus()
+        .then((status) => setUpdateAvailable(status.update_available))
+        .catch(() => undefined);
+    }
+  };
+  useEffect(loadUpdateStatus, [isAdmin]);
+  useInterval(loadUpdateStatus, isAdmin ? 60 * 60 * 1000 : null);
+
+  // After the server is updated, load the matching web client, except in
+  // the middle of a video. The packaged TV app brings its own client.
+  useInterval(
+    () => {
+      if (window.location.protocol === 'file:' || window.location.hash.indexOf('#/play/') === 0) return;
+      api
+        .server()
+        .then((info) => {
+          if (bootVersion.current && info.version !== bootVersion.current) window.location.reload();
+        })
+        .catch(() => undefined);
+    },
+    phase === 'ready' ? 5 * 60 * 1000 : null,
+  );
 
   const signedIn = (u: User) => {
     setUser(u);
@@ -135,7 +167,14 @@ export function App() {
     page = <SearchPage />;
     active = 'search';
   } else if (section === 'settings') {
-    page = <SettingsPage user={user} onSignOut={signOut} onLibrariesChanged={loadLibraries} />;
+    page = (
+      <SettingsPage
+        user={user}
+        onSignOut={signOut}
+        onLibrariesChanged={loadLibraries}
+        onUpdateStatus={(status) => setUpdateAvailable(status.update_available)}
+      />
+    );
     active = 'settings';
   } else {
     page = <HomePage isAdmin={user.is_admin} />;
@@ -143,7 +182,7 @@ export function App() {
 
   return (
     <div class="shell">
-      <TopBar libraries={libraries} user={user} active={active} />
+      <TopBar libraries={libraries} user={user} active={active} updateAvailable={updateAvailable} />
       <main class="content">{page}</main>
     </div>
   );

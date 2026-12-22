@@ -107,3 +107,24 @@ export function languageName(code: string | undefined | null): string {
   if (!code) return 'Unknown';
   return LANGUAGE_NAMES[code] || LANGUAGE_ALIASES[code] || code;
 }
+
+/** "22 Dec 2026" style date, in the viewer's language, from Unix seconds. */
+export function formatDate(unixSecs: number): string {
+  return new Date(unixSecs * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/** "5 minutes ago", from Unix seconds. */
+export function timeAgo(unixSecs: number): string {
+  const secs = Math.max(0, Date.now() / 1000 - unixSecs);
+  if (secs < 60) return 'just now';
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'} ago`;
+  if (secs < 3600) return plural(Math.floor(secs / 60), 'minute');
+  if (secs < 86400) return plural(Math.floor(secs / 3600), 'hour');
+  return plural(Math.floor(secs / 86400), 'day');
+}
+
+/** "12.3 MB". */
+export function formatBytes(bytes: number): string {
+  if (bytes < 1e6) return `${Math.round(bytes / 1e3)} kB`;
+  return `${(bytes / 1e6).toFixed(1)} MB`;
+}

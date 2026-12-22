@@ -9,6 +9,7 @@ mod playback;
 mod settings;
 mod subtitles;
 mod system;
+mod update;
 mod users;
 
 use axum::Router;
@@ -35,6 +36,12 @@ pub fn router(state: AppState) -> Router {
         .route("/users/{id}/password", put(users::set_password))
         .route("/settings", get(settings::get).put(settings::update))
         .route("/system/status", get(system::status))
+        .route(
+            "/system/update",
+            get(update::status).put(update::change_settings),
+        )
+        .route("/system/update/check", post(update::check))
+        .route("/system/update/install", post(update::install))
         .route("/fs", get(fs::browse))
         .route("/libraries", get(libraries::list).post(libraries::create))
         .route(

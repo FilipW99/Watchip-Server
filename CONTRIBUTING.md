@@ -69,6 +69,9 @@ the workflow also names that ffmpeg version in the release notes and
 attaches its source to the release. Keep `THIRD-PARTY-NOTICES.md` up to
 date when the image gets other third-party software.
 
+The release workflow signs `SHA256SUMS.txt` (see *Signing releases*
+below). Servers install an update by themselves only from a signed release.
+
 GitHub is often short of Mac machines, so the release and the Docker image
 don't wait for the Mac build; its archives are added to the release when it
 finishes. If GitHub cancelled it (the job waited 15 minutes without
@@ -86,3 +89,38 @@ Local builds pick the same keys up from `WATCHIP_OPENSUBTITLES_API_KEY` or
 `OPENSUBTITLE_API_KEY`, and `WATCHIP_SUBDL_API_KEY` or `SUBDL_KEY`, at build
 time or when the server starts. Without them, online search is off for that
 source, unless a key is set in the configuration file.
+
+### Signing releases
+
+Release downloads update themselves only from releases whose
+`SHA256SUMS.txt` is signed with a key they trust, so someone who can
+change files on GitHub but doesn't have the key can't push code to
+servers. The signature is made with [minisign](https://jedisct1.github.io/minisign/)
+by `.github/scripts/sign.sh` in the release workflow.
+
+Setting it up, once:
+
+1. Make a key pair without a password (GitHub keeps the secret encrypted):
+   `brew install minisign`, then
+   `minisign -G -W -p watchip.pub -s watchip.key`. Minisign 2 makes a
+   post-quantum SLH-DSA key, whose public key starts with `U0`; minisign
+   0.12 and earlier, or `-E`, make an Ed25519 key starting with `RW`.
+   Watchip and the release workflow accept both.
+2. On GitHub, under **Settings → Secrets and variables → Actions**, add a
+   repository secret named `MINISIGN_SECRET_KEY` with the whole contents of
+   `watchip.key`.
+3. Put the public key (the second line of `watchip.pub`) in
+   `RELEASE_KEYS` in `crates/watchip-server/src/update/verify.rs`.
+   Only versions built with it in can check releases.
+4. Keep a copy of `watchip.key` somewhere safe, such as a password manager,
+   then delete the file. If the key is lost, servers can't update
+   themselves to releases signed with a new one; their admins have to
+   install one release by hand.
+
+To replace the key, add the new public key to `RELEASE_KEYS` next to the
+old one and release that, then switch the secret. Remove the old public key
+once servers have had time to update.
+
+Without the secret, releases are published unsigned with a warning, and
+servers show them but don't install them. Once `RELEASE_KEYS` has a key, a
+release without the secret, or with a secret that doesn't match, fails.

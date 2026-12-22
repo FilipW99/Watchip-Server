@@ -64,8 +64,11 @@ RUN version="$(dpkg-query --show --showformat='${Version}' jellyfin-ffmpeg8)" \
 COPY LICENSE THIRD-PARTY-NOTICES.md docker/licenses/ /usr/share/doc/watchip/
 COPY --from=server /src/target/release/watchip /usr/local/bin/watchip
 COPY --from=web /src/web/dist /usr/share/watchip/web
+# WATCHIP_PACKAGE tells Watchip it runs in this image, so for updates it
+# shows how to pull a new image instead of replacing its own files.
 ENV WATCHIP_DATA_DIR=/data \
     WATCHIP_BIND=0.0.0.0:8460 \
+    WATCHIP_PACKAGE=docker \
     WATCHIP_WEB_DIR=/usr/share/watchip/web \
     PATH=/usr/lib/jellyfin-ffmpeg:$PATH \
     NVIDIA_DRIVER_CAPABILITIES=compute,video,utility

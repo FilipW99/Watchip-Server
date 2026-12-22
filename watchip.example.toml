@@ -66,3 +66,10 @@ probe_concurrency = 4
 # subdl_api_key = ""
 # Look for missing subtitles this often (hours), besides after every scan.
 search_interval_hours = 6
+
+[updates]
+# Ask GitHub twice a day whether a new release is out, and show it under
+# Settings → Updates. Release downloads can then update themselves; whether
+# they do so automatically is set there. Set to false to never contact
+# GitHub.
+check = true
