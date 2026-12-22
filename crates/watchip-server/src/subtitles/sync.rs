@@ -137,7 +137,8 @@ pub enum Outcome {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Alignment {
     pub outcome: Outcome,
-    /// The best timing found (also for `InSync` and `Unsure`).
+    /// The best timing found; unchanged when `Unsure`. `InSync` keeps it
+    /// to show how close the subtitles were.
     pub timing: Timing,
     /// How much the best match stands out (see `MIN_PROMINENCE`).
     pub prominence: f64,
