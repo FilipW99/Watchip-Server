@@ -11,7 +11,7 @@ pub mod hls;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -32,13 +32,21 @@ pub struct PlaySession {
     pub file_path: PathBuf,
     pub method: PlayMethod,
     pub hls: Option<HlsStream>,
-    /// The file's subtitle tracks, as offered when playback started.
-    pub subtitles: Vec<SubtitleTrack>,
+    /// The file's subtitle tracks; updated when subtitles are downloaded.
+    subtitles: RwLock<Vec<SubtitleTrack>>,
     pub created_at: i64,
     last_access: AtomicI64,
 }
 
 impl PlaySession {
+    pub fn subtitles(&self) -> Vec<SubtitleTrack> {
+        self.subtitles.read().unwrap().clone()
+    }
+
+    pub fn set_subtitles(&self, tracks: Vec<SubtitleTrack>) {
+        *self.subtitles.write().unwrap() = tracks;
+    }
+
     pub fn touch(&self) {
         self.last_access.store(now(), Ordering::Relaxed);
     }
@@ -105,7 +113,7 @@ impl PlaybackManager {
             file_path: new.file_path,
             method,
             hls,
-            subtitles: new.subtitles,
+            subtitles: RwLock::new(new.subtitles),
             created_at: now(),
             last_access: AtomicI64::new(now()),
         });

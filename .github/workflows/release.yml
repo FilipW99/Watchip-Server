@@ -75,6 +75,10 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - run: cargo build --release --locked --package watchip-server --target ${{ matrix.target }}
+        env:
+          # Watchip's own OpenSubtitles API key, built into release binaries
+          # (OpenSubtitles issues one key per application).
+          WATCHIP_OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
       - uses: actions/download-artifact@v8
         with:
           name: web

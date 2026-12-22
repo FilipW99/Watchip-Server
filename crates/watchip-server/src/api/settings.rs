@@ -5,10 +5,15 @@ use axum::extract::State;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::AdminUser;
-use crate::db::settings::{self as store, METADATA_LANGUAGE, TMDB_API_KEY};
+use crate::db::settings::{
+    self as store, AUTO_SUBTITLE_LANGUAGES, METADATA_LANGUAGE, OPENSUBTITLES_PASSWORD,
+    OPENSUBTITLES_USERNAME, SUBDL_API_KEY, TMDB_API_KEY,
+};
 use crate::error::{ApiError, ApiResult};
+use crate::media::language;
 use crate::metadata::tmdb::{TmdbClient, TmdbError};
 use crate::state::AppState;
+use crate::subtitles::online::{OnlineError, Sources, auto};
 
 #[derive(Serialize)]
 pub struct Settings {
@@ -19,6 +24,20 @@ pub struct Settings {
     /// changed here.
     tmdb_api_key_from_config: bool,
     metadata_language: String,
+    subtitles: SubtitleSettings,
+}
+
+#[derive(Serialize)]
+pub struct SubtitleSettings {
+    /// Whether this build (or the config) has an OpenSubtitles API key.
+    opensubtitles_available: bool,
+    /// The signed-in OpenSubtitles account (the password is never returned).
+    opensubtitles_username: Option<String>,
+    /// e.g. "Signed in, 20 downloads a day", or why signing in failed.
+    opensubtitles_status: Option<String>,
+    subdl_api_key_set: bool,
+    /// Languages downloaded automatically, ISO 639-2/B.
+    auto_languages: Vec<String>,
 }
 
 pub async fn get(State(state): State<AppState>, _admin: AdminUser) -> ApiResult<Json<Settings>> {
@@ -36,11 +55,23 @@ async fn load(state: &AppState) -> ApiResult<Settings> {
     let language = store::get(&state.db, METADATA_LANGUAGE)
         .await?
         .unwrap_or_else(|| state.config.metadata.language.clone());
+    let username = store::get(&state.db, OPENSUBTITLES_USERNAME).await?;
+    let opensubtitles_status = match &username {
+        Some(name) => state.online.opensubtitles_login.lock().await.status(name),
+        None => None,
+    };
     Ok(Settings {
         server_name: state.config.server.name.clone(),
         tmdb_api_key_set: from_config || stored_key.is_some(),
         tmdb_api_key_from_config: from_config,
         metadata_language: language,
+        subtitles: SubtitleSettings {
+            opensubtitles_available: state.config.subtitles.opensubtitles_key().is_some(),
+            opensubtitles_username: username,
+            opensubtitles_status,
+            subdl_api_key_set: store::get(&state.db, SUBDL_API_KEY).await?.is_some(),
+            auto_languages: auto::languages(state).await?,
+        },
     })
 }
 
@@ -49,6 +80,13 @@ pub struct SettingsUpdate {
     /// A new key; an empty string removes the stored key.
     tmdb_api_key: Option<String>,
     metadata_language: Option<String>,
+    /// With `opensubtitles_password`; an empty username signs out.
+    opensubtitles_username: Option<String>,
+    opensubtitles_password: Option<String>,
+    /// An empty string removes the key.
+    subdl_api_key: Option<String>,
+    /// ISO 639 codes; an empty list turns automatic downloads off.
+    auto_subtitle_languages: Option<Vec<String>>,
 }
 
 pub async fn update(
@@ -92,6 +130,69 @@ pub async fn update(
             }
             store::set(&state.db, TMDB_API_KEY, Some(key)).await?;
         }
+    }
+
+    if let Some(username) = &body.opensubtitles_username {
+        let username = username.trim();
+        if username.is_empty() {
+            store::set(&state.db, OPENSUBTITLES_USERNAME, None).await?;
+            store::set(&state.db, OPENSUBTITLES_PASSWORD, None).await?;
+        } else {
+            let password = body
+                .opensubtitles_password
+                .as_deref()
+                .filter(|p| !p.is_empty())
+                .ok_or_else(|| ApiError::bad_request("enter the OpenSubtitles password"))?;
+            match Sources::verify_opensubtitles(&state, username, password).await {
+                Ok(_) => {}
+                Err(OnlineError::Account(message)) => return Err(ApiError::BadRequest(message)),
+                Err(err) => {
+                    return Err(ApiError::Unavailable(format!(
+                        "couldn't check the account with OpenSubtitles: {err}"
+                    )));
+                }
+            }
+            // Kept so the server can sign in again each day; it lives in
+            // the database in Watchip's data folder.
+            store::set(&state.db, OPENSUBTITLES_USERNAME, Some(username)).await?;
+            store::set(&state.db, OPENSUBTITLES_PASSWORD, Some(password)).await?;
+        }
+    }
+
+    if let Some(key) = &body.subdl_api_key {
+        let key = key.trim();
+        store::set(
+            &state.db,
+            SUBDL_API_KEY,
+            Some(key).filter(|k| !k.is_empty()),
+        )
+        .await?;
+    }
+
+    if let Some(codes) = &body.auto_subtitle_languages {
+        let mut normalized: Vec<String> = Vec::new();
+        for code in codes {
+            let code = language::normalize(code)
+                .ok_or_else(|| ApiError::bad_request(format!("unknown language {code:?}")))?;
+            if !normalized.contains(&code) {
+                normalized.push(code);
+            }
+        }
+        let value = normalized.join(",");
+        store::set(
+            &state.db,
+            AUTO_SUBTITLE_LANGUAGES,
+            Some(value.as_str()).filter(|v| !v.is_empty()),
+        )
+        .await?;
+    }
+
+    let changed_subtitles = body.opensubtitles_username.is_some()
+        || body.subdl_api_key.is_some()
+        || body.auto_subtitle_languages.is_some();
+    if changed_subtitles {
+        // Look for missing subtitles with the new settings.
+        auto::start(&state, None);
     }
     load(&state).await.map(Json)
 }

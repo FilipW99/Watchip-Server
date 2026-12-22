@@ -16,6 +16,7 @@ import {
   type Item,
   type PlayOptions,
   type PlayResponse,
+  type SubtitleDownload,
   type SubtitleTrack,
   api,
   sendProgressBeacon,
@@ -23,6 +24,7 @@ import {
   stopPlaybackBeacon,
 } from '../api';
 import { detectCapabilities, supportsNativeHls } from '../capabilities';
+import { OnlineSubtitlesDialog } from '../components/OnlineSubtitles';
 import { Button, Dialog, Icon, Spinner } from '../components/ui';
 import { episodeCode, formatDuration, languageName } from '../format';
 import { useInterval } from '../hooks';
@@ -55,6 +57,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const [pendingSeek, setPendingSeek] = useState<number | null>(null);
   const [audioDialog, setAudioDialog] = useState(false);
   const [subtitleDialog, setSubtitleDialog] = useState(false);
+  const [onlineDialog, setOnlineDialog] = useState(false);
+  // The file's subtitle tracks; grows when subtitles are downloaded.
+  const [tracks, setTracks] = useState<SubtitleTrack[]>([]);
   // The subtitle track shown; text tracks are drawn here, image tracks are
   // burned into the video by the server.
   const [subtitleId, setSubtitleId] = useState<string | null>(null);
@@ -175,13 +180,14 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     if (!source) return;
     subtitleRef.current = source.play.subtitle;
     setSubtitleId(source.play.subtitle);
+    setTracks(source.play.subtitles);
   }, [source]);
 
   // Load the cues of the chosen text track.
   useEffect(() => {
     setCueIndex(null);
     setSubtitleNotice(null);
-    const track = source && subtitleId ? source.play.subtitles.find((t) => t.id === subtitleId) : undefined;
+    const track = subtitleId ? tracks.find((t) => t.id === subtitleId) : undefined;
     if (!track || track.format !== 'text' || !track.url) return;
     const url = serverPath(track.url);
     let cancelled = false;
@@ -220,7 +226,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       window.clearTimeout(noticeTimer);
       window.clearTimeout(retryTimer);
     };
-  }, [source, subtitleId]);
+  }, [tracks, subtitleId]);
 
   // Show the cues for the current time, checking every frame so they appear
   // on time (timeupdate only fires a few times a second).
@@ -383,7 +389,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   };
 
   // Back first hides the controls, then leaves.
-  const dialogOpen = audioDialog || subtitleDialog;
+  const dialogOpen = audioDialog || subtitleDialog || onlineDialog;
 
   // Hide the controls again after a choice that didn't restart playback.
   useEffect(() => {
@@ -443,7 +449,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         case KEY.SUBTITLES:
         case KEY.C:
           consume();
-          if (source && source.play.subtitles.length) {
+          if (source && (tracks.length || source.play.online_subtitles)) {
             showOverlay(false);
             setSubtitleDialog(true);
           }
@@ -492,7 +498,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     setSubtitleDialog(false);
     if (!source) return;
     api.setPreferences({ subtitle_language: preferenceFor(track) }).catch(() => undefined);
-    const current = source.play.subtitles.find((t) => t.id === subtitleRef.current);
+    const current = tracks.find((t) => t.id === subtitleRef.current);
     const burnedIn = current && current.format === 'image';
     if (burnedIn || (track && track.format === 'image')) {
       // Burned-in subtitles need a new transcode.
@@ -505,6 +511,19 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     }
     subtitleRef.current = track ? track.id : null;
     setSubtitleId(subtitleRef.current);
+  };
+
+  // A downloaded subtitle joins the list and is shown straight away.
+  const onlineDownloaded = (result: SubtitleDownload) => {
+    setOnlineDialog(false);
+    if (!result.subtitles || !result.track_id) return;
+    const track = result.subtitles.find((t) => t.id === result.track_id) || null;
+    setTracks(result.subtitles);
+    if (track) {
+      api.setPreferences({ subtitle_language: preferenceFor(track) }).catch(() => undefined);
+      subtitleRef.current = track.id;
+      setSubtitleId(track.id);
+    }
   };
 
   const shownTime = pendingSeek ?? time;
@@ -615,7 +634,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
                   {Icon.audio}
                 </button>
               )}
-              {source && source.play.subtitles.length > 0 && (
+              {source && (tracks.length > 0 || source.play.online_subtitles) && (
                 <button
                   class={`icon-btn focusable${subtitleId ? ' icon-btn-on' : ''}`}
                   aria-label="Subtitles"
@@ -656,7 +675,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
             >
               Off
             </button>
-            {source.play.subtitles.map((track) => (
+            {tracks.map((track) => (
               <button
                 key={track.id}
                 class={`option focusable${track.id === subtitleId ? ' active' : ''}`}
@@ -666,8 +685,28 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
                 {subtitleLabel(track)}
               </button>
             ))}
+            {source.play.online_subtitles && (
+              <button
+                class="option focusable option-action"
+                onClick={() => {
+                  setSubtitleDialog(false);
+                  setOnlineDialog(true);
+                }}
+              >
+                Search online…
+              </button>
+            )}
           </div>
         </Dialog>
+      )}
+      {onlineDialog && source && (
+        <OnlineSubtitlesDialog
+          itemId={id}
+          fileId={source.play.file.id}
+          sessionId={source.play.session_id}
+          onDownloaded={onlineDownloaded}
+          onClose={() => setOnlineDialog(false)}
+        />
       )}
     </div>
   );

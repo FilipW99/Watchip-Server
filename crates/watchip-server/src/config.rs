@@ -16,6 +16,7 @@ pub struct Config {
     pub metadata: MetadataConfig,
     pub transcode: TranscodeConfig,
     pub scanner: ScannerConfig,
+    pub subtitles: SubtitlesConfig,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -126,6 +127,46 @@ pub struct ScannerConfig {
     pub probe_concurrency: usize,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SubtitlesConfig {
+    /// OpenSubtitles.com API key. Release builds include Watchip's own key;
+    /// set this only when building from source.
+    pub opensubtitles_api_key: Option<String>,
+    /// Look for missing subtitles this often (hours), besides after every
+    /// library scan. 0 only searches after scans.
+    pub search_interval_hours: u64,
+    /// Base URL of the OpenSubtitles.com API. Only changed for testing.
+    pub opensubtitles_api_url: String,
+    /// Base URL of the SubDL API. Only changed for testing.
+    pub subdl_api_url: String,
+    /// Where SubDL files are downloaded from. Only changed for testing.
+    pub subdl_download_url: String,
+}
+
+impl Default for SubtitlesConfig {
+    fn default() -> Self {
+        Self {
+            opensubtitles_api_key: None,
+            search_interval_hours: 6,
+            opensubtitles_api_url: "https://api.opensubtitles.com/api/v1".to_string(),
+            subdl_api_url: "https://api.subdl.com/api/v1".to_string(),
+            subdl_download_url: "https://dl.subdl.com".to_string(),
+        }
+    }
+}
+
+impl SubtitlesConfig {
+    /// The OpenSubtitles API key: the configured one, or the one built in.
+    pub fn opensubtitles_key(&self) -> Option<String> {
+        self.opensubtitles_api_key
+            .clone()
+            .or_else(|| option_env!("WATCHIP_OPENSUBTITLES_API_KEY").map(str::to_string))
+            .map(|key| key.trim().to_string())
+            .filter(|key| !key.is_empty())
+    }
+}
+
 impl Default for ScannerConfig {
     fn default() -> Self {
         Self {
@@ -151,6 +192,8 @@ pub struct Paths {
     pub database: PathBuf,
     pub image_cache: PathBuf,
     pub subtitle_cache: PathBuf,
+    /// Downloaded subtitles for videos in read-only folders.
+    pub downloaded_subtitles: PathBuf,
     pub transcodes: PathBuf,
     pub web_dir: Option<PathBuf>,
 }
@@ -170,6 +213,7 @@ impl Paths {
             database: data_dir.join("watchip.db"),
             image_cache: data_dir.join("cache").join("images"),
             subtitle_cache: data_dir.join("cache").join("subtitles"),
+            downloaded_subtitles: data_dir.join("subtitles"),
             transcodes,
             web_dir: config.server.web_dir.clone().or_else(find_web_dir),
             data_dir,
@@ -181,6 +225,7 @@ impl Paths {
             &self.data_dir,
             &self.image_cache,
             &self.subtitle_cache,
+            &self.downloaded_subtitles,
             &self.transcodes,
         ] {
             std::fs::create_dir_all(dir)

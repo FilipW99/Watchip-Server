@@ -149,6 +149,23 @@ pub fn normalize(tag: &str) -> Option<String> {
     }
 }
 
+/// The ISO 639-1 two-letter code for a normalised language, where there is
+/// one ("swe" → "sv").
+pub fn to_short(code: &str) -> Option<&'static str> {
+    LANGUAGES
+        .iter()
+        .find(|language| language.code == code)
+        .and_then(|language| language.short.first().copied())
+}
+
+/// English name of a normalised language.
+pub fn english_name(code: &str) -> Option<&'static str> {
+    LANGUAGES
+        .iter()
+        .find(|language| language.code == code)
+        .and_then(|language| language.names.first().copied())
+}
+
 /// Reads a language from one word of a file name ("en", "swe", "English",
 /// "Svenska"). Only known languages count, so ordinary words are ignored.
 pub fn from_word(word: &str) -> Option<&'static str> {
@@ -206,5 +223,14 @@ mod tests {
         assert_eq!(from_word("fra"), Some("fre"));
         assert_eq!(from_word("Commentary"), None);
         assert_eq!(from_word("1080p"), None);
+    }
+
+    #[test]
+    fn converts_to_short_codes() {
+        assert_eq!(to_short("swe"), Some("sv"));
+        assert_eq!(to_short("ger"), Some("de"));
+        assert_eq!(to_short("nor"), Some("no"));
+        assert_eq!(to_short("khm"), None);
+        assert_eq!(english_name("dut"), Some("dutch"));
     }
 }

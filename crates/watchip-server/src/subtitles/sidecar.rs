@@ -186,9 +186,10 @@ fn tags_from_suffix(name: &str) -> Tags {
     tags
 }
 
-/// Finds the subtitle files for `video`. Reads the file system; call from a
-/// blocking task.
-pub fn find(video: &Path) -> Vec<Sidecar> {
+/// Finds the subtitle files for `video`, including downloads kept in
+/// `downloads` (Watchip's own folder for this video, used when the media
+/// folder is read-only). Reads the file system; call from a blocking task.
+pub fn find(video: &Path, downloads: Option<&Path>) -> Vec<Sidecar> {
     let (Some(dir), Some(video_name)) = (video.parent(), video.file_name()) else {
         return Vec::new();
     };
@@ -230,6 +231,18 @@ pub fn find(video: &Path) -> Vec<Sidecar> {
                     &inner,
                 );
             }
+        }
+    }
+
+    if let Some(downloads) = downloads {
+        let files = list(downloads);
+        for entry in files.iter().filter(|e| !e.is_dir) {
+            let tags = match strip_stem(stem_of(&entry.name), finder.stem) {
+                Some(rest) => tags_after_stem(rest),
+                None => tags_from_suffix(stem_of(&entry.name)),
+            };
+            let relative = format!("downloaded/{}", entry.name);
+            finder.add(entry, relative, tags, &files);
         }
     }
 
@@ -378,7 +391,7 @@ mod tests {
             touch(&root.join(name));
         }
         assert_eq!(
-            summary(&find(&video)),
+            summary(&find(&video, None)),
             [
                 "Movie (2010).Commentary.en.srt subrip eng 'Commentary'",
                 "Movie (2010).de.sup hdmv_pgs_subtitle ger",
@@ -409,7 +422,7 @@ mod tests {
             touch(&root.join(name));
         }
         assert_eq!(
-            summary(&find(&video)),
+            summary(&find(&video, None)),
             [
                 "Blade.Runner.1982.Swedish.forced.srt subrip swe forced",
                 "English.srt subrip eng",
@@ -437,19 +450,37 @@ mod tests {
             touch(&root.join(name));
         }
         assert_eq!(
-            summary(&find(&e1)),
+            summary(&find(&e1, None)),
             [
                 "Subs/Show.S01E01.720p/2_English.srt subrip eng",
                 "Subs/Show.S01E01.720p/3_Dutch.srt subrip dut",
             ]
         );
         assert_eq!(
-            summary(&find(&e2)),
+            summary(&find(&e2, None)),
             [
                 "Show.S01E02.720p.srt subrip -",
                 "Subs/Show.S01E02.720p/2_English.srt subrip eng",
             ]
         );
+    }
+
+    #[test]
+    fn includes_downloads_kept_elsewhere() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("media/Movie (2010).mkv");
+        touch(&video);
+        let downloads = dir.path().join("data/abc");
+        touch(&downloads.join("Movie (2010).sv.srt"));
+        touch(&downloads.join("Movie (2010).en.sdh.srt"));
+        assert_eq!(
+            summary(&find(&video, Some(&downloads))),
+            [
+                "downloaded/Movie (2010).en.sdh.srt subrip eng sdh",
+                "downloaded/Movie (2010).sv.srt subrip swe",
+            ]
+        );
+        assert!(find(&video, Some(&dir.path().join("missing"))).is_empty());
     }
 
     #[test]

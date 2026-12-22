@@ -22,6 +22,7 @@ use crate::playback::decision::{self, ClientCapabilities, PlayMethod};
 use crate::playback::hls::{self, BurnIn, TranscodePlan};
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
+use crate::subtitles::online::Sources;
 use crate::subtitles::webvtt::ConvertJob;
 use crate::subtitles::{self, SubtitleFormat, SubtitleTrack, TrackSource};
 
@@ -58,15 +59,30 @@ pub struct PlayResponse {
     subtitles: Vec<SubtitleView>,
     /// Id of the subtitle track to show, if any.
     subtitle: Option<String>,
+    /// Whether subtitles can be searched for online.
+    online_subtitles: bool,
 }
 
 #[derive(Serialize)]
 pub struct SubtitleView {
     #[serde(flatten)]
-    track: SubtitleTrack,
+    pub track: SubtitleTrack,
     /// WebVTT for text tracks; image tracks are burned into the video.
     #[serde(skip_serializing_if = "Option::is_none")]
-    url: Option<String>,
+    pub url: Option<String>,
+}
+
+/// A session's subtitle tracks with their WebVTT URLs.
+pub fn subtitle_views(session: &PlaySession) -> Vec<SubtitleView> {
+    session
+        .subtitles()
+        .into_iter()
+        .map(|track| SubtitleView {
+            url: (track.format == SubtitleFormat::Text)
+                .then(|| format!("/api/play/{}/subtitles/{}.vtt", session.id, track.id)),
+            track,
+        })
+        .collect()
 }
 
 pub async fn start(
@@ -112,7 +128,8 @@ pub async fn start(
         Some(_) => {
             let path = std::path::PathBuf::from(&file.path);
             let streams = streams.clone();
-            tokio::task::spawn_blocking(move || subtitles::find_tracks(&path, &streams))
+            let root = state.paths.downloaded_subtitles.clone();
+            tokio::task::spawn_blocking(move || subtitles::find_tracks(&path, &streams, &root))
                 .await
                 .map_err(|err| anyhow::anyhow!("finding subtitles: {err}"))?
         }
@@ -208,6 +225,7 @@ pub async fn start(
         PlayMethod::Direct => format!("/api/play/{}/stream", session.id),
         PlayMethod::Hls => format!("/api/play/{}/hls/master.m3u8", session.id),
     };
+    let online_subtitles = Sources::load(&state).await?.any();
     let resume_secs = watch::for_items(&state.db, auth.user.id, &[item_id])
         .await?
         .get(&item_id)
@@ -227,16 +245,9 @@ pub async fn start(
             .cloned()
             .collect(),
         selected_audio: selected_audio.map(|a| a.index),
-        subtitles: session
-            .subtitles
-            .iter()
-            .map(|track| SubtitleView {
-                url: (track.format == SubtitleFormat::Text)
-                    .then(|| format!("/api/play/{}/subtitles/{}.vtt", session.id, track.id)),
-                track: track.clone(),
-            })
-            .collect(),
+        subtitles: subtitle_views(&session),
         subtitle,
+        online_subtitles,
         file: file_view(file, auth.user.is_admin),
     }))
 }
@@ -334,8 +345,8 @@ pub async fn subtitle(
 ) -> ApiResult<Response> {
     let track_id = track.strip_suffix(".vtt").ok_or(ApiError::NotFound)?;
     let session = session(&state, &id)?;
-    let track = session
-        .subtitles
+    let tracks = session.subtitles();
+    let track = tracks
         .iter()
         .find(|t| t.id == track_id && t.format == SubtitleFormat::Text)
         .ok_or(ApiError::NotFound)?;
@@ -344,8 +355,7 @@ pub async fn subtitle(
             "subtitles need ffmpeg, which isn't installed on the server".into(),
         ));
     };
-    let siblings = session
-        .subtitles
+    let siblings = tracks
         .iter()
         .filter(|t| t.format == SubtitleFormat::Text)
         .filter_map(|t| match t.source {

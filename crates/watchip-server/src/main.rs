@@ -32,6 +32,10 @@ struct Cli {
     #[arg(long, env = "WATCHIP_TMDB_API_KEY", hide_env_values = true)]
     tmdb_api_key: Option<String>,
 
+    /// OpenSubtitles.com API key, for builds that don't include one.
+    #[arg(long, env = "WATCHIP_OPENSUBTITLES_API_KEY", hide_env_values = true)]
+    opensubtitles_api_key: Option<String>,
+
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -76,6 +80,9 @@ fn load_config(cli: &Cli) -> anyhow::Result<Config> {
     }
     if let Some(key) = &cli.tmdb_api_key {
         config.metadata.tmdb_api_key = Some(key.clone());
+    }
+    if let Some(key) = &cli.opensubtitles_api_key {
+        config.subtitles.opensubtitles_api_key = Some(key.clone());
     }
     Ok(config)
 }

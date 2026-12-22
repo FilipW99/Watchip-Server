@@ -5,6 +5,7 @@
 //! subtitles (Blu-ray PGS, DVD VobSub, DVB) can't become text, so they are
 //! burned into the video while transcoding.
 
+pub mod online;
 pub mod pgs;
 pub mod sidecar;
 pub mod webvtt;
@@ -126,10 +127,20 @@ fn external_track(file: sidecar::Sidecar) -> Option<SubtitleTrack> {
 }
 
 /// All subtitle tracks of a video: embedded ones first, then files next to
-/// it. Reads the file system; call from a blocking task.
-pub fn find_tracks(video: &Path, streams: &[StreamInfo]) -> Vec<SubtitleTrack> {
+/// it and downloads Watchip keeps under `downloads_root`. Reads the file
+/// system; call from a blocking task.
+pub fn find_tracks(
+    video: &Path,
+    streams: &[StreamInfo],
+    downloads_root: &Path,
+) -> Vec<SubtitleTrack> {
     let mut tracks = embedded_tracks(streams);
-    tracks.extend(sidecar::find(video).into_iter().filter_map(external_track));
+    let downloads = online::fallback_dir(downloads_root, video);
+    tracks.extend(
+        sidecar::find(video, Some(&downloads))
+            .into_iter()
+            .filter_map(external_track),
+    );
     tracks
 }
 

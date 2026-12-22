@@ -15,6 +15,9 @@ follow [Semantic Versioning](https://semver.org/).
   Windows-1252 are read correctly. Watchip remembers each user's subtitle
   language and turns subtitles on by itself unless the audio is already in
   that language; forced subtitles are always shown.
+- Subtitles from OpenSubtitles.com and SubDL: search from the player, or
+  let Watchip download missing subtitles in chosen languages after every
+  scan. Set up under Settings → Subtitles.
 - CI on Linux, macOS and Windows; release builds for five platforms and a
   Docker image published on version tags.
 

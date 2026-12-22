@@ -37,6 +37,11 @@ still missing (see [Roadmap](#roadmap)).
   subtitle language each user last picked and turns it on by itself, except
   when the audio is already in that language; forced subtitles are always
   shown.
+- **Subtitles from the internet**: search OpenSubtitles.com and SubDL from
+  the player (results made for your exact file come first), or have Watchip
+  download missing subtitles in your languages by itself after every scan.
+  Downloads are saved next to the video, or in Watchip's data folder when
+  the media folder is read-only.
 - **Accounts**: an admin created on first run, plus additional users. Watch
   progress, watched state, resume and *next episode* are per user.
 
@@ -89,6 +94,13 @@ Open <http://localhost:8460>, create the admin account, then go to
 For titles and posters, create a free TMDB API key at
 <https://www.themoviedb.org/settings/api> and paste it under
 **Settings → Metadata**, then press **Refresh metadata** on your libraries.
+
+For subtitles from the internet, go to **Settings → Subtitles**. In
+release builds, searching OpenSubtitles.com works straight away (5 downloads
+a day); sign in with a
+free OpenSubtitles account for 20 a day, and add a free SubDL API key for
+more. Pick languages under *Download automatically* to have missing
+subtitles fetched without asking.
 
 To reach Watchip from a TV or phone, use your computer's address on the
 local network, e.g. `http://192.168.1.20:8460`.
@@ -171,7 +183,8 @@ crates/watchip-server/      The server (binary: watchip)
   src/media/                Finding ffmpeg, ffprobe
   src/metadata/             TMDB client and image cache
   src/playback/             Direct play vs. transcode decision, HLS transcoder
-  src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS
+  src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS,
+                            online search and automatic downloads
   tests/                    End-to-end API, transcoding and subtitle tests
 web/                        Web client (Preact + TypeScript + Vite)
   src/nav.ts                Arrow-key (spatial) navigation for TV remotes
@@ -229,6 +242,13 @@ Packaging means adding an `appinfo.json` and icon, then installing with LG's
   TMDB.* TMDB's terms require this notice and their logo in an About/Credits
   area, and a separate agreement for commercial use. Users bring their own
   API key.
+- OpenSubtitles.com: Watchip uses one API key for the application, as their
+  [integrator terms](https://opensubtitles.stoplight.io/docs/opensubtitles-api/f43c0749230b3-terms-of-use-for-integrators)
+  require; users sign in with their own account, and downloads count
+  against it. On a free key the credit *Subtitles provided by
+  OpenSubtitles.com* must show wherever subtitles are searched or picked
+  (it does). Subtitles are stored only for the user who asked, next to
+  their own videos.
 
 ## Licence
 

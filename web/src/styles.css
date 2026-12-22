@@ -1075,6 +1075,46 @@ p {
   color: #000;
   transform: scale(1.1);
 }
+/* Online subtitle search. */
+.online-languages {
+  max-height: 30vh;
+  overflow-y: auto;
+  margin-bottom: 0.6rem;
+}
+.online-results {
+  max-height: 45vh;
+  overflow-y: auto;
+}
+.online-result {
+  display: flex;
+  flex-direction: column;
+}
+.online-release {
+  word-break: break-all;
+}
+.online-details {
+  margin-top: 0.2rem;
+  font-size: 0.85rem;
+  opacity: 0.75;
+}
+.option-action {
+  color: var(--accent);
+}
+.attribution {
+  margin-top: 1rem;
+  font-size: 0.85rem;
+}
+.attribution a {
+  color: inherit;
+}
+.status-line {
+  font-weight: 600;
+}
+.settings-section h3 {
+  margin: 1.5rem 0 0.6rem;
+  font-size: 1.1rem;
+}
+
 /* Marks a button whose feature is on, e.g. subtitles. */
 .icon-btn-on {
   box-shadow: inset 0 -0.2rem 0 var(--accent);

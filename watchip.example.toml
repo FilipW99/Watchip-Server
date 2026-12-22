@@ -44,3 +44,12 @@ idle_timeout_secs = 60
 # Rescan all libraries this often (minutes). 0 turns it off.
 interval_minutes = 60
 probe_concurrency = 4
+
+[subtitles]
+# Subtitles can be searched for and downloaded from OpenSubtitles.com and
+# SubDL (accounts and languages are set in the web client under Settings).
+# Release builds include Watchip's OpenSubtitles API key; when building from
+# source, create your own under your OpenSubtitles profile → API consumers.
+# opensubtitles_api_key = ""
+# Look for missing subtitles this often (hours), besides after every scan.
+search_interval_hours = 6

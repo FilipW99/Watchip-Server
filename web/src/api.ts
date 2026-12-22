@@ -150,6 +150,38 @@ export interface PlayResponse {
   subtitles: SubtitleTrack[];
   /** The subtitle track to show, if any. */
   subtitle: string | null;
+  /** Whether subtitles can be searched for online. */
+  online_subtitles: boolean;
+}
+
+export type SubtitleProvider = 'opensubtitles' | 'subdl';
+
+/** A subtitle found online. */
+export interface SubtitleCandidate {
+  provider: SubtitleProvider;
+  id: string;
+  language: string;
+  release: string | null;
+  hearing_impaired: boolean;
+  forced: boolean;
+  /** Made for this exact file. */
+  hash_match: boolean;
+  machine_translated: boolean;
+  downloads: number | null;
+  score: number;
+}
+
+export interface OnlineSubtitleSearch {
+  language: string;
+  languages: string[];
+  providers: { key: SubtitleProvider; name: string }[];
+  results: SubtitleCandidate[];
+  errors: string[];
+}
+
+export interface SubtitleDownload {
+  track_id: string | null;
+  subtitles: SubtitleTrack[] | null;
 }
 
 export interface PlayOptions {
@@ -169,6 +201,24 @@ export interface Settings {
   tmdb_api_key_set: boolean;
   tmdb_api_key_from_config: boolean;
   metadata_language: string;
+  subtitles: SubtitleSettings;
+}
+
+export interface SubtitleSettings {
+  opensubtitles_available: boolean;
+  opensubtitles_username: string | null;
+  opensubtitles_status: string | null;
+  subdl_api_key_set: boolean;
+  auto_languages: string[];
+}
+
+export interface SettingsUpdate {
+  tmdb_api_key?: string;
+  metadata_language?: string;
+  opensubtitles_username?: string;
+  opensubtitles_password?: string;
+  subdl_api_key?: string;
+  auto_subtitle_languages?: string[];
 }
 
 export interface SystemStatus {
@@ -338,9 +388,21 @@ export const api = {
   play: (id: number, body: PlayOptions & { capabilities: Capabilities }) =>
     request<PlayResponse>('POST', `/api/items/${id}/play`, body),
   stopPlayback: (sessionId: string) => request<unknown>('DELETE', `/api/play/${sessionId}`),
+  searchSubtitles: (id: number, language: string | null, fileId?: number) =>
+    request<OnlineSubtitleSearch>(
+      'GET',
+      `/api/items/${id}/subtitles/online?${[
+        language ? `language=${encodeURIComponent(language)}` : '',
+        fileId ? `file_id=${fileId}` : '',
+      ]
+        .filter(Boolean)
+        .join('&')}`,
+    ),
+  downloadSubtitle: (id: number, body: { candidate: SubtitleCandidate; file_id?: number; session_id?: string }) =>
+    request<SubtitleDownload>('POST', `/api/items/${id}/subtitles/online`, body),
 
   settings: () => request<Settings>('GET', '/api/settings'),
-  updateSettings: (body: { tmdb_api_key?: string; metadata_language?: string }) =>
+  updateSettings: (body: SettingsUpdate) =>
     request<Settings>('PUT', '/api/settings', body),
   status: () => request<SystemStatus>('GET', '/api/system/status'),
   browse: (path: string | null) =>

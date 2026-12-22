@@ -79,13 +79,31 @@ function channelLabel(channels: number): string {
   return `${channels}ch`;
 }
 
-export function languageName(code: string | undefined): string {
+const LANGUAGE_NAMES: Record<string, string> = {
+  eng: 'English', swe: 'Swedish', nor: 'Norwegian', dan: 'Danish', fin: 'Finnish', ice: 'Icelandic',
+  ger: 'German', fre: 'French', spa: 'Spanish', ita: 'Italian', por: 'Portuguese', dut: 'Dutch',
+  pol: 'Polish', cze: 'Czech', slo: 'Slovak', slv: 'Slovenian', hrv: 'Croatian', srp: 'Serbian',
+  bos: 'Bosnian', hun: 'Hungarian', rum: 'Romanian', bul: 'Bulgarian', gre: 'Greek', tur: 'Turkish',
+  rus: 'Russian', ukr: 'Ukrainian', est: 'Estonian', lav: 'Latvian', lit: 'Lithuanian', ara: 'Arabic',
+  heb: 'Hebrew', per: 'Persian', hin: 'Hindi', tha: 'Thai', vie: 'Vietnamese', ind: 'Indonesian',
+  may: 'Malay', chi: 'Chinese', jpn: 'Japanese', kor: 'Korean', cat: 'Catalan', baq: 'Basque',
+  glg: 'Galician', gle: 'Irish', wel: 'Welsh', alb: 'Albanian', mac: 'Macedonian', tam: 'Tamil',
+  tel: 'Telugu', ben: 'Bengali', urd: 'Urdu', tgl: 'Tagalog', lat: 'Latin',
+};
+
+/** ISO 639-2/T spellings (used by MP4 files) of the codes above. */
+const LANGUAGE_ALIASES: Record<string, string> = {
+  deu: 'German', fra: 'French', nld: 'Dutch', zho: 'Chinese', ces: 'Czech', slk: 'Slovak', ron: 'Romanian',
+  ell: 'Greek', fas: 'Persian', isl: 'Icelandic', msa: 'Malay', eus: 'Basque', cym: 'Welsh', sqi: 'Albanian',
+  mkd: 'Macedonian', nob: 'Norwegian', nno: 'Norwegian',
+};
+
+/** Languages offered for automatic subtitle downloads, by English name. */
+export const SUBTITLE_LANGUAGES: string[] = Object.keys(LANGUAGE_NAMES).sort((a, b) =>
+  LANGUAGE_NAMES[a].localeCompare(LANGUAGE_NAMES[b]),
+);
+
+export function languageName(code: string | undefined | null): string {
   if (!code) return 'Unknown';
-  const names: Record<string, string> = {
-    eng: 'English', swe: 'Swedish', nor: 'Norwegian', dan: 'Danish', fin: 'Finnish', ger: 'German',
-    deu: 'German', fre: 'French', fra: 'French', spa: 'Spanish', ita: 'Italian', jpn: 'Japanese',
-    kor: 'Korean', chi: 'Chinese', zho: 'Chinese', rus: 'Russian', por: 'Portuguese', dut: 'Dutch',
-    nld: 'Dutch', pol: 'Polish',
-  };
-  return names[code] || code;
+  return LANGUAGE_NAMES[code] || LANGUAGE_ALIASES[code] || code;
 }

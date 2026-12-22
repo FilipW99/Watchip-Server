@@ -7,6 +7,7 @@ mod items;
 mod libraries;
 mod playback;
 mod settings;
+mod subtitles;
 mod system;
 mod users;
 
@@ -53,6 +54,10 @@ pub fn router(state: AppState) -> Router {
         .route("/items/{id}/watched", put(items::set_watched))
         .route("/items/{id}/match", put(items::set_match))
         .route("/items/{id}/play", post(playback::start))
+        .route(
+            "/items/{id}/subtitles/online",
+            get(subtitles::search).post(subtitles::download),
+        )
         .route("/play/{session}", delete(playback::stop))
         .route("/play/{session}/stream", get(playback::stream))
         .route(

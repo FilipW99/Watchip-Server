@@ -2,6 +2,7 @@
 
 pub mod items;
 pub mod libraries;
+pub mod subtitles;
 pub mod users;
 pub mod watch;
 
@@ -55,6 +56,11 @@ pub mod settings {
 
     pub const TMDB_API_KEY: &str = "tmdb_api_key";
     pub const METADATA_LANGUAGE: &str = "metadata_language";
+    pub const OPENSUBTITLES_USERNAME: &str = "opensubtitles_username";
+    pub const OPENSUBTITLES_PASSWORD: &str = "opensubtitles_password";
+    pub const SUBDL_API_KEY: &str = "subdl_api_key";
+    /// Comma-separated ISO 639-2/B codes.
+    pub const AUTO_SUBTITLE_LANGUAGES: &str = "auto_subtitle_languages";
 
     pub async fn get(pool: &SqlitePool, key: &str) -> sqlx::Result<Option<String>> {
         sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")

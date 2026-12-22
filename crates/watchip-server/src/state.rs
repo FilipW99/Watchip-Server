@@ -10,6 +10,7 @@ use crate::config::{Config, Paths};
 use crate::library::LibraryTasks;
 use crate::media::ffmpeg::FfmpegInfo;
 use crate::playback::PlaybackManager;
+use crate::subtitles::online::OnlineState;
 use crate::subtitles::webvtt::SubtitleCache;
 
 #[derive(Clone)]
@@ -24,6 +25,7 @@ pub struct AppInner {
     pub tasks: LibraryTasks,
     pub playback: Arc<PlaybackManager>,
     pub subtitles: Arc<SubtitleCache>,
+    pub online: OnlineState,
 }
 
 impl Deref for AppState {
@@ -56,6 +58,7 @@ impl AppState {
             tasks: LibraryTasks::default(),
             playback,
             subtitles,
+            online: OnlineState::default(),
         })))
     }
 }
