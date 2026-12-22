@@ -59,8 +59,26 @@ idle_timeout_secs = 60
 # temp_dir = "/fast/disk/watchip-transcodes"
 
 [scanner]
-# Rescan all libraries this often (minutes). 0 turns it off.
-interval_minutes = 60
+# Watch library folders, so new, changed and deleted files are scanned a few
+# seconds after they appear. Only what changed is scanned.
+watch = true
+# Network shares (NFS, SMB, rclone and the like) and folders shared into
+# Docker Desktop or WSL don't report changes made by other computers.
+# Folders on them are checked for changes this often instead (seconds), by
+# comparing folder modification times. So are folders that can't be
+# watched, e.g. when Linux's inotify watch limit is reached. 0 turns it off.
+poll_seconds = 60
+# Check every library folder that way, not only network shares: for setups
+# where change events don't arrive, such as a mergerfs pool whose disks get
+# files written to directly.
+poll_all = false
+# Scan a changed file once it has been left alone this long (seconds), so
+# files being copied aren't read half-written.
+settle_seconds = 5
+# Scan all libraries completely this often (minutes), to catch anything
+# watching missed. 0 turns it off. Libraries are also scanned at start-up.
+# Without watching, set this lower (60, say).
+interval_minutes = 720
 probe_concurrency = 4
 
 [subtitles]
