@@ -140,6 +140,9 @@ pub struct ItemDetail {
     /// For shows: the episode the Play button should start.
     #[serde(skip_serializing_if = "Option::is_none")]
     on_deck: Option<ItemView>,
+    /// For episodes: the one to play after it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_episode: Option<ItemView>,
 }
 
 pub async fn get(
@@ -172,12 +175,20 @@ pub async fn get(
         }
         _ => None,
     };
+    let next_episode = match item.kind {
+        ItemKind::Episode => match items::next_episode(&state.db, &item).await? {
+            Some(next) => Some(view_one(&state, &auth, next).await?),
+            None => None,
+        },
+        _ => None,
+    };
     let item = view_one(&state, &auth, item).await?;
     Ok(Json(ItemDetail {
         item,
         files,
         children,
         on_deck,
+        next_episode,
     }))
 }
 

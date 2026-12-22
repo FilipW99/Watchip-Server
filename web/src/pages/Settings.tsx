@@ -22,6 +22,7 @@ export function SettingsPage({ user, onSignOut, onLibrariesChanged }: {
       {user.is_admin && <MetadataSection />}
       {user.is_admin && <SubtitlesSection />}
       {user.is_admin && <UsersSection self={user} />}
+      <PlaybackSection />
       <AccountSection user={user} onSignOut={onSignOut} />
       {user.is_admin && <StatusSection />}
       <section class="settings-section">
@@ -522,6 +523,56 @@ function UsersSection({ self }: { self: User }) {
           </form>
         </Dialog>
       )}
+    </section>
+  );
+}
+
+// ----- playback (per user) -----
+
+function PlaybackSection() {
+  const { data } = useAsync(() => api.preferences(), []);
+  const [autoplay, setAutoplay] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!data) return null;
+  const on = autoplay === null ? data.autoplay_next : autoplay;
+
+  const choose = async (value: boolean) => {
+    setError(null);
+    setAutoplay(value);
+    try {
+      const saved = await api.setPreferences({ autoplay_next: value });
+      setAutoplay(saved.autoplay_next);
+    } catch (err) {
+      setAutoplay(null);
+      setError((err as Error).message);
+    }
+  };
+
+  return (
+    <section class="settings-section">
+      <h2>Playback</h2>
+      <h3>Play the next episode automatically</h3>
+      <div class="chips" data-nav-group="autoplay">
+        {[true, false].map((value) => (
+          <button
+            type="button"
+            key={String(value)}
+            class={`chip focusable${on === value ? ' active' : ''}`}
+            aria-pressed={on === value}
+            onClick={() => choose(value)}
+          >
+            {on === value ? '✓ ' : ''}
+            {value ? 'On' : 'Off'}
+          </button>
+        ))}
+      </div>
+      <p class="muted">
+        {on
+          ? 'Near the end of an episode the next one is shown, and it starts when the episode ends. After three ' +
+            "episodes in a row without a button press, Watchip asks if you're still watching instead."
+          : 'Near the end of an episode the next one is shown, and starts only when you choose Play.'}
+      </p>
+      {error && <p class="form-error">{error}</p>}
     </section>
   );
 }

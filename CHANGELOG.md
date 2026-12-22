@@ -8,6 +8,12 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Up next and autoplay: in the last 30 seconds of an episode the player
+  shows the next one, and starts it when the episode ends. *Play now* skips
+  the credits and *Cancel* (or Back) keeps watching; it all works with the
+  remote's arrow keys, OK and Back. After three episodes in a row without a
+  button press, the player asks whether you're still watching instead.
+  Autoplay can be turned off per user under Settings → Playback.
 - Direct stream: when the client plays the video but not the file's
   container or audio (an H.264 MKV with AC-3 or DTS sound in a browser, for
   example), the video is copied into the HLS stream unchanged and only the

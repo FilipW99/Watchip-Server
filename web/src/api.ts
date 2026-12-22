@@ -116,6 +116,8 @@ export interface ItemDetail extends Item {
   files: MediaFile[];
   children: Item[];
   on_deck?: Item;
+  /** For episodes: the one to play after it. */
+  next_episode?: Item;
 }
 
 export interface Home {
@@ -201,6 +203,8 @@ export interface PlayOptions {
 
 export interface Preferences {
   subtitle_language: string | null;
+  /** Start the next episode by itself when one ends. */
+  autoplay_next: boolean;
 }
 
 export interface Settings {
@@ -368,7 +372,8 @@ export const api = {
   logout: () => request<unknown>('POST', '/api/auth/logout'),
   me: () => request<User>('GET', '/api/auth/me'),
   preferences: () => request<Preferences>('GET', '/api/auth/me/preferences'),
-  setPreferences: (body: Preferences) => request<Preferences>('PUT', '/api/auth/me/preferences', body),
+  /** Changes the preferences given; the others stay as they are. */
+  setPreferences: (body: Partial<Preferences>) => request<Preferences>('PUT', '/api/auth/me/preferences', body),
 
   home: () => request<Home>('GET', '/api/home'),
   libraries: () => request<Library[]>('GET', '/api/libraries'),

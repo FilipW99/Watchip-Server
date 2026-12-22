@@ -85,35 +85,67 @@ pub async fn me(auth: AuthUser) -> Json<User> {
 }
 
 /// Per-user playback preferences.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 pub struct Preferences {
     /// Subtitles to show when starting a video: an ISO 639 language code,
     /// "und" for subtitles without a language, or null for none (forced
     /// subtitles are still shown).
     subtitle_language: Option<String>,
+    /// Start the next episode by itself when one ends.
+    autoplay_next: bool,
+}
+
+/// Changes to the preferences. Fields that are left out stay as they are.
+#[derive(Deserialize)]
+pub struct PreferencesUpdate {
+    /// A language code, or null to turn subtitles off.
+    #[serde(default, deserialize_with = "present")]
+    subtitle_language: Option<Option<String>>,
+    autoplay_next: Option<bool>,
+}
+
+/// Tells a field that was left out (`None`) from one set to null
+/// (`Some(None)`).
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+async fn load_preferences(state: &AppState, user_id: i64) -> ApiResult<Preferences> {
+    Ok(Preferences {
+        subtitle_language: users::subtitle_language(&state.db, user_id).await?,
+        autoplay_next: users::autoplay_next(&state.db, user_id).await?,
+    })
 }
 
 pub async fn preferences(
     State(state): State<AppState>,
     auth: AuthUser,
 ) -> ApiResult<Json<Preferences>> {
-    let subtitle_language = users::subtitle_language(&state.db, auth.user.id).await?;
-    Ok(Json(Preferences { subtitle_language }))
+    Ok(Json(load_preferences(&state, auth.user.id).await?))
 }
 
 pub async fn set_preferences(
     State(state): State<AppState>,
     auth: AuthUser,
-    Json(body): Json<Preferences>,
+    Json(body): Json<PreferencesUpdate>,
 ) -> ApiResult<Json<Preferences>> {
-    let subtitle_language = match body.subtitle_language.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(UNKNOWN_LANGUAGE) => Some(UNKNOWN_LANGUAGE.to_string()),
-        Some(code) => Some(
-            language::normalize(code)
-                .ok_or_else(|| ApiError::bad_request("unknown subtitle language"))?,
-        ),
-    };
-    users::set_subtitle_language(&state.db, auth.user.id, subtitle_language.as_deref()).await?;
-    Ok(Json(Preferences { subtitle_language }))
+    if let Some(requested) = body.subtitle_language {
+        let subtitle_language = match requested.as_deref().map(str::trim) {
+            None | Some("") => None,
+            Some(UNKNOWN_LANGUAGE) => Some(UNKNOWN_LANGUAGE.to_string()),
+            Some(code) => Some(
+                language::normalize(code)
+                    .ok_or_else(|| ApiError::bad_request("unknown subtitle language"))?,
+            ),
+        };
+        users::set_subtitle_language(&state.db, auth.user.id, subtitle_language.as_deref()).await?;
+    }
+    if let Some(on) = body.autoplay_next {
+        users::set_autoplay_next(&state.db, auth.user.id, on).await?;
+    }
+    Ok(Json(load_preferences(&state, auth.user.id).await?))
 }
