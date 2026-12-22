@@ -9,6 +9,7 @@ pub mod ffmpeg;
 pub mod keyframes;
 pub mod language;
 pub mod probe;
+pub mod speech;
 
 use std::ffi::OsString;
 use std::path::Path;

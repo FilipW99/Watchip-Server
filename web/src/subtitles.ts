@@ -3,7 +3,7 @@
 // from across the room, and load from another origin (the packaged TV app)
 // without CORS setup on the <video> element.
 
-import type { SubtitleTrack } from './api';
+import type { SubtitleTiming, SubtitleTrack } from './api';
 import { languageName } from './format';
 
 export interface Run {
@@ -223,4 +223,29 @@ export function preferenceFor(track: SubtitleTrack | null): string | null {
   // Forced subtitles are shown anyway, so picking one means "off".
   if (!track || track.forced) return null;
   return track.language || 'und';
+}
+
+/** Whether a timing leaves the subtitles as they are in the file. */
+export function isUnchanged(timing: SubtitleTiming | null | undefined): boolean {
+  return !timing || (Math.abs(timing.offset) < 0.0005 && Math.abs(timing.speed - 1) < 1e-6);
+}
+
+function seconds(value: number): string {
+  const rounded = Math.round(Math.abs(value) * 10) / 10;
+  return `${rounded} ${rounded === 1 ? 'second' : 'seconds'}`;
+}
+
+/** How a timing moves the subtitles, in words. */
+export function describeTiming(timing: SubtitleTiming | null | undefined): string {
+  if (!timing || isUnchanged(timing)) return 'As in the subtitle file';
+  const parts: string[] = [];
+  if (Math.abs(timing.speed - 1) >= 1e-6) parts.push("matched to the video's frame rate");
+  if (Math.abs(timing.offset) >= 0.05) parts.push(`${seconds(timing.offset)} ${timing.offset > 0 ? 'later' : 'earlier'}`);
+  if (!parts.length) return 'As in the subtitle file';
+  return `Shown ${parts.join(' and ')}`;
+}
+
+/** The note shown when subtitles were synced to the speech by themselves. */
+export function syncedNotice(timing: SubtitleTiming): string {
+  return `Subtitles synced to the speech (${describeTiming(timing).replace(/^Shown /, '')})`;
 }

@@ -26,7 +26,7 @@ updates:
       actions:
         patterns: ["*"]
     ignore:
-      # Its refs are Rust versions (@stable, @1.94), not action versions. The
+      # Its refs are Rust versions (@stable, @1.95), not action versions. The
       # pinned one is the minimum supported Rust and is raised by hand.
       - dependency-name: dtolnay/rust-toolchain
 

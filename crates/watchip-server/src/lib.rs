@@ -75,6 +75,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Outcome> {
     library::watch::spawn(&state);
     library::spawn_periodic_scans(&state);
     subtitles::convert::spawn_cleanup(state.subtitles.clone());
+    media::speech::spawn_cleanup(state.speech.clone());
     subtitles::online::auto::spawn_periodic(&state);
     update::spawn_periodic(&state);
     if state.config.cast.enabled {

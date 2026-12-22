@@ -24,6 +24,7 @@ import {
   type PlayOptions,
   type PlayResponse,
   type SubtitleDownload,
+  type SubtitleTiming,
   type SubtitleTrack,
   api,
   sendProgressBeacon,
@@ -54,13 +55,30 @@ import { episodeCode, formatDuration, languageName } from '../format';
 import { useInterval } from '../hooks';
 import { KEY, directionOf, focusElement, isBackKey, pushBackHandler } from '../nav';
 import { goBack } from '../router';
-import { type Cue, CueIndex, loadSubtitleText, parseVtt, preferenceFor, subtitleLabel } from '../subtitles';
+import {
+  type Cue,
+  CueIndex,
+  describeTiming,
+  isUnchanged,
+  loadSubtitleText,
+  parseVtt,
+  preferenceFor,
+  subtitleLabel,
+  syncedNotice,
+} from '../subtitles';
 
 const HIDE_AFTER_MS = 4000;
 const SEEK_STEP = 10;
 const PROGRESS_EVERY_MS = 10000;
 const NOTICE_MS = 5000;
 const CAST_POLL_MS = 1000;
+/** Subtitle timing steps in seconds, and how long after the last press the
+    timing is saved. */
+const TIMING_STEP = 0.1;
+const TIMING_BIG_STEP = 1;
+const TIMING_SAVE_MS = 800;
+/** How long direct play waits for the first frame before starting anyway. */
+const FIRST_FRAME_WAIT_MS = 3000;
 
 interface Source {
   play: PlayResponse;
@@ -88,6 +106,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const [audioDialog, setAudioDialog] = useState(false);
   const [subtitleDialog, setSubtitleDialog] = useState(false);
   const [onlineDialog, setOnlineDialog] = useState(false);
+  const [timingDialog, setTimingDialog] = useState(false);
   // The file's subtitle tracks; grows when subtitles are downloaded.
   const [tracks, setTracks] = useState<SubtitleTrack[]>([]);
   // The subtitle track shown; text tracks are drawn here, image tracks are
@@ -99,6 +118,15 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const [activeCues, setActiveCues] = useState<Cue[]>([]);
   const [subtitleNotice, setSubtitleNotice] = useState<string | null>(null);
   const subtitleRef = useRef<string | null>(null);
+  // How each text track's cues are moved to match the video, by track id:
+  // found by syncing to the speech, or set in the timing dialog.
+  const [timings, setTimings] = useState<Record<string, SubtitleTiming>>({});
+  const timingRef = useRef<SubtitleTiming | null>(null);
+  const [timingNotice, setTimingNotice] = useState<string | null>(null);
+  const [syncState, setSyncState] = useState<{ busy: boolean; message: string | null }>({ busy: false, message: null });
+  // Tracks the player has asked the server to sync by itself.
+  const autoSynced = useRef<Set<string>>(new Set());
+  const timingSaveTimer = useRef<number | undefined>(undefined);
   const hideTimer = useRef<number | undefined>(undefined);
   const seekTimer = useRef<number | undefined>(undefined);
   const pendingSeekRef = useRef<number | null>(null);
@@ -106,6 +134,16 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   // from then on the server encodes everything.
   const triedTranscode = useRef(false);
   const lastReported = useRef(0);
+  // Where the video element's timeline starts. Chrome plays files directly
+  // on their own timestamps, which don't always start at zero (files cut
+  // from a broadcast, say); positions, progress and subtitles count from
+  // the file's start, as on the server.
+  const timelineStart = useRef(0);
+  // The position in the video, from its start.
+  const position = (video: HTMLVideoElement) => Math.max(0, video.currentTime - timelineStart.current);
+  const seekVideo = (video: HTMLVideoElement, to: number) => {
+    video.currentTime = to + timelineStart.current;
+  };
   // Casting.
   const [castDialog, setCastDialog] = useState(false);
   const [castDevices, setCastDevices] = useState<CastDevices | null>(null);
@@ -226,7 +264,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const encodeInstead = (video: HTMLVideoElement, current: Source) => {
     if (triedTranscode.current || !(current.play.copy_video || current.play.copy_audio)) return false;
     triedTranscode.current = true;
-    startSession(video.currentTime || current.start, {
+    startSession(position(video) || current.start, {
       audio_stream: current.play.selected_audio === null ? undefined : current.play.selected_audio,
       subtitle: subtitleRef.current || 'none',
     });
@@ -241,6 +279,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     let cancelled = false;
     let hls: Hls | null = null;
     let recoveries = 0;
+    let firstFrameTimer: number | undefined;
+    timelineStart.current = 0;
 
     const begin = () => {
       if (source.paused) {
@@ -258,18 +298,32 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
     if (source.play.method === 'direct') {
       video.src = url;
-      const onMeta = () => {
-        if (source.start > 0) video.currentTime = source.start;
+      // Chrome plays a file on its own timestamps, and only says where they
+      // start once the first frame is in (currentTime is still 0 before):
+      // find that out before seeking to where to resume.
+      let started = false;
+      const onFirstFrame = () => {
+        if (started || cancelled) return;
+        started = true;
+        window.clearTimeout(firstFrameTimer);
+        timelineStart.current = video.currentTime > 0.05 ? video.currentTime : 0;
+        if (isFinite(video.duration)) setDuration(video.duration - timelineStart.current);
+        if (source.start > 0) seekVideo(video, source.start);
         begin();
       };
+      // Some browsers load no frame before playing (iOS ignores preload).
+      const onMeta = () => {
+        if (!cancelled) firstFrameTimer = window.setTimeout(onFirstFrame, FIRST_FRAME_WAIT_MS);
+      };
       video.addEventListener('loadedmetadata', onMeta, { once: true });
+      video.addEventListener('loadeddata', onFirstFrame, { once: true });
     } else if (usesNativeHls()) {
       // Safari and TVs with built-in HLS.
       video.src = url;
       video.addEventListener(
         'loadedmetadata',
         () => {
-          if (source.start > 0) video.currentTime = source.start;
+          if (source.start > 0) seekVideo(video, source.start);
           begin();
         },
         { once: true },
@@ -317,6 +371,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
     return () => {
       cancelled = true;
+      window.clearTimeout(firstFrameTimer);
       if (hls) hls.destroy();
       hlsRef.current = null;
       video.removeAttribute('src');
@@ -331,7 +386,13 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     subtitleRef.current = source.play.subtitle;
     setSubtitleId(source.play.subtitle);
     setTracks(source.play.subtitles);
+    setTimings(timingsOf(source.play.subtitles));
+    autoSynced.current = new Set();
   }, [source]);
+
+  useEffect(() => {
+    timingRef.current = (subtitleId && timings[subtitleId]) || null;
+  }, [timings, subtitleId]);
 
   // The file's stored picture size: ASS text keeps its shape in it (wider
   // on anamorphic video), and some scripts size outlines by it.
@@ -340,11 +401,56 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     return file && file.width && file.height ? { width: file.width, height: file.height } : null;
   }, [source]);
 
-  // Where subtitles are in their own timeline: the video's current time.
+  // Where subtitles are in their own timeline: the position in the video,
+  // moved by the track's timing when it has one.
   const subtitleTime = useCallback(() => {
     const video = videoRef.current;
-    return video ? video.currentTime : 0;
+    if (!video) return 0;
+    const at = position(video);
+    const timing = timingRef.current;
+    return timing ? (at - timing.offset) / timing.speed : at;
   }, []);
+
+  const timingNoticeTimer = useRef<number | undefined>(undefined);
+  const showTimingNotice = (text: string, ms: number) => {
+    window.clearTimeout(timingNoticeTimer.current);
+    setTimingNotice(text);
+    timingNoticeTimer.current = window.setTimeout(() => setTimingNotice(null), ms);
+  };
+  useEffect(() => () => window.clearTimeout(timingNoticeTimer.current), []);
+
+  // A subtitle file shown for the first time is synced to the speech by
+  // the server, which leaves it alone when it already matches.
+  useEffect(() => {
+    if (!source || source.remote || !subtitleId || autoSynced.current.has(subtitleId)) return;
+    const track = tracks.find((t) => t.id === subtitleId);
+    if (!track || track.format !== 'text' || !track.external || timings[track.id]) return;
+    autoSynced.current.add(track.id);
+    api
+      .syncSubtitles(id, {
+        session_id: source.play.session_id,
+        track: track.id,
+        automatic: true,
+        audio_stream: source.play.selected_audio === null ? undefined : source.play.selected_audio,
+      })
+      .then((result) => {
+        const timing = result.timing;
+        if (!timing) return;
+        // A change made in the player meanwhile wins.
+        setTimings((current) => (current[track.id] ? current : { ...current, [track.id]: timing }));
+        if (subtitleRef.current !== track.id) return;
+        if (result.result === 'synced') {
+          showTimingNotice(syncedNotice(timing), NOTICE_MS);
+        } else if (result.result === 'unsure' && !track.forced) {
+          // Most often subtitles for another episode, or another cut.
+          showTimingNotice(
+            "These subtitles don't match the speech. They may be for another episode or version.",
+            NOTICE_MS * 2,
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, [subtitleId, tracks, source]);
 
   // Load the cues of the chosen text track. Embedded subtitles of a large
   // file can take a while to read; the cues found so far show meanwhile.
@@ -355,7 +461,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     const track = subtitleId ? tracks.find((t) => t.id === subtitleId) : undefined;
     if (!track || track.format !== 'text' || !track.url) return;
     const video = videoRef.current;
-    const at = video && video.currentTime > 0 ? video.currentTime : source ? source.start : 0;
+    const at = video && video.currentTime > 0 ? position(video) : source ? source.start : 0;
     let loaded = false;
     let hideTimer: number | undefined;
     const noticeTimer = window.setTimeout(() => {
@@ -423,11 +529,11 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     const video = videoRef.current;
     // The server saves a cast's progress itself.
     if (!video || !source || source.remote) return;
-    const position = video.currentTime;
-    if (!force && Math.abs(position - lastReported.current) < 1) return;
-    lastReported.current = position;
-    const total = source.play.duration_secs || (isFinite(video.duration) ? video.duration : null);
-    api.progress(id, position, total).catch(() => undefined);
+    const at = position(video);
+    if (!force && Math.abs(at - lastReported.current) < 1) return;
+    lastReported.current = at;
+    const total = source.play.duration_secs || (isFinite(video.duration) ? video.duration - timelineStart.current : null);
+    api.progress(id, at, total).catch(() => undefined);
   };
 
   useInterval(() => {
@@ -437,8 +543,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   useEffect(() => {
     return () => {
       const video = videoRef.current;
-      if (video && video.currentTime > 0) {
-        sendProgressBeacon(id, video.currentTime, isFinite(video.duration) ? video.duration : null);
+      if (video && position(video) > 0) {
+        sendProgressBeacon(id, position(video), isFinite(video.duration) ? video.duration - timelineStart.current : null);
       }
     };
   }, [id]);
@@ -449,9 +555,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     const video = videoRef.current;
     // While casting, the Chromecast's status drives these.
     if (!video || (source && source.remote)) return;
-    const onTime = () => setTime(video.currentTime);
+    const onTime = () => setTime(position(video));
     const onDuration = () => {
-      if (isFinite(video.duration)) setDuration(video.duration);
+      if (isFinite(video.duration)) setDuration(video.duration - timelineStart.current);
     };
     const onPlay = () => {
       setPaused(false);
@@ -473,7 +579,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       if (source.play.method === 'direct' && !triedTranscode.current) {
         // The browser couldn't play the original file after all.
         triedTranscode.current = true;
-        startSession(video.currentTime || source.start, {
+        startSession(position(video) || source.start, {
           subtitle: subtitleRef.current || 'none',
         });
       } else if (source.play.method === 'direct') {
@@ -593,8 +699,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     setCastDialog(false);
     if (remote && remote.id === deviceId) return;
     const video = videoRef.current;
-    const position = remote ? remoteTime.current : video ? video.currentTime : 0;
-    castTo({ id: deviceId, name }, position, playOptions()).catch(() => undefined);
+    const at = remote ? remoteTime.current : video ? position(video) : 0;
+    castTo({ id: deviceId, name }, at, playOptions()).catch(() => undefined);
   };
 
   const playHere = () => {
@@ -631,7 +737,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       const suitable =
         !!current && (current.airPlay || (airPlayCompatible(current.play) && !hasTextSubtitles(current.play)));
       if (wireless && current && !current.remote && !suitable) {
-        startSession(video.currentTime || current.start, {
+        startSession(position(video) || current.start, {
           audio_stream: current.play.selected_audio === null ? undefined : current.play.selected_audio,
           subtitle: subtitleRef.current || 'none',
         });
@@ -736,14 +842,14 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       return;
     }
     const video = videoRef.current;
-    if (video) video.currentTime = target;
+    if (video) seekVideo(video, target);
   };
 
   // Repeated presses add up; the seek happens once the presses stop.
   const seekBy = (delta: number) => {
     const video = videoRef.current;
     if (!video) return;
-    const base = pendingSeekRef.current ?? (remote ? remoteTime.current : video.currentTime);
+    const base = pendingSeekRef.current ?? (remote ? remoteTime.current : position(video));
     const target = Math.max(0, Math.min(totalDuration > 0 ? totalDuration - 1 : Infinity, base + delta));
     pendingSeekRef.current = target;
     setPendingSeek(target);
@@ -763,7 +869,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   };
 
   // Back first hides the controls, then leaves.
-  const dialogOpen = audioDialog || subtitleDialog || onlineDialog || castDialog;
+  const dialogOpen = audioDialog || subtitleDialog || onlineDialog || castDialog || timingDialog;
 
   // The next episode, offered near the end and started when this one ends.
   const upNext = useUpNext({
@@ -882,7 +988,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       return;
     }
     const video = videoRef.current;
-    startSession(video ? video.currentTime : 0, { audio_stream: index, subtitle: subtitleRef.current || 'none' });
+    startSession(video ? position(video) : 0, { audio_stream: index, subtitle: subtitleRef.current || 'none' });
   };
 
   // The Chromecast shows the subtitles itself; the server switches them.
@@ -906,7 +1012,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     if (burnedIn || (track && track.format === 'image')) {
       // Burned-in subtitles need a new transcode.
       const video = videoRef.current;
-      startSession(video ? video.currentTime : source.start, {
+      startSession(video ? position(video) : source.start, {
         audio_stream: source.play.selected_audio === null ? undefined : source.play.selected_audio,
         subtitle: track ? track.id : 'none',
       });
@@ -922,6 +1028,14 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     if (!result.subtitles || !result.track_id) return;
     const track = result.subtitles.find((t) => t.id === result.track_id) || null;
     setTracks(result.subtitles);
+    // A new download replaces an earlier one with the same name.
+    const downloaded = result.track_id;
+    setTimings((current) => {
+      const next = { ...current, ...timingsOf(result.subtitles || []) };
+      delete next[downloaded];
+      return next;
+    });
+    autoSynced.current.delete(downloaded);
     if (track) {
       api.setPreferences({ subtitle_language: preferenceFor(track) }).catch(() => undefined);
       if (remote) {
@@ -931,7 +1045,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       if (airPlayingRef.current) {
         // It isn't in the playlist the Apple TV has.
         const video = videoRef.current;
-        startSession(video ? video.currentTime : source ? source.start : 0, {
+        startSession(video ? position(video) : source ? source.start : 0, {
           ...playOptions(),
           subtitle: track.id,
         });
@@ -940,6 +1054,69 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       subtitleRef.current = track.id;
       setSubtitleId(track.id);
     }
+  };
+
+  // ----- subtitle timing -----
+
+  const saveTiming = (trackId: string, timing: SubtitleTiming) => {
+    if (!source) return;
+    const sessionId = source.play.session_id;
+    window.clearTimeout(timingSaveTimer.current);
+    timingSaveTimer.current = window.setTimeout(() => {
+      api
+        .setSubtitleTiming(id, { session_id: sessionId, track: trackId, offset: timing.offset, speed: timing.speed })
+        .catch(() => undefined);
+    }, TIMING_SAVE_MS);
+  };
+
+  const setTiming = (timing: SubtitleTiming) => {
+    const trackId = subtitleRef.current;
+    if (!trackId) return;
+    setTimings((current) => ({ ...current, [trackId]: timing }));
+    timingRef.current = timing;
+    saveTiming(trackId, timing);
+  };
+
+  const shiftSubtitles = (delta: number) => {
+    const current = timingRef.current || { offset: 0, speed: 1, manual: true };
+    const offset = Math.round((current.offset + delta) * 1000) / 1000;
+    setSyncState({ busy: false, message: null });
+    setTiming({ ...current, offset, manual: true });
+  };
+
+  const resetSubtitleTiming = () => {
+    const current = timingRef.current;
+    setSyncState({ busy: false, message: null });
+    setTiming({ offset: 0, speed: 1, manual: true, sync: current ? current.sync : undefined });
+  };
+
+  const syncSubtitles = () => {
+    const trackId = subtitleRef.current;
+    if (!source || !trackId) return;
+    window.clearTimeout(timingSaveTimer.current);
+    setSyncState({ busy: true, message: 'Listening to the audio. This can take a minute.' });
+    api
+      .syncSubtitles(id, {
+        session_id: source.play.session_id,
+        track: trackId,
+        automatic: false,
+        audio_stream: source.play.selected_audio === null ? undefined : source.play.selected_audio,
+      })
+      .then((result) => {
+        const timing = result.timing;
+        if (timing) {
+          setTimings((current) => ({ ...current, [trackId]: timing }));
+          if (subtitleRef.current === trackId) timingRef.current = timing;
+        }
+        const message =
+          result.result === 'synced'
+            ? `Synced to the speech: ${describeTiming(timing).toLowerCase()}.`
+            : result.result === 'in_sync'
+              ? 'These subtitles already match the speech.'
+              : "These subtitles don't clearly match the speech, so the timing wasn't changed. They may be for another version of the video.";
+        setSyncState({ busy: false, message });
+      })
+      .catch((err) => setSyncState({ busy: false, message: (err as Error).message }));
   };
 
   const shownTime = pendingSeek ?? time;
@@ -971,9 +1148,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           <span>{notice}</span>
         </div>
       )}
-      {(activeCues.length > 0 || subtitleNotice) && !error && !remote && !airPlaying && (
+      {(activeCues.length > 0 || subtitleNotice || timingNotice) && !error && !remote && !airPlaying && (
         <div class="player-subs" aria-hidden="true">
-          {subtitleNotice && <div class="player-subs-notice">{subtitleNotice}</div>}
+          {(subtitleNotice || timingNotice) && <div class="player-subs-notice">{subtitleNotice || timingNotice}</div>}
           {activeCues.map((cue, i) => (
             <div key={i} class="player-cue">
               {cue.lines.map((line, j) => (
@@ -1124,7 +1301,27 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
             setSubtitleDialog(false);
             setOnlineDialog(true);
           }}
+          onTiming={
+            // A Chromecast or an Apple TV gets the timing with the video.
+            remote || airPlaying
+              ? undefined
+              : () => {
+                  setSubtitleDialog(false);
+                  setSyncState({ busy: false, message: null });
+                  setTimingDialog(true);
+                }
+          }
           onClose={() => setSubtitleDialog(false)}
+        />
+      )}
+      {timingDialog && source && subtitleId && (
+        <SubtitleTimingDialog
+          timing={timings[subtitleId] || null}
+          sync={syncState}
+          onShift={shiftSubtitles}
+          onSync={syncSubtitles}
+          onReset={resetSubtitleTiming}
+          onClose={() => setTimingDialog(false)}
         />
       )}
       {castDialog && (
@@ -1151,6 +1348,15 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   );
 }
 
+/** Stored timings of the tracks that have one, by track id. */
+function timingsOf(tracks: SubtitleTrack[]): Record<string, SubtitleTiming> {
+  const timings: Record<string, SubtitleTiming> = {};
+  for (const track of tracks) {
+    if (track.timing) timings[track.id] = track.timing;
+  }
+  return timings;
+}
+
 /** The file's subtitle tracks, and a way to find more online. */
 function SubtitlePicker({
   tracks,
@@ -1158,6 +1364,7 @@ function SubtitlePicker({
   online,
   onChoose,
   onSearchOnline,
+  onTiming,
   onClose,
 }: {
   tracks: SubtitleTrack[];
@@ -1165,9 +1372,12 @@ function SubtitlePicker({
   online: boolean;
   onChoose: (track: SubtitleTrack | null) => void;
   onSearchOnline: () => void;
+  /** Opens the timing of the shown text track; not offered while casting or AirPlaying. */
+  onTiming?: () => void;
   onClose: () => void;
 }) {
   const none = tracks.length === 0;
+  const shown = tracks.find((t) => t.id === selected);
   return (
     <Dialog title="Subtitles" onClose={onClose}>
       {none && <p class="muted subtitle-picker-note">This video has no subtitles.</p>}
@@ -1191,6 +1401,11 @@ function SubtitlePicker({
             {subtitleLabel(track)}
           </button>
         ))}
+        {onTiming && shown && shown.format === 'text' && (
+          <button class="option focusable option-action" onClick={onTiming}>
+            Timing…
+          </button>
+        )}
         {online && (
           <button class="option focusable option-action" data-autofocus={none ? '' : undefined} onClick={onSearchOnline}>
             Search online…
@@ -1210,6 +1425,56 @@ function SubtitlePicker({
           </Button>
         </div>
       )}
+    </Dialog>
+  );
+}
+
+/** Moving the subtitles earlier or later, or syncing them to the speech,
+    while they keep showing over the video. */
+function SubtitleTimingDialog({
+  timing,
+  sync,
+  onShift,
+  onSync,
+  onReset,
+  onClose,
+}: {
+  timing: SubtitleTiming | null;
+  sync: { busy: boolean; message: string | null };
+  onShift: (delta: number) => void;
+  onSync: () => void;
+  onReset: () => void;
+  onClose: () => void;
+}) {
+  const steps = [-TIMING_BIG_STEP, -TIMING_STEP, TIMING_STEP, TIMING_BIG_STEP];
+  return (
+    <Dialog title="Subtitle timing" onClose={onClose} clear>
+      <p class="timing-status">{describeTiming(timing)}</p>
+      <div class="timing-steps" data-nav-group="subtitle-timing">
+        {steps.map((delta) => (
+          <button
+            key={delta}
+            class="btn focusable timing-step"
+            data-autofocus={delta === TIMING_STEP ? '' : undefined}
+            aria-label={`${Math.abs(delta)} seconds ${delta > 0 ? 'later' : 'earlier'}`}
+            onClick={() => onShift(delta)}
+          >
+            {delta > 0 ? '+' : '−'}
+            {Math.abs(delta)} s
+          </button>
+        ))}
+      </div>
+      <p class="muted timing-hint">− shows them earlier, + later.</p>
+      {sync.message && <p class="timing-message">{sync.message}</p>}
+      <div class="dialog-actions" data-nav-group="subtitle-timing-actions">
+        <Button onClick={onSync} disabled={sync.busy}>
+          {sync.busy ? 'Syncing…' : 'Sync with the speech'}
+        </Button>
+        {!isUnchanged(timing) && <Button onClick={onReset}>As in the file</Button>}
+        <Button primary onClick={onClose}>
+          Done
+        </Button>
+      </div>
     </Dialog>
   );
 }

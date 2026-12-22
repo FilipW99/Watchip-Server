@@ -111,6 +111,24 @@ export interface SubtitleTrack {
   hearing_impaired: boolean;
   external: boolean;
   url?: string;
+  /** How the cues are moved to match the video, when they are. */
+  timing?: SubtitleTiming;
+}
+
+/** A cue written for time t is shown at speed * t + offset seconds. */
+export interface SubtitleTiming {
+  offset: number;
+  speed: number;
+  /** Set in the player rather than found by syncing to the speech. */
+  manual: boolean;
+  /** What syncing to the speech found, once it has run. */
+  sync?: 'synced' | 'in_sync' | 'unsure';
+}
+
+export interface SubtitleSync {
+  /** The track's timing now; null when it is as in the file. */
+  timing: SubtitleTiming | null;
+  result: 'synced' | 'in_sync' | 'unsure' | 'skipped';
 }
 
 export interface MediaFile {
@@ -557,6 +575,12 @@ export const api = {
     ),
   downloadSubtitle: (id: number, body: { candidate: SubtitleCandidate; file_id?: number; session_id?: string }) =>
     request<SubtitleDownload>('POST', `/api/items/${id}/subtitles/online`, body),
+  syncSubtitles: (
+    id: number,
+    body: { session_id: string; track: string; automatic: boolean; audio_stream?: number },
+  ) => request<SubtitleSync>('POST', `/api/items/${id}/subtitles/sync`, body),
+  setSubtitleTiming: (id: number, body: { session_id: string; track: string; offset: number; speed?: number }) =>
+    request<SubtitleTiming>('PUT', `/api/items/${id}/subtitles/timing`, body),
 
   castDevices: () => request<CastDevices>('GET', '/api/cast/devices'),
   castStatus: (deviceId: string) =>

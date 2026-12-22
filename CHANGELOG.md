@@ -8,6 +8,19 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Subtitles are synced to the speech. The first time a subtitle file is
+  shown (downloaded, or next to the video), Watchip finds where people
+  speak in the video and moves the subtitles to match: a constant delay,
+  and subtitles made for another frame rate (25 against 23.976 or 24 fps)
+  that drift further off as the film goes on. Subtitles that already match
+  are left alone, and so are ones that don't clearly match (made for
+  another cut). For a long video it reads ten two-minute stretches, once,
+  and one video at a time. In the player, *Subtitles → Timing…* moves
+  subtitles earlier or later by hand (0.1 s and 1 s steps, also with the
+  remote) while they keep showing, or syncs any track, embedded ones too.
+  Timings are saved per file for everyone, and Chromecasts get the moved
+  subtitles. Turn automatic syncing off with `sync_automatically = false`
+  under `[subtitles]`.
 - Direct stream for more files: video from MPEG-TS recordings and AVI
   files is copied into the stream too, and HEVC video is copied for
   clients that play HEVC (Safari, TVs, and browsers whose Media Source
@@ -18,8 +31,21 @@ follow [Semantic Versioning](https://semver.org/).
   `[transcode]`. AVI video with B-frames is still encoded, since AVI stores
   no presentation times.
 
+### Changed
+
+- Building Watchip needs Rust 1.95 or newer (was 1.94).
+
 ### Fixed
 
+- Online subtitles made for another episode or film are left out. A
+  subtitle that someone on OpenSubtitles tied to the wrong file came first
+  in the list, and was downloaded automatically: House of Cards S01E01 got
+  episode 4's subtitles, which no timing could fix. When subtitles don't
+  match the speech at all, the player now says so.
+- In Chrome, files whose timestamps don't start at zero (recordings and
+  files cut from a broadcast, for example) showed subtitles early by that
+  much when played directly, and resumed and saved positions that much
+  off.
 - Direct stream of files whose timestamps don't start at zero (cut from a
   broadcast or a stream): the stream counted from zero instead of the
   file's start time, so subtitles could be off by that much, and after a
