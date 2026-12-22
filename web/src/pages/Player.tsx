@@ -76,6 +76,8 @@ const CAST_POLL_MS = 1000;
 const TIMING_STEP = 0.1;
 const TIMING_BIG_STEP = 1;
 const TIMING_SAVE_MS = 800;
+/** How long direct play waits for the first frame before starting anyway. */
+const FIRST_FRAME_WAIT_MS = 3000;
 
 interface Source {
   play: PlayResponse;
@@ -267,6 +269,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     let cancelled = false;
     let hls: Hls | null = null;
     let recoveries = 0;
+    let firstFrameTimer: number | undefined;
     timelineStart.current = 0;
 
     const begin = () => {
@@ -285,12 +288,25 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
     if (source.play.method === 'direct') {
       video.src = url;
-      const onMeta = () => {
+      // Chrome plays a file on its own timestamps, and only says where they
+      // start once the first frame is in (currentTime is still 0 before):
+      // find that out before seeking to where to resume.
+      let started = false;
+      const onFirstFrame = () => {
+        if (started || cancelled) return;
+        started = true;
+        window.clearTimeout(firstFrameTimer);
         timelineStart.current = video.currentTime > 0.05 ? video.currentTime : 0;
+        if (isFinite(video.duration)) setDuration(video.duration - timelineStart.current);
         if (source.start > 0) seekVideo(video, source.start);
         begin();
       };
+      // Some browsers load no frame before playing (iOS ignores preload).
+      const onMeta = () => {
+        if (!cancelled) firstFrameTimer = window.setTimeout(onFirstFrame, FIRST_FRAME_WAIT_MS);
+      };
       video.addEventListener('loadedmetadata', onMeta, { once: true });
+      video.addEventListener('loadeddata', onFirstFrame, { once: true });
     } else if (usesNativeHls()) {
       // Safari and TVs with built-in HLS.
       video.src = url;
@@ -345,6 +361,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
     return () => {
       cancelled = true;
+      window.clearTimeout(firstFrameTimer);
       if (hls) hls.destroy();
       hlsRef.current = null;
       video.removeAttribute('src');

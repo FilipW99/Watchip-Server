@@ -44,7 +44,8 @@ follow [Semantic Versioning](https://semver.org/).
   match the speech at all, the player now says so.
 - In Chrome, files whose timestamps don't start at zero (recordings and
   files cut from a broadcast, for example) showed subtitles early by that
-  much when played directly, and saved a wrong position.
+  much when played directly, and resumed and saved positions that much
+  off.
 - Direct stream of files whose timestamps don't start at zero (cut from a
   broadcast or a stream): the stream counted from zero instead of the
   file's start time, so subtitles could be off by that much, and after a
