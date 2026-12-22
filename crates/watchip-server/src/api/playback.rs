@@ -731,7 +731,8 @@ async fn subtitle_playlist(state: &AppState, id: &str, track_id: &str) -> ApiRes
         .find(|t| t.id == track_id && t.format == SubtitleFormat::Text)
         .ok_or(ApiError::NotFound)?;
     // Read now: the timing can change while the video plays.
-    let timing = subtitle_timing::moving(state, session.file_id, &track, &session.file_path).await?;
+    let timing =
+        subtitle_timing::moving(state, session.file_id, &track, &session.file_path).await?;
     let mut vtt = format!("{track_id}.vtt?hls=1");
     if let Some(timing) = timing {
         vtt.push_str(&format!("&offset={}&speed={}", timing.offset, timing.speed));

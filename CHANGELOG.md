@@ -31,9 +31,27 @@ follow [Semantic Versioning](https://semver.org/).
   `[transcode]`. AVI video with B-frames is still encoded, since AVI stores
   no presentation times.
 
+- Casting from Chrome on HTTPS pages: when Watchip runs where it can't see
+  your Chromecasts (a hosted server), Chrome finds the ones on your own
+  network and casts itself, with Google's Cast SDK (loaded from Google in
+  Chrome on HTTPS pages only). The cast button also offers Chrome's
+  Chromecasts next to the ones Watchip finds. Casting from Chrome saves the
+  watch progress while the page stays open, and Chrome rejoins the cast
+  after a reload.
+- AirPlay shows subtitles on the Apple TV: text subtitles go into the HLS
+  playlist as WebVTT renditions, with their synced timing, and the one
+  chosen in the player is shown. A video with text subtitles is streamed
+  as HLS while AirPlaying (its video is copied when it's H.264).
+
 ### Changed
 
 - Building Watchip needs Rust 1.95 or newer (was 1.94).
+- Settings → Casting no longer suggests host networking for Docker when
+  Watchip is opened over HTTPS at a public address, where it can't help,
+  and otherwise says that it opens port 8460 without TLS to every network
+  the machine is on.
+- Moving a cast to another device from the player stops it on the device
+  it played on.
 
 ### Fixed
 
@@ -50,6 +68,13 @@ follow [Semantic Versioning](https://semver.org/).
   broadcast or a stream): the stream counted from zero instead of the
   file's start time, so subtitles could be off by that much, and after a
   seek the converted audio started that much late, so playback stalled.
+- The HLS playlist of a copied video gave the file's average bitrate as
+  its bandwidth, and Apple's players logged "Segment exceeds specified
+  bandwidth for variant" (-12318) on busier stretches. It now gives the
+  busiest segment's bitrate, read from the file's index.
+- Casting to a Chromecast again right after stopping it there could fail
+  with "nothing is playing on the device", when the device answered the
+  launch at once.
 
 ## [0.3.0] - 2026-12-22
 

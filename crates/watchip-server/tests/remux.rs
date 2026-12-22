@@ -876,3 +876,144 @@ async fn copies_hevc_mpeg_ts_and_avi() {
         );
     }
 }
+
+/// What an Apple TV gets over AirPlay: HLS with the text subtitles listed
+/// as WebVTT renditions, mapped onto the segments' timestamps and moved by
+/// the track's timing.
+#[tokio::test]
+async fn lists_subtitles_for_airplay() {
+    if !have_ffmpeg() {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    }
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let dir = media.path().join("Subbed (2020)");
+    std::fs::create_dir_all(&dir).unwrap();
+    make_video(&dir.join("Subbed (2020).mkv"), "aac", &[]);
+    std::fs::write(
+        dir.join("Subbed (2020).en.srt"),
+        "1\n00:00:02,000 --> 00:00:04,000\nHello there\n\n2\n00:00:30,000 --> 00:00:32,500\nStill here\n",
+    )
+    .unwrap();
+
+    let server = Server::start(data.path(), media.path()).await;
+    let base = server.base.clone();
+    let id = server.item("Subbed");
+    // Safari while AirPlaying a video with text subtitles: HLS only.
+    let airplay = json!({
+        "containers": [],
+        "video_codecs": ["h264"],
+        "audio_codecs": ["aac"],
+        "hls_video_codecs": ["h264"],
+        "hls_audio_codecs": ["aac"],
+    });
+    let play = server
+        .play(id, &airplay, json!({"hls_subtitles": true}))
+        .await;
+    assert_eq!(play["method"], "hls", "{play}");
+    assert_eq!(play["copy_video"], true, "{play}");
+    let track = play["subtitles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["format"] == "text")
+        .unwrap_or_else(|| panic!("no text track: {play}"))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let session = play["session_id"].as_str().unwrap().to_string();
+    let master = server
+        .get(&format!("{base}{}", play["url"].as_str().unwrap()))
+        .await
+        .text()
+        .await
+        .unwrap();
+    let media_line = master
+        .lines()
+        .find(|l| l.starts_with("#EXT-X-MEDIA:TYPE=SUBTITLES"))
+        .unwrap_or_else(|| panic!("no subtitle rendition: {master}"));
+    assert!(media_line.contains("LANGUAGE=\"en\""), "{media_line}");
+    assert!(
+        media_line.contains(&format!("URI=\"../subtitles/{track}.m3u8\"")),
+        "{media_line}"
+    );
+    assert!(master.contains("SUBTITLES=\"subs\""), "{master}");
+
+    let rendition = format!("{base}/api/play/{session}/subtitles/{track}.m3u8");
+    let playlist = server.get(&rendition).await.text().await.unwrap();
+    assert!(playlist.contains("#EXT-X-ENDLIST"), "{playlist}");
+    let segment = playlist
+        .lines()
+        .find(|l| l.starts_with(&track))
+        .unwrap_or_else(|| panic!("{playlist}"))
+        .to_string();
+    assert_eq!(segment, format!("{track}.vtt?hls=1"));
+    let vtt = server
+        .get(&format!("{base}/api/play/{session}/subtitles/{segment}"))
+        .await
+        .text()
+        .await
+        .unwrap();
+    // Copied MPEG-TS segments start 10 s (the copy offset) plus ffmpeg's
+    // 1.4 s muxing delay in, counted from the file's start time (a few
+    // milliseconds early here, for the AAC encoder's priming).
+    let map = |vtt: &str| -> i64 {
+        let line = vtt.lines().nth(1).unwrap_or_default();
+        let rest = line
+            .strip_prefix("X-TIMESTAMP-MAP=MPEGTS:")
+            .unwrap_or_else(|| panic!("{vtt}"));
+        assert!(rest.ends_with(",LOCAL:00:00:00.000"), "{vtt}");
+        rest.split(',').next().unwrap().parse().unwrap()
+    };
+    let start = map(&vtt);
+    assert!((1_017_000..=1_026_000).contains(&start), "{vtt}");
+    assert!(vtt.contains("00:02.000 --> 00:04.000"), "{vtt}");
+
+    // A timing set in the player reaches the rendition.
+    let response = server
+        .http
+        .put(format!("{base}/api/items/{id}/subtitles/timing"))
+        .bearer_auth(&server.token)
+        .json(&json!({"session_id": session, "track": track, "offset": 1.5}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 200);
+    let playlist = server.get(&rendition).await.text().await.unwrap();
+    let segment = playlist
+        .lines()
+        .find(|l| l.starts_with(&track))
+        .unwrap()
+        .to_string();
+    assert_eq!(segment, format!("{track}.vtt?hls=1&offset=1.5&speed=1"));
+    let vtt = server
+        .get(&format!("{base}/api/play/{session}/subtitles/{segment}"))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(map(&vtt), start);
+    assert!(vtt.contains("00:00:03.500 --> 00:00:05.500"), "{vtt}");
+
+    // Other players get no renditions.
+    let browser = json!({"containers": [], "video_codecs": ["h264"], "audio_codecs": ["aac"], "hls_video_codecs": ["h264"], "hls_audio_codecs": ["aac"]});
+    let plain = server.play(id, &browser, json!({})).await;
+    let master = server
+        .get(&format!("{base}{}", plain["url"].as_str().unwrap()))
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(!master.contains("EXT-X-MEDIA"), "{master}");
+    let missing = server
+        .http
+        .get(format!(
+            "{base}/api/play/{}/subtitles/{track}.m3u8",
+            plain["session_id"].as_str().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+}

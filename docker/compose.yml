@@ -10,7 +10,11 @@ services:
       - "8460:8460"
     # To cast to Chromecasts, Watchip has to see them on your network: use
     # host networking (and remove "ports"), or add them by address under
-    # Settings → Casting.
+    # Settings → Casting. Only when this machine is on the same home network
+    # as the Chromecasts: host networking opens port 8460 (plain http) to
+    # every network the machine is on (set WATCHIP_BIND=127.0.0.1:8460 behind
+    # a reverse proxy). On a server out on the internet, keep it off and cast
+    # from Chrome over HTTPS instead.
     # network_mode: host
     volumes:
       - watchip-data:/data

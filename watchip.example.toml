@@ -100,7 +100,9 @@ sync_automatically = true
 # Cast to Chromecasts and Google TVs: Watchip looks for them on its network
 # (mDNS) and controls them itself. Ones it can't find, such as when it runs
 # in Docker without host networking, can be added by address under
-# Settings. Set to false to turn Chromecast support off.
+# Settings. On HTTPS pages, Chrome also casts to the Chromecasts on the
+# viewer's own network itself. Set to false to turn Chromecast support off
+# (Chrome's casting too).
 enabled = true
 # The address Chromecasts load videos from. By default the address the
 # browser opened Watchip at, or Watchip's own network address when that is
