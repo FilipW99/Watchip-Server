@@ -18,6 +18,21 @@ follow [Semantic Versioning](https://semver.org/).
 - VobSub subtitle files (`.idx` with its `.sub`): every language in the
   index is its own track, burned into the video while transcoding, like
   DVD subtitles inside a file.
+- Library folders are watched for changes: new, changed, renamed and
+  deleted videos show up a few seconds after they've finished copying, and
+  only the changed folders are scanned. Folders on network shares (NFS,
+  SMB, rclone and similar mounts) and folders shared into Docker Desktop or
+  WSL don't report changes made by other computers, so Watchip checks those
+  for changes every minute instead, by comparing folder modification times.
+  Settings shows how each library folder is watched. New `[scanner]`
+  settings: `watch`, `poll_seconds`, `poll_all` and `settle_seconds`.
+
+### Changed
+
+- The full rescan of every library now runs every 12 hours instead of every
+  hour (`interval_minutes`), as a safety net for what watching can't see.
+  Libraries are still scanned when Watchip starts, also with
+  `interval_minutes = 0` while watching is on.
 
 ## [0.2.0] - 2026-12-22
 

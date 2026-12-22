@@ -11,6 +11,7 @@ use crate::auth::{AdminUser, AuthUser};
 use crate::db::items::{self, SortOrder};
 use crate::db::libraries::{self, Library, LibraryKind};
 use crate::error::{ApiError, ApiResult};
+use crate::library::watch::FolderWatch;
 use crate::library::{self, ScanOptions, TaskStatus};
 use crate::state::AppState;
 
@@ -20,11 +21,18 @@ pub struct LibraryView {
     library: Library,
     /// The running scan, if any.
     task: Option<TaskStatus>,
+    /// How each folder is watched for changes.
+    watch: Vec<FolderWatch>,
 }
 
 fn view(state: &AppState, library: Library) -> LibraryView {
     let task = state.tasks.status(library.id);
-    LibraryView { library, task }
+    let watch = state.watch.status(&library.paths);
+    LibraryView {
+        library,
+        task,
+        watch,
+    }
 }
 
 pub async fn list(
@@ -103,6 +111,7 @@ pub async fn create(
     let paths = clean_paths(&body.paths)?;
     let library = libraries::create(&state.db, &name, body.kind, &paths).await?;
     library::start_scan(&state, library.id, ScanOptions::default());
+    state.watch.libraries_changed();
     Ok(Json(view(&state, library)))
 }
 
@@ -124,6 +133,7 @@ pub async fn update(
     let library = libraries::update(&state.db, id, name.as_deref(), paths.as_deref()).await?;
     if paths.is_some() {
         library::start_scan(&state, id, ScanOptions::default());
+        state.watch.libraries_changed();
     }
     Ok(Json(view(&state, library)))
 }
@@ -136,6 +146,7 @@ pub async fn delete(
     if !libraries::delete(&state.db, id).await? {
         return Err(ApiError::NotFound);
     }
+    state.watch.libraries_changed();
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -158,6 +169,7 @@ pub async fn scan(
         id,
         ScanOptions {
             refresh_metadata: request.refresh_metadata,
+            paths: None,
         },
     );
     if !started {
