@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::{Body, Bytes};
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use crate::playback::hls::{
 use crate::playback::keyframes;
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
-use crate::subtitles::convert::{ConvertJob, TextFormat};
+use crate::subtitles::convert::{ConvertJob, Prepared, TextFormat};
 use crate::subtitles::online::Sources;
 use crate::subtitles::{self, SubtitleFormat, SubtitleTrack, TrackSource};
 
@@ -517,11 +517,21 @@ pub async fn segment(
         .into_response())
 }
 
+#[derive(Deserialize)]
+pub struct SubtitleQuery {
+    /// Where the viewer is, in seconds; an embedded track is read from
+    /// there first.
+    at: Option<f64>,
+}
+
 /// A text subtitle track as WebVTT, or as ASS for an ASS/SSA track,
-/// converted (and cached) on first use.
+/// converted (and cached) on first use. While an embedded track is still
+/// being read, the answer is 202 Accepted with what has been found so far;
+/// ask again for more.
 pub async fn subtitle(
     State(state): State<AppState>,
     Path((id, track)): Path<(String, String)>,
+    Query(query): Query<SubtitleQuery>,
 ) -> ApiResult<Response> {
     let (track_id, format) = track
         .rsplit_once('.')
@@ -542,19 +552,22 @@ pub async fn subtitle(
     let siblings = tracks
         .iter()
         .filter(|t| t.format == SubtitleFormat::Text)
-        .filter_map(|t| match t.source {
-            TrackSource::Embedded(index) => Some((index, TextFormat::for_codec(&t.codec))),
-            TrackSource::External { .. } => None,
-        })
+        .filter(|t| matches!(t.source, TrackSource::Embedded(_)))
+        .cloned()
         .collect();
-    let path = state
+    let prepared = state
         .subtitles
         .text(ConvertJob {
             ffmpeg: ffmpeg.ffmpeg.clone(),
+            ffprobe: ffmpeg.ffprobe.clone(),
             video: session.file_path.clone(),
             track: track.clone(),
             format,
             siblings,
+            at: query.at.filter(|at| at.is_finite() && *at >= 0.0),
+            // The web client sends where the viewer is and asks again for
+            // the rest; other players (a Chromecast) load the track once.
+            partial: query.at.is_some(),
         })
         .await
         .map_err(|err| {
@@ -562,19 +575,30 @@ pub async fn subtitle(
             ApiError::Unavailable("these subtitles couldn't be converted".into())
         })?;
     session.touch();
-    let body = tokio::fs::read(&path).await?;
-    Ok((
-        [
+    let content_type = HeaderValue::from_static(format.content_type());
+    Ok(match prepared {
+        Prepared::Ready(path) => {
+            let body = tokio::fs::read(&path).await?;
             (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static(format.content_type()),
-            ),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=3600"),
-            ),
-        ],
-        body,
-    )
-        .into_response())
+                [
+                    (header::CONTENT_TYPE, content_type),
+                    (
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("private, max-age=3600"),
+                    ),
+                ],
+                body,
+            )
+                .into_response()
+        }
+        Prepared::Partial(text) => (
+            StatusCode::ACCEPTED,
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+            text,
+        )
+            .into_response(),
+    })
 }

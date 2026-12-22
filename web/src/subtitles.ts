@@ -133,6 +133,63 @@ export class CueIndex<T extends Timed = Cue> {
   }
 }
 
+/** Attempts at fetching a track before giving up. */
+const FETCH_ATTEMPTS = 3;
+/** Waits between fetches while the server is still reading a track (it
+ * holds each request a few seconds for news itself). */
+const PARTIAL_POLL_MS = [500, 1000, 2000, 3000];
+
+/**
+ * Fetches a subtitle track. While the server is still reading it out of
+ * the video (202 Accepted), `onText` gets the cues found so far and the
+ * track is fetched again until it's complete. `at` is where the viewer is,
+ * in seconds: the server reads from there first. Returns a function that
+ * stops fetching.
+ */
+export function loadSubtitleText(
+  url: string,
+  at: number,
+  onText: (text: string, complete: boolean) => void,
+  onError: () => void,
+): () => void {
+  let cancelled = false;
+  let timer: number | undefined;
+  let failures = 0;
+  let polls = 0;
+  const target = `${url}${url.indexOf('?') === -1 ? '?' : '&'}at=${Math.max(0, Math.floor(at))}`;
+  const load = () => {
+    fetch(target)
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const partial = response.status === 202;
+        return response.text().then((text) => ({ text, partial }));
+      })
+      .then(({ text, partial }) => {
+        if (cancelled) return;
+        failures = 0;
+        onText(text, !partial);
+        if (partial) {
+          timer = window.setTimeout(load, PARTIAL_POLL_MS[Math.min(polls, PARTIAL_POLL_MS.length - 1)]);
+          polls++;
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        failures++;
+        if (failures < FETCH_ATTEMPTS) {
+          timer = window.setTimeout(load, 2000 * failures);
+          return;
+        }
+        onError();
+      });
+  };
+  load();
+  return () => {
+    cancelled = true;
+    window.clearTimeout(timer);
+  };
+}
+
 const CODEC_LABELS: Record<string, string> = {
   subrip: 'SRT',
   ass: 'ASS',

@@ -47,11 +47,13 @@ still missing (see [Roadmap](#roadmap)).
   converted to UTF-8. ASS/SSA keep their styling: colours, outlines,
   shadows and boxes, positions, rotation, fades, moves and karaoke. Their
   fonts are used when the device has them (fonts embedded in the file
-  aren't), and vector drawings are left out. Image subtitles (Blu-ray PGS,
-  DVD and DVB, and VobSub `.idx`/`.sub` files) are burned into the video
-  while transcoding. Watchip remembers the subtitle language each user last
-  picked and turns it on by itself, except when the audio is already in
-  that language; forced subtitles are always shown.
+  aren't), and vector drawings are left out. Subtitles inside MKV files are
+  read through the file's index, so they show up within seconds even in a
+  75 GB remux. Image subtitles (Blu-ray PGS, DVD and DVB, and VobSub
+  `.idx`/`.sub` files) are burned into the video while transcoding.
+  Watchip remembers the subtitle language each user last picked and turns
+  it on by itself, except when the audio is already in that language;
+  forced subtitles are always shown.
 - **Subtitles from the internet**: search OpenSubtitles.com and SubDL from
   the player (results made for your exact file come first), or have Watchip
   download missing subtitles in your languages by itself after every scan.
@@ -334,8 +336,9 @@ crates/watchip-server/      The server (binary: watchip)
   src/media/                Finding ffmpeg, ffprobe; NVIDIA (CUDA) support
   src/metadata/             TMDB client and image cache
   src/playback/             Direct play vs. transcode decision, HLS transcoder
-  src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS,
-                            VobSub, online search and automatic downloads
+  src/subtitles/            Finding subtitle tracks, reading them out of MKV
+                            files, WebVTT conversion, PGS, VobSub, online
+                            search and automatic downloads
   src/update/               Update checks, signature checks, self-install
   tests/                    End-to-end API, transcoding and subtitle tests
 web/                        Web client (Preact + TypeScript + Vite)
@@ -395,14 +398,21 @@ web/                        Web client (Preact + TypeScript + Vite)
 
 4. Subtitles: the response lists every subtitle track and which one to
    show. Text tracks come from `/api/play/{session}/subtitles/{id}.vtt`,
-   converted by ffmpeg the first time and cached under
-   `<data dir>/cache/subtitles` (an embedded track means reading the whole
-   video file once, so all its text tracks are converted together). ASS and
-   SSA tracks come unchanged from `{id}.ass` instead (fonts embedded in the
-   file are left out), and `web/src/components/AssSubtitles.tsx` lays them
-   out the way libass does, as HTML over the video. The client draws the
-   cues itself, so they look the same everywhere. Choosing an image track
-   starts a transcode with the subtitles laid over the video.
+   converted the first time and cached under `<data dir>/cache/subtitles`.
+   Embedded tracks of an MKV file are read through its index (the Cues,
+   which mkvmerge and ffmpeg fill with every subtitle block), so only the
+   subtitles are read, starting where the viewer is. Other files, and MKV
+   files without such an index, go through ffmpeg, which has to read the
+   whole file: it starts where the viewer is too, and the request answers
+   `202 Accepted` with the cues found so far until it's done, so the client
+   asks again (`?at=<seconds>` says where the viewer is; a request without
+   it, such as a Chromecast's, waits for the whole track). All text tracks
+   of a file are read together. ASS and SSA tracks come unchanged from
+   `{id}.ass` instead (fonts embedded in the file are left out), and
+   `web/src/components/AssSubtitles.tsx` lays them out the way libass does,
+   as HTML over the video. The client draws the cues itself, so they look
+   the same everywhere. Choosing an image track starts a transcode with the
+   subtitles laid over the video.
 
 Stream URLs contain a random session id rather than the user's token, so
 `<video>` elements and native HLS players (Safari, TVs) can load them.
