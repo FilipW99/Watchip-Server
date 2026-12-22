@@ -26,6 +26,8 @@ pub struct AppInner {
     pub config: Config,
     pub paths: Paths,
     pub db: SqlitePool,
+    /// Identifies this server to apps across restarts and address changes.
+    pub server_id: String,
     pub http: reqwest::Client,
     pub ffmpeg: Option<FfmpegInfo>,
     pub tasks: LibraryTasks,
@@ -53,6 +55,7 @@ impl AppState {
         config: Config,
         paths: Paths,
         db: SqlitePool,
+        server_id: String,
         ffmpeg: Option<FfmpegInfo>,
     ) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
@@ -67,6 +70,7 @@ impl AppState {
             config,
             paths,
             db,
+            server_id,
             http,
             ffmpeg,
             tasks: LibraryTasks::default(),

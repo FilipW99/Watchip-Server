@@ -165,7 +165,13 @@ async fn full_flow() {
     };
 
     // First run: setup is required and creates an admin.
-    assert_eq!(client.get("/api/server").await["setup_required"], true);
+    let info = client.get("/api/server").await;
+    assert_eq!(info["setup_required"], true);
+    // What apps check an address with (docs/connecting.md).
+    assert_eq!(info["product"], "watchip");
+    assert_eq!(info["api_version"], 1);
+    assert_eq!(info["version"], watchip_server::VERSION);
+    assert_eq!(info["id"].as_str().map(str::len), Some(36), "{info}");
     let (status, _) = client
         .call(reqwest::Method::GET, "/api/libraries", None)
         .await;

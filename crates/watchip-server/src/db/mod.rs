@@ -86,6 +86,39 @@ pub mod settings {
     pub const UPDATE_LAST: &str = "update_last";
     /// JSON list of `cast::ManualDevice`: Chromecasts added by address.
     pub const CAST_DEVICES: &str = "cast_devices";
+    /// A UUID made on first start; see `server_id`.
+    pub const SERVER_ID: &str = "server_id";
+
+    /// The server's id, made the first time it starts: apps use it to tell
+    /// servers apart and to recognise one at a new address.
+    pub async fn server_id(pool: &SqlitePool) -> sqlx::Result<String> {
+        if let Some(id) = get(pool, SERVER_ID).await? {
+            return Ok(id);
+        }
+        sqlx::query("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING")
+            .bind(SERVER_ID)
+            .bind(new_uuid())
+            .execute(pool)
+            .await?;
+        Ok(get(pool, SERVER_ID).await?.unwrap_or_default())
+    }
+
+    /// A random (version 4) UUID.
+    fn new_uuid() -> String {
+        let mut bytes = [0u8; 16];
+        rand::fill(&mut bytes[..]);
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        let hex = hex::encode(bytes);
+        format!(
+            "{}-{}-{}-{}-{}",
+            &hex[0..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..32]
+        )
+    }
 
     pub async fn get(pool: &SqlitePool, key: &str) -> sqlx::Result<Option<String>> {
         sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")
@@ -114,5 +147,27 @@ pub mod settings {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn server_id_is_made_once_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("watchip.db");
+        let db = connect(&path).await.unwrap();
+        let id = settings::server_id(&db).await.unwrap();
+        assert_eq!(id.len(), 36, "{id}");
+        assert_eq!(id.matches('-').count(), 4, "{id}");
+        assert_eq!(&id[14..15], "4", "version 4: {id}");
+        assert_eq!(settings::server_id(&db).await.unwrap(), id);
+        db.close().await;
+        let db = connect(&path).await.unwrap();
+        assert_eq!(settings::server_id(&db).await.unwrap(), id);
+        let other = connect_in_memory().await.unwrap();
+        assert_ne!(settings::server_id(&other).await.unwrap(), id);
     }
 }

@@ -158,7 +158,11 @@ made from source, including `docker build`, have no keys: paste a free
 SubDL key there, or set `WATCHIP_SUBDL_API_KEY`.
 
 To reach Watchip from a TV or phone, use your computer's address on the
-local network, e.g. `http://192.168.1.20:8460`.
+local network, e.g. `http://192.168.1.20:8460`. Watchip also announces
+itself on the local network (DNS-SD, service `_watchip._tcp`) so apps can
+list it without an address; `advertise = false` under `[server]` turns that
+off. [docs/connecting.md](docs/connecting.md) describes how apps find and
+check a server.
 
 ### How new files are found
 
@@ -350,6 +354,7 @@ crates/watchip-server/      The server (binary: watchip)
                             speech
   src/update/               Update checks, signature checks, self-install
   tests/                    End-to-end API, transcoding and subtitle tests
+docs/connecting.md          How apps find and connect to a server
 web/                        Web client (Preact + TypeScript + Vite)
   src/nav.ts                Arrow-key (spatial) navigation for TV remotes
   src/pages/                Screens

@@ -34,6 +34,9 @@ pub struct ServerConfig {
     pub web_dir: Option<PathBuf>,
     /// Friendly name shown to clients.
     pub name: String,
+    /// Announce the server on the local network (DNS-SD `_watchip._tcp`),
+    /// so apps list it without typing an address.
+    pub advertise: bool,
 }
 
 impl Default for ServerConfig {
@@ -43,6 +46,7 @@ impl Default for ServerConfig {
             data_dir: None,
             web_dir: None,
             name: "Watchip".to_string(),
+            advertise: true,
         }
     }
 }

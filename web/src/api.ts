@@ -11,8 +11,14 @@ export interface User {
 }
 
 export interface ServerInfo {
+  /** "watchip"; missing on servers older than 0.4.0. */
+  product?: string;
+  /** Stays the same across restarts and address changes. */
+  id?: string;
   name: string;
   version: string;
+  /** Raised for API changes that break apps. */
+  api_version?: number;
   setup_required: boolean;
 }
 
