@@ -537,7 +537,7 @@ It finds servers with DNS-SD and a sweep of port 8460, or takes an address,
 and signs in with a password or a code like the TV apps. Unlike them it
 has its own screens and player: Media3 ExoPlayer reads MKV, MP4, WebM and
 MPEG-TS and uses the device's own decoders, so the app tells the server
-which codecs this device plays (HEVC, 10-bit, Dolby and DTS passthrough)
+which codecs this device plays (HEVC, AV1, VP9, Dolby and DTS passthrough)
 and many files play directly. It draws text subtitles itself from the
 server's WebVTT.
 
