@@ -6,17 +6,31 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Library folders are watched for changes: new, changed, renamed and
+  deleted videos show up a few seconds after they've finished copying, and
+  only the changed folders are scanned. Folders on network shares (NFS,
+  SMB, rclone and similar mounts) and folders shared into Docker Desktop or
+  WSL don't report changes made by other computers, so Watchip checks those
+  for changes every minute instead, by comparing folder modification times.
+  Settings shows how each library folder is watched. New `[scanner]`
+  settings: `watch`, `poll_seconds`, `poll_all` and `settle_seconds`.
+
 ### Changed
 
-- Embedded text subtitles show up within a second or so, even in very
-  large files. Watchip used to read the whole video with ffmpeg first, which
-  took minutes for a 75 GB remux and slowed down playback starting at the
-  same time. Subtitles in MKV files are now read through the file's index
-  (which mkvmerge and ffmpeg write), so only the subtitles themselves are
-  read: on a 20 GB test file, 4 MB in 0.05 seconds instead of 20 GB in 14
-  seconds. Other files still go through ffmpeg, which now starts where you
-  are watching, and the subtitles it has found show while it reads the
-  rest.
+- The full rescan of every library now runs every 12 hours instead of every
+  hour (`interval_minutes`), as a safety net for what watching can't see.
+  Libraries are still scanned when Watchip starts, also with
+  `interval_minutes = 0` while watching is on.
+- Embedded text subtitles show up within seconds, even in very large
+  files. Watchip used to read the whole video with ffmpeg first, which took
+  minutes for a 75 GB remux and slowed down playback starting at the same
+  time. Subtitles in MKV files are now read through the file's index (which
+  mkvmerge and ffmpeg write), so only the subtitles themselves are read: on
+  a 20 GB test file, 4 MB in 0.05 seconds instead of 20 GB in 14 seconds.
+  Other files still go through ffmpeg, which now starts where you are
+  watching, and the subtitles it has found show while it reads the rest.
 
 ## [0.2.0] - 2026-12-22
 
