@@ -49,6 +49,10 @@ cd apps/android
 Point the build at the SDK with `ANDROID_HOME` or a `local.properties` file
 containing `sdk.dir=/path/to/sdk`.
 
+`LiveServerTest` runs the app's API code (connecting, signing in, browsing,
+starting playback, subtitles, progress, code sign-in) against a real server
+when `WATCHIP_TEST_SERVER` is set; see the test for what the server needs.
+
 CI builds every pull request that touches this folder and attaches the debug
 APK to the run (`watchip-android-debug`). To install it on a phone, open the
 APK there and allow installing unknown apps; on a TV, use `adb install` or an
