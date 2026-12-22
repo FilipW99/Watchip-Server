@@ -27,69 +27,76 @@ use crate::playback::hls::{
 use crate::playback::keyframes;
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
+use crate::subtitles::convert::{ConvertJob, TextFormat};
 use crate::subtitles::online::Sources;
-use crate::subtitles::webvtt::ConvertJob;
 use crate::subtitles::{self, SubtitleFormat, SubtitleTrack, TrackSource};
 
 #[derive(Deserialize, Default)]
 pub struct PlayRequest {
     /// Which version to play when an item has several files.
-    file_id: Option<i64>,
+    pub file_id: Option<i64>,
     /// ffprobe stream index of the audio track to play.
-    audio_stream: Option<i64>,
+    pub audio_stream: Option<i64>,
     /// Id of the subtitle track to show, or "none". When left out, the
     /// user's subtitle language decides.
-    subtitle: Option<String>,
+    pub subtitle: Option<String>,
     #[serde(default)]
-    capabilities: ClientCapabilities,
+    pub capabilities: ClientCapabilities,
     /// Always transcode, encoding the video and audio, e.g. when direct
     /// play or a copied stream failed on the client.
     #[serde(default)]
-    force_transcode: bool,
+    pub force_transcode: bool,
 }
 
 #[derive(Serialize)]
 pub struct PlayResponse {
-    session_id: String,
-    method: PlayMethod,
+    pub session_id: String,
+    pub method: PlayMethod,
     /// Path (relative to the server) of the stream or HLS playlist.
-    url: String,
-    duration_secs: Option<f64>,
+    pub url: String,
+    pub duration_secs: Option<f64>,
     /// Where the user left off, if anywhere.
-    resume_secs: Option<f64>,
+    pub resume_secs: Option<f64>,
     /// Why direct play wasn't possible.
-    reasons: Vec<String>,
+    pub reasons: Vec<String>,
     /// HLS with the video copied unchanged (only the container changes).
-    copy_video: bool,
+    pub copy_video: bool,
     /// HLS with the audio copied unchanged too.
-    copy_audio: bool,
-    file: FileView,
-    audio_streams: Vec<StreamInfo>,
-    selected_audio: Option<i64>,
-    subtitles: Vec<SubtitleView>,
+    pub copy_audio: bool,
+    pub file: FileView,
+    pub audio_streams: Vec<StreamInfo>,
+    pub selected_audio: Option<i64>,
+    pub subtitles: Vec<SubtitleView>,
     /// Id of the subtitle track to show, if any.
-    subtitle: Option<String>,
+    pub subtitle: Option<String>,
     /// Whether subtitles can be searched for online.
-    online_subtitles: bool,
+    pub online_subtitles: bool,
 }
 
 #[derive(Serialize)]
 pub struct SubtitleView {
     #[serde(flatten)]
     pub track: SubtitleTrack,
-    /// WebVTT for text tracks; image tracks are burned into the video.
+    /// Text tracks: ASS for ASS/SSA tracks, otherwise WebVTT. Image tracks
+    /// are burned into the video.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 }
 
-/// A session's subtitle tracks with their WebVTT URLs.
+/// A session's subtitle tracks with their URLs.
 pub fn subtitle_views(session: &PlaySession) -> Vec<SubtitleView> {
     session
         .subtitles()
         .into_iter()
         .map(|track| SubtitleView {
-            url: (track.format == SubtitleFormat::Text)
-                .then(|| format!("/api/play/{}/subtitles/{}.vtt", session.id, track.id)),
+            url: (track.format == SubtitleFormat::Text).then(|| {
+                format!(
+                    "/api/play/{}/subtitles/{}.{}",
+                    session.id,
+                    track.id,
+                    TextFormat::for_codec(&track.codec).extension()
+                )
+            }),
             track,
         })
         .collect()
@@ -102,6 +109,19 @@ pub async fn start(
     body: Option<Json<PlayRequest>>,
 ) -> ApiResult<Json<PlayResponse>> {
     let request = body.map(|Json(b)| b).unwrap_or_default();
+    start_session(&state, &auth, item_id, request)
+        .await
+        .map(Json)
+}
+
+/// Starts playing an item for a client with the given capabilities (a
+/// browser, or a Chromecast the server casts to).
+pub async fn start_session(
+    state: &AppState,
+    auth: &AuthUser,
+    item_id: i64,
+    request: PlayRequest,
+) -> ApiResult<PlayResponse> {
     let item = items::get(&state.db, item_id).await?;
     if !matches!(item.kind, ItemKind::Movie | ItemKind::Episode) {
         return Err(ApiError::bad_request(
@@ -245,7 +265,16 @@ pub async fn start(
                 .filter(|s| s.format == SubtitleFormat::Image)
                 .map(|s| match &s.source {
                     TrackSource::Embedded(index) => BurnIn::Stream(*index),
-                    TrackSource::External(path) => BurnIn::File(path.clone()),
+                    TrackSource::External { path, stream } if s.codec == "dvd_subtitle" => {
+                        BurnIn::VobSub {
+                            // ffmpeg finds "Movie.sub" for "Movie.idx" by
+                            // itself; other spellings it needs told.
+                            pictures: subtitles::vobsub::data_file(path),
+                            index: path.clone(),
+                            stream: *stream,
+                        }
+                    }
+                    TrackSource::External { path, .. } => BurnIn::File(path.clone()),
                 }),
             copy_video,
             copy_audio,
@@ -279,14 +308,14 @@ pub async fn start(
         PlayMethod::Direct => format!("/api/play/{}/stream", session.id),
         PlayMethod::Hls => format!("/api/play/{}/hls/master.m3u8", session.id),
     };
-    let online_subtitles = Sources::load(&state).await?.any();
+    let online_subtitles = Sources::load(state).await?.any();
     let resume_secs = watch::for_items(&state.db, auth.user.id, &[item_id])
         .await?
         .get(&item_id)
         .filter(|w| !w.watched && w.position_secs > 0.0)
         .map(|w| w.position_secs);
 
-    Ok(Json(PlayResponse {
+    Ok(PlayResponse {
         session_id: session.id.clone(),
         method: session.method,
         url,
@@ -305,7 +334,7 @@ pub async fn start(
         subtitle,
         online_subtitles,
         file: file_view(file, auth.user.is_admin),
-    }))
+    })
 }
 
 /// Where the audio track starts, in seconds from the start of the file (see
@@ -488,17 +517,22 @@ pub async fn segment(
         .into_response())
 }
 
-/// A text subtitle track as WebVTT, converted (and cached) on first use.
+/// A text subtitle track as WebVTT, or as ASS for an ASS/SSA track,
+/// converted (and cached) on first use.
 pub async fn subtitle(
     State(state): State<AppState>,
     Path((id, track)): Path<(String, String)>,
 ) -> ApiResult<Response> {
-    let track_id = track.strip_suffix(".vtt").ok_or(ApiError::NotFound)?;
+    let (track_id, format) = track
+        .rsplit_once('.')
+        .and_then(|(id, ext)| Some((id, TextFormat::from_extension(ext)?)))
+        .ok_or(ApiError::NotFound)?;
     let session = session(&state, &id)?;
     let tracks = session.subtitles();
     let track = tracks
         .iter()
         .find(|t| t.id == track_id && t.format == SubtitleFormat::Text)
+        .filter(|t| format == TextFormat::WebVtt || TextFormat::for_codec(&t.codec) == format)
         .ok_or(ApiError::NotFound)?;
     let Some(ffmpeg) = &state.ffmpeg else {
         return Err(ApiError::Unavailable(
@@ -509,16 +543,17 @@ pub async fn subtitle(
         .iter()
         .filter(|t| t.format == SubtitleFormat::Text)
         .filter_map(|t| match t.source {
-            TrackSource::Embedded(index) => Some(index),
-            TrackSource::External(_) => None,
+            TrackSource::Embedded(index) => Some((index, TextFormat::for_codec(&t.codec))),
+            TrackSource::External { .. } => None,
         })
         .collect();
     let path = state
         .subtitles
-        .webvtt(ConvertJob {
+        .text(ConvertJob {
             ffmpeg: ffmpeg.ffmpeg.clone(),
             video: session.file_path.clone(),
             track: track.clone(),
+            format,
             siblings,
         })
         .await
@@ -532,7 +567,7 @@ pub async fn subtitle(
         [
             (
                 header::CONTENT_TYPE,
-                HeaderValue::from_static("text/vtt; charset=utf-8"),
+                HeaderValue::from_static(format.content_type()),
             ),
             (
                 header::CACHE_CONTROL,

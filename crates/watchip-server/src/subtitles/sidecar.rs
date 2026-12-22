@@ -13,10 +13,12 @@
 //! Subs/Movie (2010)/2_English.srt     one folder per video (TV season packs)
 //! Subs/English.srt                    only when the folder holds one video
 //! English.srt                         only when the folder holds one video
+//! Movie (2010).idx + Movie (2010).sub VobSub, one or more languages
 //! ```
 
 use std::path::{Path, PathBuf};
 
+use super::vobsub;
 use crate::library::parse;
 use crate::media::language;
 
@@ -28,6 +30,9 @@ pub struct Sidecar {
     pub relative: String,
     /// ffmpeg's name for the format, e.g. "subrip" or "hdmv_pgs_subtitle".
     pub codec: &'static str,
+    /// Which subtitle stream of the file this is, as ffmpeg numbers them:
+    /// a VobSub index can hold several languages. 0 for other files.
+    pub stream: usize,
     pub language: Option<String>,
     pub title: Option<String>,
     pub default: bool,
@@ -35,9 +40,9 @@ pub struct Sidecar {
     pub hearing_impaired: bool,
 }
 
-/// Subtitle file extensions and ffmpeg's codec name for each. VobSub files
-/// (an `.idx` index with a binary `.sub`) aren't supported yet; their `.sub`
-/// half is skipped rather than read as MicroDVD text.
+/// Subtitle file extensions and ffmpeg's codec name for each. A VobSub
+/// subtitle is an `.idx` index with its pictures in a `.sub` file of the
+/// same name; that `.sub` is part of it, not MicroDVD text.
 const EXTENSIONS: &[(&str, &str)] = &[
     ("srt", "subrip"),
     ("vtt", "webvtt"),
@@ -47,6 +52,7 @@ const EXTENSIONS: &[(&str, &str)] = &[
     ("sami", "sami"),
     ("sub", "microdvd"),
     ("sup", "hdmv_pgs_subtitle"),
+    ("idx", "dvd_subtitle"),
 ];
 
 /// Folders next to a video that hold its subtitles.
@@ -303,8 +309,12 @@ impl Finder<'_> {
                         .is_some_and(|(_, e)| e.eq_ignore_ascii_case(ext))
             })
         };
-        // The .sub of a VobSub pair is a picture stream, not text.
-        if codec == "microdvd" && has_sibling("idx") {
+        // The .sub of a VobSub pair is a picture stream, not text, and
+        // useless without its index.
+        if codec == "microdvd" && (has_sibling("idx") || vobsub::is_picture_stream(&entry.path)) {
+            return;
+        }
+        if codec == "dvd_subtitle" && !has_sibling("sub") {
             return;
         }
         if !entry
@@ -314,16 +324,35 @@ impl Finder<'_> {
         {
             return;
         }
-        self.found.push(Sidecar {
+        let sidecar = |stream: usize, language: Option<String>, title: Option<String>| Sidecar {
             path: entry.path.clone(),
-            relative,
+            relative: relative.clone(),
             codec,
-            language: tags.language,
-            title: tags.title,
+            stream,
+            language,
+            title,
             default: tags.default,
             forced: tags.forced,
             hearing_impaired: tags.hearing_impaired,
-        });
+        };
+        if codec != "dvd_subtitle" {
+            let found = sidecar(0, tags.language.clone(), tags.title.clone());
+            self.found.push(found);
+            return;
+        }
+        // A VobSub index names the language of each of its streams.
+        let Some(streams) = std::fs::read(&entry.path)
+            .ok()
+            .and_then(|bytes| vobsub::streams(&String::from_utf8_lossy(&bytes)))
+        else {
+            return;
+        };
+        for (number, stream) in streams.into_iter().enumerate() {
+            let language = stream.language.or_else(|| tags.language.clone());
+            let title = stream.title.or_else(|| tags.title.clone());
+            let found = sidecar(number, language, title);
+            self.found.push(found);
+        }
     }
 }
 
@@ -481,6 +510,42 @@ mod tests {
             ]
         );
         assert!(find(&video, Some(&dir.path().join("missing"))).is_empty());
+    }
+
+    #[test]
+    fn lists_each_language_of_a_vobsub_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let video = root.join("Movie (2010).mkv");
+        touch(&video);
+        let index = "# VobSub index file, v7 (do not modify this line!)\n\
+                     id: en, index: 0\n\
+                     timestamp: 00:00:01:000, filepos: 000000000\n\
+                     id: fr, index: 1\n\
+                     id: --, index: 2\n\
+                     timestamp: 00:00:02:000, filepos: 000000800\n";
+        std::fs::write(root.join("Movie (2010).idx"), index).unwrap();
+        std::fs::write(root.join("Movie (2010).sub"), [0, 0, 1, 0xBA]).unwrap();
+        std::fs::write(root.join("Movie (2010).forced.idx"), index).unwrap();
+        // Without its pictures an index is no use.
+        std::fs::write(root.join("Movie (2010).sv.idx"), index).unwrap();
+        // Nor are pictures without an index, even though they're a .sub.
+        std::fs::write(root.join("Movie (2010).de.sub"), [0, 0, 1, 0xBA]).unwrap();
+        std::fs::write(root.join("Movie (2010).forced.sub"), [0, 0, 1, 0xBA]).unwrap();
+        let found = find(&video, None);
+        assert_eq!(
+            summary(&found),
+            [
+                "Movie (2010).forced.idx dvd_subtitle eng forced",
+                "Movie (2010).forced.idx dvd_subtitle - forced",
+                "Movie (2010).idx dvd_subtitle eng",
+                "Movie (2010).idx dvd_subtitle -",
+            ]
+        );
+        assert_eq!(
+            found.iter().map(|s| s.stream).collect::<Vec<_>>(),
+            [0, 1, 0, 1]
+        );
     }
 
     #[test]

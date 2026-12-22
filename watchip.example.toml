@@ -91,6 +91,17 @@ probe_concurrency = 4
 # Look for missing subtitles this often (hours), besides after every scan.
 search_interval_hours = 6
 
+[cast]
+# Cast to Chromecasts and Google TVs: Watchip looks for them on its network
+# (mDNS) and controls them itself. Ones it can't find, such as when it runs
+# in Docker without host networking, can be added by address under
+# Settings. Set to false to turn Chromecast support off.
+enabled = true
+# The address Chromecasts load videos from. By default the address the
+# browser opened Watchip at, or Watchip's own network address when that is
+# localhost.
+# server_url = "http://192.168.1.20:8460"
+
 [updates]
 # Ask GitHub twice a day whether a new release is out, and show it under
 # Settings → Updates. Release downloads can then update themselves; whether
