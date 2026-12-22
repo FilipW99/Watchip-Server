@@ -39,6 +39,29 @@ RUN apt-get update \
     && useradd --system --uid 1000 --user-group --home-dir /data --no-create-home watchip \
     && mkdir -p /data \
     && chown watchip:watchip /data
+# Where to get the source of this ffmpeg build, which is under the GPL v3
+# (see THIRD-PARTY-NOTICES.md). Jellyfin tags each build on GitHub: package
+# version 8.1.3-2-trixie is tag v8.1.3-2.
+RUN version="$(dpkg-query --show --showformat='${Version}' jellyfin-ffmpeg8)" \
+    && tag="v${version%-*}" \
+    && if ! printf '%s\n' "$tag" | grep -Eqx 'v[0-9]+(\.[0-9]+)+-[0-9]+'; then \
+        echo "Can't tell the source tag for jellyfin-ffmpeg8 $version" >&2; exit 1; fi \
+    && test -f /usr/share/common-licenses/GPL-3 \
+    && test -f /usr/share/doc/jellyfin-ffmpeg8/copyright \
+    && mkdir -p /usr/share/doc/watchip \
+    && printf '%s\n' \
+        "This image includes Jellyfin's build of FFmpeg: the jellyfin-ffmpeg8" \
+        "package, version $version, in /usr/lib/jellyfin-ffmpeg." \
+        "It is licensed under the GNU General Public License v3.0 or later;" \
+        "the licence text is in /usr/share/common-licenses/GPL-3." \
+        "" \
+        "Its source code, with the scripts that build it, is at" \
+        "https://github.com/jellyfin/jellyfin-ffmpeg/tree/$tag" \
+        "" \
+        "See THIRD-PARTY-NOTICES.md in this folder for the libraries that" \
+        "come with it." \
+        > /usr/share/doc/watchip/ffmpeg-source.txt
+COPY LICENSE THIRD-PARTY-NOTICES.md docker/licenses/ /usr/share/doc/watchip/
 COPY --from=server /src/target/release/watchip /usr/local/bin/watchip
 COPY --from=web /src/web/dist /usr/share/watchip/web
 ENV WATCHIP_DATA_DIR=/data \

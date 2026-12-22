@@ -68,7 +68,9 @@ Images are published for every tagged release. The image includes
 [Jellyfin's ffmpeg build](https://github.com/jellyfin/jellyfin-ffmpeg) and
 runs on x86_64 and arm64 (Raspberry Pi 4/5, most NAS boxes). See
 [`docker/compose.yml`](docker/compose.yml) for a Compose file. Add libraries
-for folders under `/media` in Settings.
+for folders under `/media` in Settings. The ffmpeg in the image is under the
+GPL v3; [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says where to get
+its source.
 
 With an NVIDIA graphics card, install the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/),
@@ -271,7 +273,11 @@ Packaging means adding an `appinfo.json` and icon, then installing with LG's
   `cargo deny check`.
 - ffmpeg is never linked, only run as a separate program, so Watchip carries
   no LGPL/GPL obligations of its own. If you ship an ffmpeg build alongside
-  Watchip, follow that build's licence.
+  Watchip, follow that build's licence. The release archives don't include
+  ffmpeg. The Docker image does (Jellyfin's build, GPL v3), so it carries
+  the licence notices in `/usr/share/doc/watchip`, and each GitHub release
+  names that ffmpeg version and attaches its source. See
+  [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - TMDB: *This product uses the TMDB API but is not endorsed or certified by
   TMDB.* TMDB's terms require this notice and their logo in an About/Credits
   area, and a separate agreement for commercial use. Users bring their own

@@ -2,8 +2,9 @@ name: Release
 
 # Pushing a tag like v0.2.0 builds every platform, publishes a GitHub
 # release with the archives, and pushes the Docker image to
-# ghcr.io/<owner>/watchip-server. Other triggers only build, to check that
-# releasing still works.
+# ghcr.io/<owner>/watchip-server. The image contains Jellyfin's ffmpeg
+# (GPL v3), so the release also names that ffmpeg version and attaches its
+# source. Other triggers only build, to check that releasing still works.
 #
 # GitHub is often short of Mac machines: a Mac job can wait 15 minutes and
 # be cancelled without running. So the Docker image and the release don't
@@ -149,6 +150,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      ffmpeg_tag: ${{ steps.ffmpeg.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -164,6 +167,10 @@ jobs:
           name: docker-arm64
           path: docker/context/bin/arm64
       - run: chmod +x docker/context/bin/*/watchip
+      - name: Add the licence notices
+        run: |
+          mkdir docker/context/doc
+          cp LICENSE THIRD-PARTY-NOTICES.md docker/licenses/* docker/context/doc/
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
@@ -189,11 +196,43 @@ jobs:
           push: ${{ env.IS_RELEASE == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      # The image contains Jellyfin's ffmpeg, which is under the GPL v3, so
+      # the release names its version and carries a copy of its source.
+      # Loading the image for each architecture reuses the layers just built.
+      - name: Find the ffmpeg source
+        id: ffmpeg
+        run: |
+          for arch in amd64 arm64; do
+            docker buildx build --quiet --load --platform "linux/$arch" --tag "watchip:$arch" \
+              --file docker/Dockerfile.release docker/context > /dev/null
+            docker run --rm --platform "linux/$arch" --entrypoint cat "watchip:$arch" \
+              /usr/share/doc/watchip/ffmpeg-source.txt > "ffmpeg-$arch.txt"
+            cat "ffmpeg-$arch.txt"
+          done
+          tag=$(sed -n 's|^https://github.com/jellyfin/jellyfin-ffmpeg/tree/||p' ffmpeg-*.txt | sort -u)
+          if [ "$(printf '%s\n' "$tag" | grep -c .)" != 1 ]; then
+            echo "::error title=ffmpeg source::Expected the same ffmpeg in both images, found: ${tag//$'\n'/, }. Jellyfin may have published a build during this one; re-run the job."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          mkdir ffmpeg-source
+          curl -fsSL --retry 3 -o "ffmpeg-source/jellyfin-ffmpeg-${tag#v}-source.tar.gz" \
+            "https://github.com/jellyfin/jellyfin-ffmpeg/archive/refs/tags/$tag.tar.gz"
+          ls -l ffmpeg-source
+      - name: Keep the ffmpeg source for the release
+        if: env.IS_RELEASE == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: archive-ffmpeg-source
+          path: ffmpeg-source/*
+          if-no-files-found: error
 
   # Publishes the release with the Linux and Windows archives (and the Mac
-  # ones, if that build has already finished). The notes are the version's
-  # section of CHANGELOG.md; GitHub's generated notes are used only if it
-  # has none. A release created by hand on GitHub gets the same notes.
+  # ones, if that build has already finished) and the ffmpeg source. The
+  # notes are the version's section of CHANGELOG.md; GitHub's generated
+  # notes are used only if it has none. Either way they name the ffmpeg
+  # version in the Docker image. A release created by hand on GitHub gets
+  # the same notes.
   publish:
     name: Publish GitHub release
     needs: [build, docker]
@@ -212,10 +251,13 @@ jobs:
         run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
       - name: Release notes
         id: notes
+        env:
+          FFMPEG_TAG: ${{ needs.docker.outputs.ffmpeg_tag }}
         run: |
           bash .github/scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
           if [ -s notes.md ]; then echo "generate=false" >> "$GITHUB_OUTPUT"; else echo "generate=true" >> "$GITHUB_OUTPUT"; fi
           echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          bash .github/scripts/ffmpeg-notes.sh "$FFMPEG_TAG" >> notes.md
           cat notes.md
       - uses: softprops/action-gh-release@v3
         with:

@@ -18,6 +18,8 @@ that doubles as the future LG webOS TV app. See README.md for the overview.
 - **Licences**: Watchip is AGPL-3.0-or-later and will be distributed. Only
   add crates/npm packages with permissive licences (see `deny.toml`) so the
   project can be relicensed later. Never link ffmpeg; run it as a process.
+  The Docker image ships Jellyfin's ffmpeg (GPL v3): keep
+  `THIRD-PARTY-NOTICES.md` and the notices in both Dockerfiles current.
 - **Cross-platform**: no Unix-only APIs without a fallback (process control
   uses tokio `Child::kill`, not signals; paths via `PathBuf`; data dir via
   the `directories` crate).
