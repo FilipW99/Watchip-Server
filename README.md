@@ -275,7 +275,6 @@ including as a hosted service, you must offer them its source code.
   positioning (only the text is shown today)
 - Remuxing without re-encoding when only the container or audio is
   unsupported
-- HDR to SDR tone mapping (needs an ffmpeg build with `zscale`)
 - Up-next / autoplay of the next episode
 - LG webOS packaging
 - Filesystem watching instead of periodic scans
