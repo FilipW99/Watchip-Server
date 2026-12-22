@@ -8,6 +8,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Apps can find and recognise a server. `GET /api/server` now also says
+  `"product": "watchip"`, the server's `id` (made on first start, kept
+  across restarts, updates and address changes) and an `api_version`, and
+  the server announces itself on the local network as `_watchip._tcp`
+  (DNS-SD, also known as Bonjour). `advertise = false` under `[server]`
+  turns the announcement off. [docs/connecting.md](docs/connecting.md)
+  describes how apps use this.
 - Subtitles are synced to the speech. The first time a subtitle file is
   shown (downloaded, or next to the video), Watchip finds where people
   speak in the video and moves the subtitles to match: a constant delay,
