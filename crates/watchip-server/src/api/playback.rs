@@ -26,8 +26,8 @@ use crate::playback::hls::{
 };
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
+use crate::subtitles::convert::{ConvertJob, Prepared, TextFormat};
 use crate::subtitles::online::Sources;
-use crate::subtitles::webvtt::{ConvertJob, Prepared};
 use crate::subtitles::{self, SubtitleFormat, SubtitleTrack, TrackSource};
 
 #[derive(Deserialize, Default)]
@@ -76,19 +76,26 @@ pub struct PlayResponse {
 pub struct SubtitleView {
     #[serde(flatten)]
     pub track: SubtitleTrack,
-    /// WebVTT for text tracks; image tracks are burned into the video.
+    /// Text tracks: ASS for ASS/SSA tracks, otherwise WebVTT. Image tracks
+    /// are burned into the video.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
 }
 
-/// A session's subtitle tracks with their WebVTT URLs.
+/// A session's subtitle tracks with their URLs.
 pub fn subtitle_views(session: &PlaySession) -> Vec<SubtitleView> {
     session
         .subtitles()
         .into_iter()
         .map(|track| SubtitleView {
-            url: (track.format == SubtitleFormat::Text)
-                .then(|| format!("/api/play/{}/subtitles/{}.vtt", session.id, track.id)),
+            url: (track.format == SubtitleFormat::Text).then(|| {
+                format!(
+                    "/api/play/{}/subtitles/{}.{}",
+                    session.id,
+                    track.id,
+                    TextFormat::for_codec(&track.codec).extension()
+                )
+            }),
             track,
         })
         .collect()
@@ -244,7 +251,16 @@ pub async fn start(
                 .filter(|s| s.format == SubtitleFormat::Image)
                 .map(|s| match &s.source {
                     TrackSource::Embedded(index) => BurnIn::Stream(*index),
-                    TrackSource::External(path) => BurnIn::File(path.clone()),
+                    TrackSource::External { path, stream } if s.codec == "dvd_subtitle" => {
+                        BurnIn::VobSub {
+                            // ffmpeg finds "Movie.sub" for "Movie.idx" by
+                            // itself; other spellings it needs told.
+                            pictures: subtitles::vobsub::data_file(path),
+                            index: path.clone(),
+                            stream: *stream,
+                        }
+                    }
+                    TrackSource::External { path, .. } => BurnIn::File(path.clone()),
                 }),
             copy_video,
             copy_audio,
@@ -476,20 +492,25 @@ pub struct SubtitleQuery {
     at: Option<f64>,
 }
 
-/// A text subtitle track as WebVTT, converted (and cached) on first use.
-/// While an embedded track is still being read, the answer is 202 Accepted
-/// with the cues found so far; ask again for more.
+/// A text subtitle track as WebVTT, or as ASS for an ASS/SSA track,
+/// converted (and cached) on first use. While an embedded track is still
+/// being read, the answer is 202 Accepted with what has been found so far;
+/// ask again for more.
 pub async fn subtitle(
     State(state): State<AppState>,
     Path((id, track)): Path<(String, String)>,
     Query(query): Query<SubtitleQuery>,
 ) -> ApiResult<Response> {
-    let track_id = track.strip_suffix(".vtt").ok_or(ApiError::NotFound)?;
+    let (track_id, format) = track
+        .rsplit_once('.')
+        .and_then(|(id, ext)| Some((id, TextFormat::from_extension(ext)?)))
+        .ok_or(ApiError::NotFound)?;
     let session = session(&state, &id)?;
     let tracks = session.subtitles();
     let track = tracks
         .iter()
         .find(|t| t.id == track_id && t.format == SubtitleFormat::Text)
+        .filter(|t| format == TextFormat::WebVtt || TextFormat::for_codec(&t.codec) == format)
         .ok_or(ApiError::NotFound)?;
     let Some(ffmpeg) = &state.ffmpeg else {
         return Err(ApiError::Unavailable(
@@ -504,11 +525,12 @@ pub async fn subtitle(
         .collect();
     let prepared = state
         .subtitles
-        .webvtt(ConvertJob {
+        .text(ConvertJob {
             ffmpeg: ffmpeg.ffmpeg.clone(),
             ffprobe: ffmpeg.ffprobe.clone(),
             video: session.file_path.clone(),
             track: track.clone(),
+            format,
             siblings,
             at: query.at.filter(|at| at.is_finite() && *at >= 0.0),
         })
@@ -518,13 +540,13 @@ pub async fn subtitle(
             ApiError::Unavailable("these subtitles couldn't be converted".into())
         })?;
     session.touch();
-    let vtt = HeaderValue::from_static("text/vtt; charset=utf-8");
+    let content_type = HeaderValue::from_static(format.content_type());
     Ok(match prepared {
         Prepared::Ready(path) => {
             let body = tokio::fs::read(&path).await?;
             (
                 [
-                    (header::CONTENT_TYPE, vtt),
+                    (header::CONTENT_TYPE, content_type),
                     (
                         header::CACHE_CONTROL,
                         HeaderValue::from_static("private, max-age=3600"),
@@ -537,7 +559,7 @@ pub async fn subtitle(
         Prepared::Partial(text) => (
             StatusCode::ACCEPTED,
             [
-                (header::CONTENT_TYPE, vtt),
+                (header::CONTENT_TYPE, content_type),
                 (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
             ],
             text,

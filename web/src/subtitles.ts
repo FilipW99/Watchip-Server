@@ -91,13 +91,19 @@ export function parseVtt(source: string): Cue[] {
   return cues;
 }
 
+/** Anything shown from `start` to `end` seconds. */
+export interface Timed {
+  start: number;
+  end: number;
+}
+
 /** Finds the cues showing at a given time. */
-export class CueIndex {
-  private cues: Cue[];
+export class CueIndex<T extends Timed = Cue> {
+  private cues: T[];
   /** Latest end time among cues[0..=i], to stop looking back early. */
   private maxEnd: number[];
 
-  constructor(cues: Cue[]) {
+  constructor(cues: T[]) {
     this.cues = cues.slice().sort((a, b) => a.start - b.start);
     this.maxEnd = [];
     let max = -Infinity;
@@ -111,7 +117,7 @@ export class CueIndex {
     return this.cues.length;
   }
 
-  at(time: number): Cue[] {
+  at(time: number): T[] {
     let lo = 0;
     let hi = this.cues.length;
     while (lo < hi) {
@@ -119,7 +125,7 @@ export class CueIndex {
       if (this.cues[mid].start <= time) lo = mid + 1;
       else hi = mid;
     }
-    const active: Cue[] = [];
+    const active: T[] = [];
     for (let i = lo - 1; i >= 0 && this.maxEnd[i] > time; i--) {
       if (this.cues[i].end > time) active.push(this.cues[i]);
     }

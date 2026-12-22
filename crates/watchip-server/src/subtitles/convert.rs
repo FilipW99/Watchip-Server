@@ -1,4 +1,6 @@
-//! Converting text subtitles to WebVTT, cached on disk.
+//! Preparing text subtitles for the client, cached on disk: ASS/SSA tracks
+//! stay ASS, so the client can draw their styling and positioning; every
+//! other text format is converted to WebVTT.
 //!
 //! Embedded tracks are read out of the video (see [`super::extract`]); all
 //! text tracks of a file are read in one pass and kept, and the cues found
@@ -18,6 +20,7 @@ use encoding_rs::Encoding;
 use sha2::{Digest, Sha256};
 
 use super::extract::{self, Job, Source, Wanted};
+use super::text::TrackText;
 use super::{SubtitleFormat, SubtitleTrack, TrackSource, sidecar};
 use crate::media::{background_command, ffmpeg_file_arg};
 use crate::util::random_id;
@@ -41,6 +44,57 @@ pub struct SubtitleCache {
     reading: Mutex<HashMap<String, Arc<Job>>>,
 }
 
+/// What a text subtitle track is served as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextFormat {
+    /// WebVTT: the words, with italics, bold and underline.
+    WebVtt,
+    /// ASS (or SSA), unchanged: fonts, colours, outlines, positions and
+    /// effects, for the client to draw.
+    Ass,
+}
+
+impl TextFormat {
+    /// The format a track of this codec is served in.
+    pub fn for_codec(codec: &str) -> TextFormat {
+        match codec {
+            "ass" | "ssa" => TextFormat::Ass,
+            _ => TextFormat::WebVtt,
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            TextFormat::WebVtt => "vtt",
+            TextFormat::Ass => "ass",
+        }
+    }
+
+    pub fn from_extension(extension: &str) -> Option<TextFormat> {
+        match extension {
+            "vtt" => Some(TextFormat::WebVtt),
+            "ass" => Some(TextFormat::Ass),
+            _ => None,
+        }
+    }
+
+    pub fn content_type(self) -> &'static str {
+        match self {
+            TextFormat::WebVtt => "text/vtt; charset=utf-8",
+            TextFormat::Ass => "text/x-ssa; charset=utf-8",
+        }
+    }
+
+    /// ffmpeg output options. ASS is copied: ffmpeg's ASS writer puts the
+    /// track's header (script info and styles) back in front of its events.
+    fn ffmpeg_args(self) -> [&'static str; 4] {
+        match self {
+            TextFormat::WebVtt => ["-c:s", "webvtt", "-f", "webvtt"],
+            TextFormat::Ass => ["-c:s", "copy", "-f", "ass"],
+        }
+    }
+}
+
 /// What the cache needs to convert one track.
 #[derive(Debug, Clone)]
 pub struct ConvertJob {
@@ -48,6 +102,8 @@ pub struct ConvertJob {
     pub ffprobe: PathBuf,
     pub video: PathBuf,
     pub track: SubtitleTrack,
+    /// WebVTT, or ASS for an ASS/SSA track.
+    pub format: TextFormat,
     /// The video's other embedded text tracks, read in the same pass.
     pub siblings: Vec<SubtitleTrack>,
     /// Where the viewer is, in seconds: an embedded track is read from
@@ -58,9 +114,10 @@ pub struct ConvertJob {
 /// What the cache has for a track.
 #[derive(Debug)]
 pub enum Prepared {
-    /// The whole track as a WebVTT file.
+    /// The whole track, in the job's format.
     Ready(PathBuf),
-    /// The cues found so far, as WebVTT; the rest is still being read.
+    /// What has been found so far, in the job's format; the rest is still
+    /// being read.
     Partial(String),
 }
 
@@ -73,24 +130,36 @@ impl SubtitleCache {
         }
     }
 
-    /// The job's track as WebVTT, converting it first if needed. An
-    /// embedded track that takes a while to read gives what has been found
-    /// so far. Converting keeps running if the caller gives up waiting, so
-    /// a retry finds it done.
-    pub async fn webvtt(self: &Arc<Self>, job: ConvertJob) -> anyhow::Result<Prepared> {
+    /// The job's track in the job's format, converting it first if needed.
+    /// An embedded track that takes a while to read gives what has been
+    /// found so far. Converting keeps running if the caller gives up
+    /// waiting, so a retry finds it done.
+    pub async fn text(self: &Arc<Self>, job: ConvertJob) -> anyhow::Result<Prepared> {
         if job.track.format != SubtitleFormat::Text {
-            bail!("only text subtitles can be converted to WebVTT");
+            bail!("only text subtitles can be converted");
         }
-        match &job.track.source {
-            TrackSource::Embedded(index) => self.embedded(&job, *index).await,
-            TrackSource::External(path) => {
-                let cache = self.clone();
-                let (ffmpeg, path) = (job.ffmpeg.clone(), path.clone());
-                tokio::spawn(async move { cache.external(&ffmpeg, &path).await })
-                    .await
-                    .context("subtitle conversion task failed")?
-                    .map(Prepared::Ready)
-            }
+        if job.format == TextFormat::Ass
+            && TextFormat::for_codec(&job.track.codec) != TextFormat::Ass
+        {
+            bail!("only ASS and SSA subtitles are served as ASS");
+        }
+        if let TrackSource::Embedded(index) = job.track.source {
+            return self.embedded(&job, index).await;
+        }
+        let cache = self.clone();
+        tokio::spawn(async move { cache.external_text(job).await })
+            .await
+            .context("subtitle conversion task failed")?
+            .map(Prepared::Ready)
+    }
+
+    async fn external_text(&self, job: ConvertJob) -> anyhow::Result<PathBuf> {
+        let TrackSource::External { path, .. } = &job.track.source else {
+            bail!("not a subtitle file");
+        };
+        match job.format {
+            TextFormat::WebVtt => self.external(&job.ffmpeg, path).await,
+            TextFormat::Ass => self.external_ass(path).await,
         }
     }
 
@@ -111,13 +180,14 @@ impl SubtitleCache {
         }
     }
 
-    fn embedded_file(&self, key: &str, index: i64) -> PathBuf {
-        self.dir.join(format!("{key}-{index}.vtt"))
+    fn embedded_file(&self, key: &str, index: i64, format: TextFormat) -> PathBuf {
+        self.dir
+            .join(format!("{key}-{index}.{}", format.extension()))
     }
 
     async fn embedded(self: &Arc<Self>, job: &ConvertJob, index: i64) -> anyhow::Result<Prepared> {
         let key = file_key(&job.video).await?;
-        let target = self.embedded_file(&key, index);
+        let target = self.embedded_file(&key, index, job.format);
         loop {
             if target.is_file() {
                 touch(&target);
@@ -130,10 +200,12 @@ impl SubtitleCache {
                 Some(Ok(())) => bail!("subtitle track {index} couldn't be read"),
                 Some(Err(err)) => bail!("{err}"),
                 None => {
-                    let text = reading
-                        .track(index)
-                        .map_or_else(|| "WEBVTT\n\n".to_string(), |track| track.webvtt());
-                    return Ok(Prepared::Partial(text));
+                    let found = reading.track(index);
+                    let text = match job.format {
+                        TextFormat::Ass => found.as_ref().and_then(TrackText::ass),
+                        TextFormat::WebVtt => found.as_ref().map(TrackText::webvtt),
+                    };
+                    return Ok(Prepared::Partial(text.unwrap_or_default()));
                 }
             }
         }
@@ -154,13 +226,16 @@ impl SubtitleCache {
             }),
             _ => None,
         };
+        let cached = |track: &SubtitleTrack, stream: i64| {
+            let served = TextFormat::for_codec(&track.codec);
+            self.embedded_file(key, stream, TextFormat::WebVtt)
+                .is_file()
+                && self.embedded_file(key, stream, served).is_file()
+        };
         let mut wanted: Vec<Wanted> = wanted_of(&job.track).into_iter().collect();
-        wanted.extend(
-            job.siblings
-                .iter()
-                .filter_map(wanted_of)
-                .filter(|w| w.stream != index && !self.embedded_file(key, w.stream).is_file()),
-        );
+        wanted.extend(job.siblings.iter().filter_map(|track| {
+            wanted_of(track).filter(|w| w.stream != index && !cached(track, w.stream))
+        }));
         let running = Job::new(wanted.iter().map(|w| w.stream).collect());
         reading.insert(key.to_string(), running.clone());
 
@@ -191,17 +266,25 @@ impl SubtitleCache {
         running
     }
 
+    /// Saves each track read as WebVTT, and ASS tracks as ASS too.
     async fn save_embedded(&self, key: &str, job: &Job, streams: &[i64]) -> anyhow::Result<()> {
         for &stream in streams {
             let Some(track) = job.track(stream) else {
                 continue;
             };
-            let target = self.embedded_file(key, stream);
-            let partial = target.with_extension(format!("{}.part", random_id(4)));
-            tokio::fs::write(&partial, track.webvtt()).await?;
-            tokio::fs::rename(&partial, &target)
-                .await
-                .with_context(|| format!("saving {}", target.display()))?;
+            let files = [
+                (TextFormat::WebVtt, Some(track.webvtt())),
+                (TextFormat::Ass, track.ass()),
+            ];
+            for (format, text) in files {
+                let Some(text) = text else { continue };
+                let target = self.embedded_file(key, stream, format);
+                let partial = target.with_extension(format!("{}.part", random_id(4)));
+                tokio::fs::write(&partial, text).await?;
+                tokio::fs::rename(&partial, &target)
+                    .await
+                    .with_context(|| format!("saving {}", target.display()))?;
+            }
         }
         Ok(())
     }
@@ -239,8 +322,13 @@ impl SubtitleCache {
                 .dir
                 .join(format!("{key}.{}.source.{ext}", random_id(4)));
             tokio::fs::write(&source, text.as_bytes()).await?;
+            let output = Output {
+                map: "0:s:0".to_string(),
+                format: TextFormat::WebVtt,
+                target: target.clone(),
+            };
             let result = self
-                .run_ffmpeg(ffmpeg, &source, &[("0:s:0".to_string(), target.clone())])
+                .run_ffmpeg(ffmpeg, &source, &[output])
                 .await
                 .with_context(|| format!("converting {}", path.display()));
             let _ = tokio::fs::remove_file(&source).await;
@@ -252,12 +340,39 @@ impl SubtitleCache {
         Ok(target)
     }
 
-    /// Runs ffmpeg once, writing each mapped stream to its WebVTT file.
+    /// An ASS or SSA file as UTF-8, without the fonts and pictures some
+    /// files carry (the client can't use them, and they can be megabytes).
+    async fn external_ass(&self, path: &Path) -> anyhow::Result<PathBuf> {
+        let key = file_key(path).await?;
+        let target = self.dir.join(format!("{key}.ass"));
+        if target.is_file() {
+            touch(&target);
+            return Ok(target);
+        }
+        let size = tokio::fs::metadata(path).await?.len();
+        if size > sidecar::MAX_FILE_SIZE {
+            bail!("{} is too large for a subtitle file", path.display());
+        }
+        let bytes = tokio::fs::read(path)
+            .await
+            .with_context(|| format!("reading {}", path.display()))?;
+        let text = without_attachments(&decode_text(&bytes));
+        // Written under another name first, so nobody reads half a file.
+        let partial = target.with_extension(format!("{}.part", random_id(4)));
+        tokio::fs::write(&partial, text.as_bytes()).await?;
+        if let Err(err) = tokio::fs::rename(&partial, &target).await {
+            let _ = tokio::fs::remove_file(&partial).await;
+            return Err(err).with_context(|| format!("saving {}", target.display()));
+        }
+        Ok(target)
+    }
+
+    /// Runs ffmpeg once, writing each mapped stream to its file.
     async fn run_ffmpeg(
         &self,
         ffmpeg: &Path,
         input: &Path,
-        outputs: &[(String, PathBuf)],
+        outputs: &[Output],
     ) -> anyhow::Result<()> {
         let suffix = random_id(4);
         let partial = |target: &Path| target.with_extension(format!("{suffix}.part"));
@@ -265,17 +380,18 @@ impl SubtitleCache {
         command
             .args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-i"])
             .arg(ffmpeg_file_arg(input));
-        for (map, target) in outputs {
+        for output in outputs {
             command
-                .args(["-map", map, "-c:s", "webvtt", "-f", "webvtt"])
-                .arg(ffmpeg_file_arg(&partial(target)));
+                .args(["-map", &output.map])
+                .args(output.format.ffmpeg_args())
+                .arg(ffmpeg_file_arg(&partial(&output.target)));
         }
         command.stdout(Stdio::null()).stderr(Stdio::piped());
 
         let output = tokio::time::timeout(CONVERT_TIMEOUT, command.output()).await;
         let cleanup = || async {
-            for (_, target) in outputs {
-                let _ = tokio::fs::remove_file(partial(target)).await;
+            for output in outputs {
+                let _ = tokio::fs::remove_file(partial(&output.target)).await;
             }
         };
         let output = match output {
@@ -299,10 +415,10 @@ impl SubtitleCache {
                 tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
             );
         }
-        for (_, target) in outputs {
-            tokio::fs::rename(partial(target), target)
+        for output in outputs {
+            tokio::fs::rename(partial(&output.target), &output.target)
                 .await
-                .with_context(|| format!("saving {}", target.display()))?;
+                .with_context(|| format!("saving {}", output.target.display()))?;
         }
         Ok(())
     }
@@ -320,7 +436,7 @@ impl SubtitleCache {
             };
             let keep = if name.ends_with(".part") || name.contains(".source.") {
                 KEEP_PARTIAL
-            } else if name.ends_with(".vtt") {
+            } else if name.ends_with(".vtt") || name.ends_with(".ass") {
                 KEEP_UNUSED
             } else {
                 continue;
@@ -336,6 +452,33 @@ impl SubtitleCache {
             }
         }
     }
+}
+
+/// One stream for ffmpeg to write.
+struct Output {
+    /// `-map` value.
+    map: String,
+    format: TextFormat,
+    target: PathBuf,
+}
+
+/// Drops the `[Fonts]` and `[Graphics]` sections of an ASS file: embedded
+/// font and picture files, which come after all other sections or between
+/// them.
+fn without_attachments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut skipping = false;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            skipping = trimmed.eq_ignore_ascii_case("[fonts]")
+                || trimmed.eq_ignore_ascii_case("[graphics]");
+        }
+        if !skipping {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// Cleans the cache now and then once a day.
@@ -396,6 +539,27 @@ pub fn decode_text(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serves_ass_as_ass() {
+        assert_eq!(TextFormat::for_codec("ass"), TextFormat::Ass);
+        assert_eq!(TextFormat::for_codec("ssa"), TextFormat::Ass);
+        assert_eq!(TextFormat::for_codec("subrip"), TextFormat::WebVtt);
+        assert_eq!(TextFormat::from_extension("ass"), Some(TextFormat::Ass));
+        assert_eq!(TextFormat::from_extension("srt"), None);
+    }
+
+    #[test]
+    fn drops_embedded_fonts() {
+        let ass = "[Script Info]\r\nPlayResY: 1080\r\n\r\n[V4+ Styles]\r\nStyle: Default\r\n\r\n\
+                   [Fonts]\r\nfontname: a.ttf\r\nM3QE!\r\n\r\n[Graphics]\r\nfilename: b.png\r\n\
+                   [Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,[Fonts]\r\n";
+        assert_eq!(
+            without_attachments(ass),
+            "[Script Info]\r\nPlayResY: 1080\r\n\r\n[V4+ Styles]\r\nStyle: Default\r\n\r\n\
+             [Events]\r\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,[Fonts]\r\n"
+        );
+    }
 
     #[test]
     fn decodes_legacy_encodings() {
