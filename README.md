@@ -29,6 +29,14 @@ still missing (see [Roadmap](#roadmap)).
 - **On-the-fly transcoding** to H.264/AAC HLS with ffmpeg for everything else,
   including instant seeking anywhere in the file. Uses VideoToolbox on macOS;
   libx264, NVENC and Quick Sync are supported.
+- **Subtitles**, embedded or in files next to the video. Text subtitles (SRT,
+  ASS/SSA, WebVTT, MP4 timed text) are converted to WebVTT and drawn by the
+  client, so they never force a transcode; files in older encodings such as
+  Windows-1252 are converted to UTF-8. Image subtitles (Blu-ray PGS, DVD and
+  DVB) are burned into the video while transcoding. Watchip remembers the
+  subtitle language each user last picked and turns it on by itself, except
+  when the audio is already in that language; forced subtitles are always
+  shown.
 - **Accounts**: an admin created on first run, plus additional users. Watch
   progress, watched state, resume and *next episode* are per user.
 
@@ -120,6 +128,13 @@ Shows/
       Severance - S01E02.mkv
 ```
 
+Subtitle files are found when they're named after the video, optionally
+with a language and `forced`, `sdh` or `default`:
+`Blade Runner (1982).en.srt`, `Blade Runner (1982).sv.forced.srt`,
+`Blade Runner (1982).English.SDH.ass`. They can also be in a `Subs` folder
+next to the video, and a folder holding a single video takes any subtitle
+file in it (`English.srt`, `Subs/2_English.srt`).
+
 Scene-style names (`The.Matrix.1999.1080p.BluRay.x264.mkv`,
 `Show.Name.S01E02.720p.mkv`, `1x02`) work too. Folders named `Extras`,
 `Featurettes`, `Trailers` and files ending in `-trailer` or `-sample` are
@@ -156,7 +171,8 @@ crates/watchip-server/      The server (binary: watchip)
   src/media/                Finding ffmpeg, ffprobe
   src/metadata/             TMDB client and image cache
   src/playback/             Direct play vs. transcode decision, HLS transcoder
-  tests/                    End-to-end API and transcoding tests
+  src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS
+  tests/                    End-to-end API, transcoding and subtitle tests
 web/                        Web client (Preact + TypeScript + Vite)
   src/nav.ts                Arrow-key (spatial) navigation for TV remotes
   src/pages/                Screens
@@ -174,6 +190,14 @@ web/                        Web client (Preact + TypeScript + Vite)
    timestamps offset to match the playlist, so seeking is immediate and the
    player never notices the restart. ffmpeg is stopped when it gets far ahead
    of playback or nobody is watching, and old segments are deleted.
+
+4. Subtitles: the response lists every subtitle track and which one to
+   show. Text tracks come from `/api/play/{session}/subtitles/{id}.vtt`,
+   converted by ffmpeg the first time and cached under
+   `<data dir>/cache/subtitles` (an embedded track means reading the whole
+   video file once, so all its text tracks are converted together). The
+   client draws the cues itself, so they look the same everywhere. Choosing
+   an image track starts a transcode with the subtitles laid over the video.
 
 Stream URLs contain a random session id rather than the user's token, so
 `<video>` elements and native HLS players (Safari, TVs) can load them.
@@ -214,7 +238,8 @@ including as a hosted service, you must offer them its source code.
 
 ## Roadmap
 
-- Subtitles (text tracks to WebVTT, burn-in for image-based ones)
+- More subtitle formats: VobSub files (`.idx`/`.sub`), and ASS styling and
+  positioning (only the text is shown today)
 - Remuxing without re-encoding when only the container or audio is
   unsupported
 - HDR to SDR tone mapping (needs an ffmpeg build with `zscale`)

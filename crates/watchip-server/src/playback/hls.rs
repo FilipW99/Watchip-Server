@@ -19,6 +19,7 @@ use tokio::sync::Mutex;
 
 use crate::error::{ApiError, ApiResult};
 use crate::media::{background_command, ffmpeg_file_arg};
+use crate::subtitles::pgs;
 use crate::util::now;
 
 /// A requested segment this close ahead of the encoder is waited for rather
@@ -30,6 +31,19 @@ const SEGMENT_WAIT: Duration = Duration::from_secs(45);
 const MAX_AHEAD_SECS: u32 = 300;
 /// Segments further behind playback than this are deleted.
 const KEEP_BEHIND_SECS: u32 = 300;
+
+/// Image subtitles drawn onto the video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BurnIn {
+    /// A subtitle stream of the input file, by ffprobe index.
+    Stream(i64),
+    /// A PGS subtitle file (`.sup`).
+    File(PathBuf),
+}
+
+/// Where the part of a subtitle file needed for the current transcode is
+/// written, in the session's folder.
+const SUBTITLE_FILE: &str = "subtitles.sup";
 
 /// Everything ffmpeg needs besides the start position.
 #[derive(Debug, Clone)]
@@ -47,6 +61,7 @@ pub struct TranscodePlan {
     pub audio_bitrate_kbps: u32,
     /// Convert HDR (PQ/HLG) to SDR. Needs ffmpeg's zscale and tonemap filters.
     pub tonemap: bool,
+    pub burn_in: Option<BurnIn>,
 }
 
 impl TranscodePlan {
@@ -101,6 +116,28 @@ impl TranscodePlan {
         ));
         filters.push("format=yuv420p".to_string());
         filters.join(",")
+    }
+
+    /// The filter graph for burning in subtitles: the video is converted and
+    /// scaled as usual, the subtitle picture is scaled to the output width
+    /// (keeping its shape) and laid over the bottom of the frame. Subtitle
+    /// canvases are usually the size of the video, but 1080p subtitles on a
+    /// 4K video or on a cropped encode are common too.
+    fn burn_in_graph(&self, subtitle_input: &str) -> String {
+        let video_input = match self.video_stream {
+            Some(index) => format!("0:{index}"),
+            None => "0:v:0".to_string(),
+        };
+        let subtitle = match self.output_size() {
+            Some((width, _)) => format!("[{subtitle_input}]scale=w={width}:h=-1[sub];"),
+            None => format!("[{subtitle_input}]null[sub];"),
+        };
+        format!(
+            "[{video_input}]{video}[base];{subtitle}\
+             [base][sub]overlay=x=(main_w-overlay_w)/2:y=main_h-overlay_h:eof_action=pass,\
+             format=yuv420p[video]",
+            video = self.video_filter(),
+        )
     }
 
     fn encoder_args(&self) -> Vec<String> {
@@ -173,10 +210,35 @@ impl TranscodePlan {
         args.push("-i".into());
         args.push(ffmpeg_file_arg(input));
 
+        let subtitle_input = match &self.burn_in {
+            Some(BurnIn::Stream(index)) => Some(format!("0:{index}")),
+            Some(BurnIn::File(_)) => {
+                // The file is cut to start near the start position (see
+                // `HlsStream::spawn`) and read from its beginning, as ffmpeg
+                // can't seek in it reliably. Its timeline starts at zero like
+                // the video's: -seek_timestamp keeps ffmpeg from moving it to
+                // the first subtitle, and -itsoffset lines it up with -ss.
+                args.extend(["-seek_timestamp", "1"].map(OsString::from));
+                if start_secs > 0 {
+                    args.extend(["-itsoffset".into(), format!("-{start_secs}").into()]);
+                }
+                args.push("-i".into());
+                args.push(ffmpeg_file_arg(&out_dir.join(SUBTITLE_FILE)));
+                Some("1:s:0".to_string())
+            }
+            None => None,
+        };
+
         let mut push = |values: &[&str]| args.extend(values.iter().map(OsString::from));
-        match self.video_stream {
-            Some(index) => push(&["-map", &format!("0:{index}")]),
-            None => push(&["-map", "0:v:0?"]),
+        match &subtitle_input {
+            Some(subtitle_input) => {
+                push(&["-filter_complex", &self.burn_in_graph(subtitle_input)]);
+                push(&["-map", "[video]"]);
+            }
+            None => match self.video_stream {
+                Some(index) => push(&["-map", &format!("0:{index}")]),
+                None => push(&["-map", "0:v:0?"]),
+            },
         }
         match self.audio_stream {
             Some(index) => push(&["-map", &format!("0:{index}")]),
@@ -184,7 +246,9 @@ impl TranscodePlan {
         }
         push(&["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]);
 
-        push(&["-vf", &self.video_filter()]);
+        if subtitle_input.is_none() {
+            push(&["-vf", &self.video_filter()]);
+        }
         let encoder_args = self.encoder_args();
         push(&encoder_args.iter().map(String::as_str).collect::<Vec<_>>());
         push(&["-force_key_frames", &format!("expr:gte(t,n_forced*{seg})")]);
@@ -402,6 +466,14 @@ impl HlsStream {
 
     async fn spawn(&self, start_segment: u32) -> ApiResult<Job> {
         tokio::fs::create_dir_all(&self.dir).await?;
+        if let Some(BurnIn::File(file)) = &self.plan.burn_in {
+            let data = tokio::fs::read(file)
+                .await
+                .map_err(|err| anyhow::anyhow!("reading {}: {err}", file.display()))?;
+            let start_secs = start_segment as f64 * self.plan.segment_secs as f64;
+            let part = pgs::from_position(&data, start_secs);
+            tokio::fs::write(self.dir.join(SUBTITLE_FILE), part).await?;
+        }
         let args = self.plan.ffmpeg_args(&self.input, &self.dir, start_segment);
         let log = std::fs::OpenOptions::new()
             .create(true)
@@ -509,6 +581,7 @@ mod tests {
             max_video_bitrate_kbps: 10_000,
             audio_bitrate_kbps: 192,
             tonemap: false,
+            burn_in: None,
         }
     }
 
@@ -567,6 +640,60 @@ mod tests {
             out.join("ffmpeg.m3u8").display()
         );
         assert!(joined.ends_with(&expected_end), "{joined}");
+    }
+
+    #[test]
+    fn burns_in_embedded_subtitles() {
+        let plan = TranscodePlan {
+            burn_in: Some(BurnIn::Stream(3)),
+            ..plan()
+        };
+        let args: Vec<String> = plan
+            .ffmpeg_args(Path::new("/m/movie.mkv"), Path::new("/t"), 10)
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let joined = args.join(" ");
+        assert!(
+            joined.contains("-ss 60 -i file:/m/movie.mkv -filter_complex"),
+            "{joined}"
+        );
+        let graph = &args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
+        assert!(graph.starts_with("[0:0]scale="), "{graph}");
+        assert!(graph.contains("[0:3]scale=w=1920:h=-1[sub]"), "{graph}");
+        assert!(graph.contains("[base][sub]overlay="), "{graph}");
+        assert!(graph.ends_with("format=yuv420p[video]"), "{graph}");
+        assert!(joined.contains("-map [video] -map 0:1 -sn"), "{joined}");
+        assert!(!args.contains(&"-vf".to_string()));
+    }
+
+    #[test]
+    fn burns_in_subtitle_files() {
+        let plan = TranscodePlan {
+            burn_in: Some(BurnIn::File("/m/movie.sup".into())),
+            ..plan()
+        };
+        let args = |start: u32| -> String {
+            plan.ffmpeg_args(Path::new("/m/movie.mkv"), Path::new("/t"), start)
+                .into_iter()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let subtitles = Path::new("/t").join(SUBTITLE_FILE);
+        let joined = args(10);
+        assert!(
+            joined.contains(&format!(
+                "-ss 60 -i file:/m/movie.mkv -seek_timestamp 1 -itsoffset -60 -i file:{}",
+                subtitles.display()
+            )),
+            "{joined}"
+        );
+        assert!(joined.contains("[1:s:0]scale=w=1920:h=-1[sub]"), "{joined}");
+        assert!(args(0).contains(&format!(
+            "-i file:/m/movie.mkv -seek_timestamp 1 -i file:{}",
+            subtitles.display()
+        )));
     }
 
     #[test]

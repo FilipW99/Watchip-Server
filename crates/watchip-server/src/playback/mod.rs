@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::subtitles::SubtitleTrack;
 use crate::util::{now, random_id};
 use decision::PlayMethod;
 use hls::HlsStream;
@@ -31,6 +32,8 @@ pub struct PlaySession {
     pub file_path: PathBuf,
     pub method: PlayMethod,
     pub hls: Option<HlsStream>,
+    /// The file's subtitle tracks, as offered when playback started.
+    pub subtitles: Vec<SubtitleTrack>,
     pub created_at: i64,
     last_access: AtomicI64,
 }
@@ -68,6 +71,7 @@ pub struct NewSession {
     pub file_id: i64,
     pub file_path: PathBuf,
     pub hls: Option<(hls::TranscodePlan, f64, PathBuf)>,
+    pub subtitles: Vec<SubtitleTrack>,
 }
 
 impl PlaybackManager {
@@ -101,6 +105,7 @@ impl PlaybackManager {
             file_path: new.file_path,
             method,
             hls,
+            subtitles: new.subtitles,
             created_at: now(),
             last_access: AtomicI64::new(now()),
         });

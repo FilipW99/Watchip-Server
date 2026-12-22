@@ -7,7 +7,7 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 
-use super::{background_command, ffmpeg_file_arg};
+use super::{background_command, ffmpeg_file_arg, language};
 use crate::db::items::FileInfo;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -29,6 +29,9 @@ pub struct StreamInfo {
     pub default: bool,
     #[serde(default)]
     pub forced: bool,
+    /// Subtitles for the deaf and hard of hearing (SDH).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hearing_impaired: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +84,8 @@ struct Disposition {
     forced: i64,
     #[serde(default)]
     attached_pic: i64,
+    #[serde(default)]
+    hearing_impaired: i64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -130,10 +135,11 @@ fn to_file_info(probe: ProbeOutput, file: &Path) -> FileInfo {
                 .unwrap_or_else(|| "unknown".to_string()),
             codec: s.codec_name.clone(),
             profile: s.profile.clone(),
-            language: s.tags.language.clone().filter(|l| l != "und"),
+            language: s.tags.language.as_deref().and_then(language::normalize),
             title: s.tags.title.clone(),
             default: s.disposition.default != 0,
             forced: s.disposition.forced != 0,
+            hearing_impaired: s.disposition.hearing_impaired != 0,
             channels: s.channels,
             width: s.width,
             height: s.height,
@@ -225,6 +231,8 @@ mod tests {
              "disposition": {"default": 1}, "tags": {"language": "swe"}},
             {"index": 3, "codec_type": "subtitle", "codec_name": "subrip",
              "disposition": {"default": 0, "forced": 1}, "tags": {"language": "und"}},
+            {"index": 5, "codec_type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+             "disposition": {"hearing_impaired": 1}, "tags": {"language": "deu"}},
             {"index": 4, "codec_type": "video", "codec_name": "mjpeg",
              "disposition": {"attached_pic": 1}}
         ],
@@ -245,9 +253,11 @@ mod tests {
         assert_eq!(info.audio_channels, Some(2));
         let streams: Vec<StreamInfo> =
             serde_json::from_str(info.streams_json.as_deref().unwrap()).unwrap();
-        assert_eq!(streams.len(), 4, "cover art is dropped");
+        assert_eq!(streams.len(), 5, "cover art is dropped");
         assert_eq!(streams[3].language, None, "'und' language is dropped");
         assert!(streams[3].forced);
+        assert_eq!(streams[4].language.as_deref(), Some("ger"), "normalised");
+        assert!(streams[4].hearing_impaired);
     }
 
     #[test]

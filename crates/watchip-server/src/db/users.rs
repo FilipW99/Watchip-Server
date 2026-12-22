@@ -67,6 +67,27 @@ pub async fn find_with_hash(
         .await
 }
 
+/// The subtitle language the user last chose (`None` for off).
+pub async fn subtitle_language(pool: &SqlitePool, id: i64) -> sqlx::Result<Option<String>> {
+    sqlx::query_scalar("SELECT subtitle_language FROM users WHERE id = ?")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn set_subtitle_language(
+    pool: &SqlitePool,
+    id: i64,
+    language: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE users SET subtitle_language = ? WHERE id = ?")
+        .bind(language)
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
 pub async fn set_password(pool: &SqlitePool, id: i64, password_hash: &str) -> sqlx::Result<()> {
     sqlx::query("UPDATE users SET password_hash = ? WHERE id = ?")
         .bind(password_hash)

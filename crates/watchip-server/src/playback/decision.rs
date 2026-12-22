@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::items::MediaFile;
 use crate::media::probe::StreamInfo;
+use crate::subtitles::{self, SubtitleFormat, SubtitleTrack};
 
 /// What a client says it can play natively. Codec names use ffprobe's
 /// spelling: h264, hevc, vp9, av1, aac, mp3, opus, flac, ac3, eac3, ...
@@ -45,14 +46,25 @@ pub struct Decision {
 }
 
 /// Picks direct play when the client supports the container and every
-/// codec; otherwise HLS. `audio` is the stream the user wants to hear.
+/// codec; otherwise HLS. `audio` is the stream the user wants to hear and
+/// `subtitle` the subtitles to show; image subtitles need burning in.
 pub fn decide(
     file: &MediaFile,
     caps: &ClientCapabilities,
     audio: Option<&StreamInfo>,
     default_audio: Option<&StreamInfo>,
+    subtitle: Option<&SubtitleTrack>,
 ) -> Decision {
     let mut reasons = Vec::new();
+
+    if let Some(subtitle) = subtitle
+        && subtitle.format == SubtitleFormat::Image
+    {
+        reasons.push(format!(
+            "{} subtitles are burned into the video",
+            subtitles::codec_label(&subtitle.codec)
+        ));
+    }
 
     match file.container.as_deref() {
         Some(container) => {
@@ -168,6 +180,7 @@ mod tests {
             title: None,
             default: false,
             forced: false,
+            hearing_impaired: false,
             channels: Some(2),
             width: None,
             height: None,
@@ -193,6 +206,7 @@ mod tests {
             &browser(),
             Some(&a),
             Some(&a),
+            None,
         );
         assert_eq!(d.method, PlayMethod::Direct, "{:?}", d.reasons);
         let d = decide(
@@ -200,6 +214,7 @@ mod tests {
             &browser(),
             Some(&a),
             Some(&a),
+            None,
         );
         assert_eq!(d.method, PlayMethod::Direct);
     }
@@ -213,7 +228,8 @@ mod tests {
                 &file("mkv", "h264", "yuv420p"),
                 &browser(),
                 Some(&aac),
-                Some(&aac)
+                Some(&aac),
+                None
             )
             .method,
             PlayMethod::Hls
@@ -223,7 +239,8 @@ mod tests {
                 &file("mp4", "hevc", "yuv420p"),
                 &browser(),
                 Some(&aac),
-                Some(&aac)
+                Some(&aac),
+                None
             )
             .method,
             PlayMethod::Hls
@@ -233,7 +250,8 @@ mod tests {
                 &file("mp4", "h264", "yuv420p"),
                 &browser(),
                 Some(&ac3),
-                Some(&ac3)
+                Some(&ac3),
+                None
             )
             .method,
             PlayMethod::Hls
@@ -243,7 +261,8 @@ mod tests {
                 &file("mp4", "h264", "yuv420p10le"),
                 &browser(),
                 Some(&aac),
-                Some(&aac)
+                Some(&aac),
+                None
             )
             .method,
             PlayMethod::Hls
@@ -259,6 +278,7 @@ mod tests {
             &browser(),
             Some(&second),
             Some(&first),
+            None,
         );
         assert_eq!(d.method, PlayMethod::Hls);
     }
@@ -269,14 +289,43 @@ mod tests {
         unprobed.probed_at = None;
         unprobed.video_codec = None;
         assert_eq!(
-            decide(&unprobed, &browser(), None, None).method,
+            decide(&unprobed, &browser(), None, None, None).method,
             PlayMethod::Direct
         );
         unprobed.container = Some("mkv".into());
         assert_eq!(
-            decide(&unprobed, &browser(), None, None).method,
+            decide(&unprobed, &browser(), None, None, None).method,
             PlayMethod::Hls
         );
+    }
+
+    #[test]
+    fn burns_in_image_subtitles() {
+        let a = audio(1, "aac");
+        let track = |codec: &str, format| SubtitleTrack {
+            id: "2".into(),
+            codec: codec.into(),
+            format,
+            language: None,
+            title: None,
+            default: false,
+            forced: false,
+            hearing_impaired: false,
+            external: false,
+            source: subtitles::TrackSource::Embedded(2),
+        };
+        let mp4 = file("mp4", "h264", "yuv420p");
+        let srt = track("subrip", SubtitleFormat::Text);
+        let d = decide(&mp4, &browser(), Some(&a), Some(&a), Some(&srt));
+        assert_eq!(
+            d.method,
+            PlayMethod::Direct,
+            "text subtitles are drawn by the client"
+        );
+        let pgs = track("hdmv_pgs_subtitle", SubtitleFormat::Image);
+        let d = decide(&mp4, &browser(), Some(&a), Some(&a), Some(&pgs));
+        assert_eq!(d.method, PlayMethod::Hls);
+        assert_eq!(d.reasons, ["PGS subtitles are burned into the video"]);
     }
 
     #[test]
@@ -286,7 +335,13 @@ mod tests {
             max_height: Some(720),
             ..browser()
         };
-        let d = decide(&file("mp4", "h264", "yuv420p"), &caps, Some(&a), Some(&a));
+        let d = decide(
+            &file("mp4", "h264", "yuv420p"),
+            &caps,
+            Some(&a),
+            Some(&a),
+            None,
+        );
         assert_eq!(d.method, PlayMethod::Hls);
     }
 }

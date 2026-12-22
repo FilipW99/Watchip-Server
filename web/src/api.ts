@@ -82,6 +82,20 @@ export interface StreamInfo {
   height?: number;
 }
 
+export interface SubtitleTrack {
+  id: string;
+  codec: string;
+  /** Text tracks come as WebVTT; image tracks are burned into the video. */
+  format: 'text' | 'image';
+  language?: string;
+  title?: string;
+  default: boolean;
+  forced: boolean;
+  hearing_impaired: boolean;
+  external: boolean;
+  url?: string;
+}
+
 export interface MediaFile {
   id: number;
   path: string;
@@ -132,8 +146,22 @@ export interface PlayResponse {
   reasons: string[];
   file: MediaFile;
   audio_streams: StreamInfo[];
-  subtitle_streams: StreamInfo[];
   selected_audio: number | null;
+  subtitles: SubtitleTrack[];
+  /** The subtitle track to show, if any. */
+  subtitle: string | null;
+}
+
+export interface PlayOptions {
+  force_transcode?: boolean;
+  audio_stream?: number;
+  /** A subtitle track id, or 'none'. Left out, the server picks. */
+  subtitle?: string;
+  file_id?: number;
+}
+
+export interface Preferences {
+  subtitle_language: string | null;
 }
 
 export interface Settings {
@@ -281,6 +309,8 @@ export const api = {
     request<{ token: string; user: User }>('POST', '/api/auth/login', { username, password, device_name: deviceName() }),
   logout: () => request<unknown>('POST', '/api/auth/logout'),
   me: () => request<User>('GET', '/api/auth/me'),
+  preferences: () => request<Preferences>('GET', '/api/auth/me/preferences'),
+  setPreferences: (body: Preferences) => request<Preferences>('PUT', '/api/auth/me/preferences', body),
 
   home: () => request<Home>('GET', '/api/home'),
   libraries: () => request<Library[]>('GET', '/api/libraries'),
@@ -305,7 +335,7 @@ export const api = {
     request<MetadataCandidate[]>('GET', `/api/metadata/search?kind=${kind}&q=${encodeURIComponent(q)}`),
   setMatch: (id: number, tmdbId: number) => request<unknown>('PUT', `/api/items/${id}/match`, { tmdb_id: tmdbId }),
 
-  play: (id: number, body: { capabilities: Capabilities; force_transcode?: boolean; audio_stream?: number; file_id?: number }) =>
+  play: (id: number, body: PlayOptions & { capabilities: Capabilities }) =>
     request<PlayResponse>('POST', `/api/items/${id}/play`, body),
   stopPlayback: (sessionId: string) => request<unknown>('DELETE', `/api/play/${sessionId}`),
 

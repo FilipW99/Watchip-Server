@@ -150,6 +150,7 @@ pub struct Paths {
     pub data_dir: PathBuf,
     pub database: PathBuf,
     pub image_cache: PathBuf,
+    pub subtitle_cache: PathBuf,
     pub transcodes: PathBuf,
     pub web_dir: Option<PathBuf>,
 }
@@ -168,6 +169,7 @@ impl Paths {
         Ok(Self {
             database: data_dir.join("watchip.db"),
             image_cache: data_dir.join("cache").join("images"),
+            subtitle_cache: data_dir.join("cache").join("subtitles"),
             transcodes,
             web_dir: config.server.web_dir.clone().or_else(find_web_dir),
             data_dir,
@@ -175,7 +177,12 @@ impl Paths {
     }
 
     pub fn create_dirs(&self) -> anyhow::Result<()> {
-        for dir in [&self.data_dir, &self.image_cache, &self.transcodes] {
+        for dir in [
+            &self.data_dir,
+            &self.image_cache,
+            &self.subtitle_cache,
+            &self.transcodes,
+        ] {
             std::fs::create_dir_all(dir)
                 .with_context(|| format!("creating directory {}", dir.display()))?;
         }

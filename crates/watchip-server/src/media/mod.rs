@@ -4,6 +4,7 @@
 //! itself carries no ffmpeg licence obligations.
 
 pub mod ffmpeg;
+pub mod language;
 pub mod probe;
 
 use std::ffi::OsString;

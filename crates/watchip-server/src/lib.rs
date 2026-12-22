@@ -10,6 +10,7 @@ pub mod media;
 pub mod metadata;
 pub mod playback;
 pub mod state;
+pub mod subtitles;
 pub mod util;
 pub mod web;
 
@@ -64,6 +65,7 @@ pub async fn serve(config: Config) -> anyhow::Result<()> {
         state.config.transcode.idle_timeout_secs,
     );
     library::spawn_periodic_scans(&state);
+    subtitles::webvtt::spawn_cleanup(state.subtitles.clone());
 
     let listener = tokio::net::TcpListener::bind(bind)
         .await

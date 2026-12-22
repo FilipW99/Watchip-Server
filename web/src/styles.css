@@ -1075,6 +1075,55 @@ p {
   color: #000;
   transform: scale(1.1);
 }
+/* Marks a button whose feature is on, e.g. subtitles. */
+.icon-btn-on {
+  box-shadow: inset 0 -0.2rem 0 var(--accent);
+}
+
+/* Subtitles, sized by screen height so they read the same on a TV and a
+   laptop. They move up while the controls are showing. */
+.player-subs {
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 7vh;
+  text-align: center;
+  pointer-events: none;
+  transition: bottom 0.25s ease;
+}
+.player.show-controls .player-subs {
+  bottom: 13rem;
+}
+.player-cue {
+  margin-top: 0.4em;
+  color: #fff;
+  font-size: 4.6vh;
+  font-weight: 500;
+  line-height: 1.25;
+  text-shadow: 0 0 0.12em #000, 0 0 0.25em #000, 0.05em 0.05em 0.1em #000;
+}
+.player-cue-line > span {
+  padding: 0 0.25em;
+  border-radius: 0.15em;
+  background: rgba(0, 0, 0, 0.35);
+}
+.cue-i {
+  font-style: italic;
+}
+.cue-b {
+  font-weight: 700;
+}
+.cue-u {
+  text-decoration: underline;
+}
+.player-subs-notice {
+  display: inline-block;
+  padding: 0.4rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #d0d4da;
+  font-size: 1rem;
+}
 
 @media (max-width: 700px) {
   .detail-main {
