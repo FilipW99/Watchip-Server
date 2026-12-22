@@ -52,8 +52,10 @@ struct ServerPickerView: View {
                             )
                         }
                     }
-                    if nearby.isEmpty && !discovery.searching {
-                        Text("No servers found on this network.")
+                    // Never empty, so the section keeps its height (an
+                    // empty one leaves its header on top of the next).
+                    if nearby.isEmpty {
+                        Text(discovery.searching ? "Looking for servers…" : "No servers found on this network.")
                             .foregroundStyle(.secondary)
                     }
                 } header: {
