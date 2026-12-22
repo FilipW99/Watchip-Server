@@ -17,6 +17,13 @@
 //! complete up front, with segments of slightly different lengths. ffmpeg's
 //! segment muxer cuts at exactly those keyframes, and restarts after a
 //! seek begin at the keyframe that starts the segment.
+//!
+//! ffmpeg writes nothing until the audio track's first frame arrives, so a
+//! track that starts a minute into the file would hold up the first segment
+//! for as long as reading (and decoding) that minute takes. Jobs starting
+//! before such a track play silence instead, and stop at the segment where
+//! the track begins; the job from there fills the rest of that segment with
+//! silence.
 
 use std::ffi::OsString;
 use std::fmt::Write as _;
@@ -46,9 +53,19 @@ const MAX_AHEAD_SECS: u32 = 300;
 /// Segments further behind playback than this are deleted.
 const KEEP_BEHIND_SECS: u32 = 300;
 /// A job decoding on the graphics card that hasn't finished its first
-/// segment by then has failed: ffmpeg doesn't recover by itself, and some
-/// formats keep it running without producing anything.
+/// segment, and hasn't encoded a frame for this long, has failed: ffmpeg
+/// doesn't recover by itself, and some formats keep it running without
+/// producing anything.
 const CARD_STALL: Duration = Duration::from_secs(10);
+/// Where ffmpeg lists the video frames it encodes, in the session's folder,
+/// for jobs on the card (see `CudaFilters::frame_log`).
+const FRAME_LOG: &str = "encoded-frames.txt";
+
+/// Audio that starts this much after a job's start is filled in with
+/// silence. Less is left as it is: players cope with that.
+const LATE_AUDIO_SECS: f64 = 0.5;
+/// Silence, in the format the audio is converted to.
+const SILENCE: &str = "anullsrc=r=48000:cl=stereo";
 
 /// Copied video: segments are at least `segment_secs` long, so they end at
 /// the first keyframe after that. Files whose keyframes are further apart
@@ -112,6 +129,10 @@ pub struct TranscodePlan {
     /// With copied video: copy the audio unchanged too, instead of
     /// converting it to AAC. The value is its HLS CODECS name.
     pub copy_audio: Option<String>,
+    /// Where the audio track starts, in seconds from the start of the file:
+    /// 0 when it starts with the video (or that isn't known), infinite when
+    /// it has no packets at all.
+    pub audio_start_secs: f64,
 }
 
 /// Video copied into the stream as it is.
@@ -131,6 +152,26 @@ pub struct CopiedVideo {
 pub struct CudaFilters {
     /// Convert HDR to SDR on the card too, with `tonemap_cuda`.
     pub tonemap: bool,
+    /// Have ffmpeg list the frames it encodes (`-stats_enc_post`, ffmpeg 6.1
+    /// and later), so that a slow first segment isn't taken for a card that
+    /// stalled. ffmpeg's `-progress` reports stay silent until the first
+    /// segment's audio arrives.
+    pub frame_log: bool,
+}
+
+/// Where a job's audio comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum JobAudio {
+    /// No audio track was chosen.
+    None,
+    /// The audio track.
+    Track,
+    /// The audio track, which starts during the job's first segment, after
+    /// silence.
+    Padded,
+    /// Silence: the audio track starts in segment `until` or later. The job
+    /// stops there.
+    Silence { until: u32 },
 }
 
 /// The ffmpeg that runs a stream's transcodes.
@@ -305,10 +346,44 @@ impl TranscodePlan {
         args
     }
 
-    /// The ffmpeg command line for producing segments from `start_segment`.
-    pub fn ffmpeg_args(&self, input: &Path, out_dir: &Path, start_segment: u32) -> Vec<OsString> {
+    /// Where the audio of a job starting at `start_segment` comes from.
+    fn job_audio(&self, segments: &Segments, start_segment: u32) -> JobAudio {
+        if self.audio_stream.is_none() {
+            return JobAudio::None;
+        }
+        let late_by = self.audio_start_secs - segments.start(start_segment);
+        // Copied audio can't be padded with silence; it isn't copied when it
+        // starts late.
+        if self.copy_audio.is_some() || !audio_starts_late(late_by) {
+            return JobAudio::Track;
+        }
+        let until = match self.audio_start_secs < segments.duration {
+            true => segments.index_at(self.audio_start_secs),
+            false => segments.count(),
+        };
+        match until > start_segment {
+            true => JobAudio::Silence { until },
+            false => JobAudio::Padded,
+        }
+    }
+
+    /// The ffmpeg command line for producing segments from `start_segment`,
+    /// and the segment after the last one it produces.
+    pub fn ffmpeg_args(
+        &self,
+        segments: &Segments,
+        input: &Path,
+        out_dir: &Path,
+        start_segment: u32,
+    ) -> (Vec<OsString>, u32) {
         let seg = self.segment_secs;
         let start_secs = start_segment as u64 * seg as u64;
+        let audio = self.job_audio(segments, start_segment);
+        let end_segment = match audio {
+            JobAudio::Silence { until } => until,
+            _ => segments.count(),
+        };
+        let length = segments.start(end_segment) - segments.start(start_segment);
         let mut args: Vec<OsString> = Vec::new();
         let mut push = |values: &[&str]| args.extend(values.iter().map(OsString::from));
 
@@ -340,6 +415,18 @@ impl TranscodePlan {
             }
             None => None,
         };
+        let silence_input = match audio {
+            JobAudio::Silence { .. } => {
+                let index = match &self.burn_in {
+                    Some(BurnIn::File(_)) => 2,
+                    _ => 1,
+                };
+                args.extend(["-f", "lavfi", "-i"].map(OsString::from));
+                args.push(format!("{SILENCE}:d={length:.6}").into());
+                Some(index)
+            }
+            _ => None,
+        };
 
         let mut push = |values: &[&str]| args.extend(values.iter().map(OsString::from));
         match &subtitle_input {
@@ -352,9 +439,10 @@ impl TranscodePlan {
                 None => push(&["-map", "0:v:0?"]),
             },
         }
-        match self.audio_stream {
-            Some(index) => push(&["-map", &format!("0:{index}")]),
-            None => push(&["-an"]),
+        match (silence_input, self.audio_stream) {
+            (Some(input), _) => push(&["-map", &format!("{input}:a:0")]),
+            (None, Some(index)) => push(&["-map", &format!("0:{index}")]),
+            (None, None) => push(&["-an"]),
         }
         push(&["-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1"]);
 
@@ -364,6 +452,11 @@ impl TranscodePlan {
         let encoder_args = self.encoder_args();
         push(&encoder_args.iter().map(String::as_str).collect::<Vec<_>>());
         push(&["-force_key_frames", &format!("expr:gte(t,n_forced*{seg})")]);
+        if self.cuda.is_some_and(|cuda| cuda.frame_log) {
+            let log = out_dir.join(FRAME_LOG);
+            push(&["-stats_enc_post:v:0", &log.to_string_lossy()]);
+            push(&["-stats_enc_post_fmt:v:0", "{n}"]);
+        }
 
         if self.audio_stream.is_some() {
             push(&[
@@ -377,8 +470,15 @@ impl TranscodePlan {
                 &format!("{}k", self.audio_bitrate_kbps),
             ]);
         }
+        if audio == JobAudio::Padded {
+            // The job starts at zero after seeking.
+            push(&["-af", &padding_filter(0.0)]);
+        }
 
         push(&["-max_muxing_queue_size", "2048"]);
+        if let JobAudio::Silence { .. } = audio {
+            push(&["-t", &format!("{length:.6}")]);
+        }
         if start_secs > 0 {
             // Keep timestamps on the playlist's timeline after seeking.
             push(&["-output_ts_offset", &start_secs.to_string()]);
@@ -402,7 +502,7 @@ impl TranscodePlan {
         ]);
         args.push(out_dir.join("%d.ts").into_os_string());
         args.push(out_dir.join("ffmpeg.m3u8").into_os_string());
-        args
+        (args, end_segment)
     }
 
     /// The ffmpeg command line for copying the video (and maybe the audio)
@@ -422,11 +522,28 @@ impl TranscodePlan {
             .keyframes
             .as_ref()
             .expect("copied video has keyframe segments");
+        let audio = self.job_audio(segments, start_segment);
+        // The run produces no segment from `stop` on.
+        let stop = match audio {
+            JobAudio::Silence { until } => until,
+            _ => total,
+        };
         // Cut points are the starts of the segments after the first, up to
         // `last` (exclusive). When that isn't the end, the run's final
         // segment goes on to the end of the file and isn't used.
-        let last = total.min(start_segment.saturating_add(MAX_CUTS_PER_JOB + 1));
-        let end_segment = if last == total { total } else { last - 1 };
+        let last = total
+            .min(start_segment.saturating_add(MAX_CUTS_PER_JOB + 1))
+            .min(stop.saturating_add(1));
+        let end_segment = if last == total && stop == total {
+            total
+        } else {
+            last - 1
+        };
+        // Where the run's audio starts: the seek point.
+        let seek = match start_segment {
+            0 => 0.0,
+            n => cuts.seeks[n as usize],
+        };
         // The segment muxer measures cut points from the first video packet
         // it gets, which is the keyframe starting `start_segment`.
         let base = match start_segment {
@@ -447,11 +564,21 @@ impl TranscodePlan {
         // The file's own timestamps throughout, so every run lines up.
         push(&["-copyts"]);
         if start_segment > 0 {
-            let seek = cuts.seeks[start_segment as usize];
             push(&["-seek_timestamp", "1", "-ss", &format!("{seek:.6}")]);
         }
         args.push("-i".into());
         args.push(ffmpeg_file_arg(input));
+        let silence = matches!(audio, JobAudio::Silence { .. });
+        if silence {
+            // On the file's timeline, from the seek point to the cut where
+            // the audio track takes over.
+            let length = segments.start(stop) - seek;
+            if seek > 0.0 {
+                args.extend(["-itsoffset".into(), format!("{seek:.6}").into()]);
+            }
+            args.extend(["-f", "lavfi", "-i"].map(OsString::from));
+            args.push(format!("{SILENCE}:d={length:.6}").into());
+        }
 
         let mut push = |values: &[&str]| args.extend(values.iter().map(OsString::from));
         match self.video_stream {
@@ -459,6 +586,7 @@ impl TranscodePlan {
             None => push(&["-map", "0:v:0"]),
         }
         match self.audio_stream {
+            Some(_) if silence => push(&["-map", "1:a:0"]),
             Some(index) => push(&["-map", &format!("0:{index}")]),
             None => push(&["-an"]),
         }
@@ -478,6 +606,9 @@ impl TranscodePlan {
                     &format!("{}k", self.audio_bitrate_kbps),
                 ]),
             }
+        }
+        if audio == JobAudio::Padded {
+            push(&["-af", &padding_filter(seek)]);
         }
         if start_segment > 0 {
             // ffmpeg seeks to a keyframe at or before the seek point, often
@@ -510,6 +641,20 @@ impl TranscodePlan {
         args.push(out_dir.join(format!("{prefix}%d.part")).into_os_string());
         (args, end_segment)
     }
+}
+
+/// Whether audio starting this many seconds after the video is filled in
+/// with silence. Such a track isn't copied.
+pub fn audio_starts_late(secs: f64) -> bool {
+    secs > LATE_AUDIO_SECS
+}
+
+/// Audio filter that fills the time from `from_secs` (on the timeline the
+/// filter sees) to the first audio frame with silence, at the sample rate
+/// the audio is converted to.
+fn padding_filter(from_secs: f64) -> String {
+    let first = (from_secs * 48_000.0).round() as i64;
+    format!("aresample=48000:async=1:first_pts={first}")
 }
 
 /// The HLS CODECS name of a video stream that is copied, e.g. avc1.640029.
@@ -736,7 +881,9 @@ struct Job {
     next_missing: u32,
     /// Decoding on the graphics card.
     on_card: bool,
-    started: Instant,
+    /// Size of the job's frame log when last looked at, and when it last
+    /// grew (the start, until it does).
+    frame_log: (u64, Instant),
     /// Set for jobs copying the video.
     copy: Option<CopyJob>,
 }
@@ -896,7 +1043,7 @@ impl HlsStream {
     }
 
     /// Notices a job on the graphics card that failed before its first
-    /// segment: ffmpeg exited, or has produced nothing for `CARD_STALL`. The
+    /// segment: ffmpeg exited, or has encoded nothing for `CARD_STALL`. The
     /// stream then switches to the processor (with a warning in the log) and
     /// this returns true; the caller starts a new job.
     async fn card_failed(&self, job: &mut Job) -> bool {
@@ -908,7 +1055,7 @@ impl HlsStream {
         } else if self.card_stalled(job) {
             let _ = job.child.kill().await;
             format!(
-                "ffmpeg produced nothing for {} seconds",
+                "ffmpeg encoded nothing for {} seconds",
                 CARD_STALL.as_secs()
             )
         } else {
@@ -924,16 +1071,21 @@ impl HlsStream {
         true
     }
 
-    /// Whether a job on the card has had long enough for its first segment.
-    /// The time only counts once the warm-up has compiled the CUDA filters;
-    /// before that, compiling alone can take half a minute.
-    fn card_stalled(&self, job: &Job) -> bool {
+    /// Whether a job on the card has gone `CARD_STALL` without encoding a
+    /// frame. The time only counts once the warm-up has compiled the CUDA
+    /// filters; before that, compiling alone can take half a minute. Without
+    /// a frame log, it counts from the job's start.
+    fn card_stalled(&self, job: &mut Job) -> bool {
+        let size = std::fs::metadata(self.dir.join(FRAME_LOG)).map_or(0, |m| m.len());
+        if size > job.frame_log.0 {
+            job.frame_log = (size, Instant::now());
+        }
         let since = match &self.transcoder.cuda {
             Some(cuda) => match cuda.warmed_up_at() {
-                Some(warm) => job.started.max(warm),
+                Some(warm) => job.frame_log.1.max(warm),
                 None => return false,
             },
-            None => job.started,
+            None => job.frame_log.1,
         };
         since.elapsed() >= CARD_STALL
     }
@@ -950,6 +1102,8 @@ impl HlsStream {
         }
         let fell_back = self.fell_back_to_processor();
         let on_card = self.plan.cuda.is_some() && !fell_back;
+        // A previous job's frames mustn't count for this one.
+        let _ = tokio::fs::remove_file(self.dir.join(FRAME_LOG)).await;
         let (args, end_segment, copy) = match &self.plan.copy_video {
             Some(_) => {
                 let number = self.jobs_started.fetch_add(1, Ordering::Relaxed);
@@ -964,15 +1118,13 @@ impl HlsStream {
                 (args, end, Some(CopyJob { prefix, listed: 0 }))
             }
             None => {
-                let args = match fell_back {
-                    false => self.plan.ffmpeg_args(&self.input, &self.dir, start_segment),
-                    true => {
-                        self.plan
-                            .on_processor()
-                            .ffmpeg_args(&self.input, &self.dir, start_segment)
-                    }
+                let plan = match fell_back {
+                    false => &self.plan,
+                    true => &self.plan.on_processor(),
                 };
-                (args, self.total_segments, None)
+                let (args, end) =
+                    plan.ffmpeg_args(&self.segments, &self.input, &self.dir, start_segment);
+                (args, end, None)
             }
         };
         let log = std::fs::OpenOptions::new()
@@ -1002,7 +1154,7 @@ impl HlsStream {
             end_segment,
             next_missing: start_segment,
             on_card,
-            started: Instant::now(),
+            frame_log: (0, Instant::now()),
             copy,
         })
     }
@@ -1011,7 +1163,7 @@ impl HlsStream {
     /// them, after giving a copying job's segments their real names.
     async fn advance(&self, job: &mut Job) {
         if let Some(copy) = &mut job.copy {
-            collect_finished(&self.dir, copy).await;
+            collect_finished(&self.dir, copy, job.end_segment).await;
         }
         while job.next_missing < job.end_segment && self.segment_path(job.next_missing).is_file() {
             job.next_missing += 1;
@@ -1025,7 +1177,7 @@ impl HlsStream {
         let Some(copy) = &mut job.copy else {
             return;
         };
-        collect_finished(&self.dir, copy).await;
+        collect_finished(&self.dir, copy, job.end_segment).await;
         let prefix = copy.prefix.clone();
         if let Ok(mut entries) = tokio::fs::read_dir(&self.dir).await {
             while let Ok(Some(entry)) = entries.next_entry().await {
@@ -1115,8 +1267,10 @@ impl HlsStream {
 }
 
 /// Gives the segments a copying job has listed as complete their real
-/// names. Only whole lines count: ffmpeg may be writing the next one.
-async fn collect_finished(dir: &Path, copy: &mut CopyJob) {
+/// names. Only whole lines count: ffmpeg may be writing the next one. The
+/// segment from `end_segment` on, written when ffmpeg reaches the end of
+/// the file before being stopped, runs past its cut and is dropped.
+async fn collect_finished(dir: &Path, copy: &mut CopyJob, end_segment: u32) {
     let list = dir.join(format!("{}segments.csv", copy.prefix));
     let Ok(text) = tokio::fs::read_to_string(&list).await else {
         return;
@@ -1133,7 +1287,7 @@ async fn collect_finished(dir: &Path, copy: &mut CopyJob) {
         if let Some(index) = index {
             let part = dir.join(name);
             let target = dir.join(format!("{index}.ts"));
-            if target.is_file() {
+            if target.is_file() || index >= end_segment {
                 // An earlier job made the same segment.
                 let _ = tokio::fs::remove_file(&part).await;
             } else if part.is_file() && tokio::fs::rename(&part, &target).await.is_err() {
@@ -1167,6 +1321,7 @@ mod tests {
             burn_in: None,
             copy_video: None,
             copy_audio: None,
+            audio_start_secs: 0.0,
         }
     }
 
@@ -1175,16 +1330,32 @@ mod tests {
         TranscodePlan {
             encoder: "h264_nvenc".into(),
             tonemap: hdr,
-            cuda: Some(CudaFilters { tonemap: hdr }),
+            cuda: Some(CudaFilters {
+                tonemap: hdr,
+                frame_log: false,
+            }),
             ..plan()
         }
     }
 
+    /// Arguments for a 60-second file.
     fn args(plan: &TranscodePlan, start: u32) -> Vec<String> {
-        plan.ffmpeg_args(Path::new("/m/movie.mkv"), Path::new("/t/abc"), start)
+        args_in(plan, "/t/abc", start).0
+    }
+
+    fn args_in(plan: &TranscodePlan, out_dir: &str, start: u32) -> (Vec<String>, u32) {
+        let segments = Segments::fixed(60.0, plan.segment_secs);
+        let (args, end) = plan.ffmpeg_args(
+            &segments,
+            Path::new("/m/movie.mkv"),
+            Path::new(out_dir),
+            start,
+        );
+        let args = args
             .into_iter()
             .map(|a| a.to_string_lossy().into_owned())
-            .collect()
+            .collect();
+        (args, end)
     }
 
     fn value_of<'a>(args: &'a [String], flag: &str) -> &'a str {
@@ -1234,11 +1405,8 @@ mod tests {
 
     #[test]
     fn builds_ffmpeg_args_for_a_restart() {
-        let args: Vec<String> = plan()
-            .ffmpeg_args(Path::new("/m/movie.mkv"), Path::new("/t/abc"), 10)
-            .into_iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
+        let (args, end) = args_in(&plan(), "/t/abc", 10);
+        assert_eq!(end, 10, "runs to the end");
         let joined = args.join(" ");
         assert!(joined.contains("-ss 60 -i file:/m/movie.mkv"), "{joined}");
         assert!(joined.contains("-map 0:0 -map 0:1"));
@@ -1261,11 +1429,7 @@ mod tests {
             burn_in: Some(BurnIn::Stream(3)),
             ..plan()
         };
-        let args: Vec<String> = plan
-            .ffmpeg_args(Path::new("/m/movie.mkv"), Path::new("/t"), 10)
-            .into_iter()
-            .map(|a| a.to_string_lossy().into_owned())
-            .collect();
+        let args = args_in(&plan, "/t", 10).0;
         let joined = args.join(" ");
         assert!(
             joined.contains("-ss 60 -i file:/m/movie.mkv -filter_complex"),
@@ -1286,13 +1450,7 @@ mod tests {
             burn_in: Some(BurnIn::File("/m/movie.sup".into())),
             ..plan()
         };
-        let args = |start: u32| -> String {
-            plan.ffmpeg_args(Path::new("/m/movie.mkv"), Path::new("/t"), start)
-                .into_iter()
-                .map(|a| a.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
+        let args = |start: u32| -> String { args_in(&plan, "/t", start).0.join(" ") };
         let subtitles = Path::new("/t").join(SUBTITLE_FILE);
         let joined = args(10);
         assert!(
@@ -1427,8 +1585,7 @@ mod tests {
         );
         assert!(joined.contains("-c:v h264_nvenc -preset p4 -rc vbr -b:v 8000k"));
         // From the start of the file there's no seek either.
-        let first = card_plan(false).ffmpeg_args(Path::new("/m/a.mkv"), Path::new("/t"), 0);
-        let first: Vec<_> = first.iter().map(|a| a.to_string_lossy()).collect();
+        let first = super::tests::args(&card_plan(false), 0);
         assert_eq!(
             first[5..10].join(" "),
             "-hwaccel cuda -hwaccel_output_format cuda -i"
@@ -1452,7 +1609,10 @@ mod tests {
     fn converts_hdr_on_processor_after_decoding_on_the_card() {
         // ffmpeg without tonemap_cuda: scaled down on the card first.
         let plan = TranscodePlan {
-            cuda: Some(CudaFilters { tonemap: false }),
+            cuda: Some(CudaFilters {
+                tonemap: false,
+                frame_log: false,
+            }),
             ..card_plan(true)
         };
         assert_eq!(
@@ -1552,13 +1712,126 @@ mod tests {
 
     #[test]
     fn first_job_has_no_seek() {
-        let args: Vec<String> = plan()
-            .ffmpeg_args(Path::new("/m/a.mkv"), Path::new("/t"), 0)
+        let args = args(&plan(), 0);
+        assert!(!args.contains(&"-ss".to_string()));
+        assert!(!args.contains(&"-output_ts_offset".to_string()));
+    }
+
+    /// Arguments for a 120-second file whose audio starts at `audio_start`.
+    fn late_args(plan: &TranscodePlan, audio_start: f64, start: u32) -> (Vec<String>, u32) {
+        let plan = TranscodePlan {
+            audio_start_secs: audio_start,
+            ..plan.clone()
+        };
+        let segments = Segments::fixed(120.0, 6);
+        let (args, end) =
+            plan.ffmpeg_args(&segments, Path::new("/m/movie.mkv"), Path::new("/t"), start);
+        let args = args
             .into_iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        assert!(!args.contains(&"-ss".to_string()));
-        assert!(!args.contains(&"-output_ts_offset".to_string()));
+        (args, end)
+    }
+
+    #[test]
+    fn plays_silence_until_late_audio() {
+        let (args, end) = late_args(&plan(), 65.0, 0);
+        assert_eq!(end, 10, "stops at the segment where the audio starts");
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(
+                "-i file:/m/movie.mkv -f lavfi -i anullsrc=r=48000:cl=stereo:d=60.000000 \
+                 -map 0:0 -map 1:a:0 -sn"
+            ),
+            "{joined}"
+        );
+        assert!(joined.contains("-c:a aac -ac 2 -ar 48000"), "{joined}");
+        assert_eq!(value_of(&args, "-t"), "60.000000");
+        assert!(!args.contains(&"-af".to_string()));
+
+        // After a seek into the silence.
+        let (args, end) = late_args(&plan(), 65.0, 8);
+        assert_eq!(end, 10);
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(
+                "-ss 48 -i file:/m/movie.mkv -f lavfi -i anullsrc=r=48000:cl=stereo:d=12.000000"
+            ),
+            "{joined}"
+        );
+        assert_eq!(value_of(&args, "-t"), "12.000000");
+
+        // The segment where the audio starts begins with silence.
+        let (args, end) = late_args(&plan(), 65.0, 10);
+        assert_eq!(end, 20, "runs to the end");
+        let joined = args.join(" ");
+        assert!(joined.contains("-map 0:0 -map 0:1 -sn"), "{joined}");
+        assert_eq!(
+            value_of(&args, "-af"),
+            "aresample=48000:async=1:first_pts=0"
+        );
+        assert!(!joined.contains("anullsrc") && !args.contains(&"-t".to_string()));
+
+        // From then on, and for audio that's barely late, nothing changes.
+        assert_eq!(late_args(&plan(), 65.0, 11), late_args(&plan(), 0.0, 11));
+        assert_eq!(late_args(&plan(), 0.4, 0), late_args(&plan(), 0.0, 0));
+        assert!(late_args(&plan(), 0.6, 0).0.contains(&"-af".to_string()));
+    }
+
+    #[test]
+    fn plays_silence_for_empty_audio() {
+        let (args, end) = late_args(&plan(), f64::INFINITY, 4);
+        assert_eq!(end, 20);
+        assert!(
+            args.join(" ")
+                .contains("-f lavfi -i anullsrc=r=48000:cl=stereo:d=96.000000 -map 0:0 -map 1:a:0")
+        );
+        assert_eq!(value_of(&args, "-t"), "96.000000");
+        // Without an audio track, there's no audio at all.
+        let silent = TranscodePlan {
+            audio_stream: None,
+            ..plan()
+        };
+        let (args, end) = late_args(&silent, 65.0, 0);
+        assert_eq!(end, 20);
+        assert!(args.contains(&"-an".to_string()) && !args.join(" ").contains("anullsrc"));
+    }
+
+    #[test]
+    fn plays_silence_with_burned_in_subtitles() {
+        let plan = TranscodePlan {
+            burn_in: Some(BurnIn::File("/m/movie.sup".into())),
+            ..plan()
+        };
+        let joined = late_args(&plan, 65.0, 2).0.join(" ");
+        assert!(
+            joined.contains("-f lavfi -i anullsrc=r=48000:cl=stereo:d=48.000000 -filter_complex"),
+            "{joined}"
+        );
+        assert!(joined.contains("-map [video] -map 2:a:0 -sn"), "{joined}");
+    }
+
+    #[test]
+    fn logs_encoded_frames_on_the_card() {
+        let plan = TranscodePlan {
+            cuda: Some(CudaFilters {
+                tonemap: false,
+                frame_log: true,
+            }),
+            ..card_plan(false)
+        };
+        let args = args(&plan, 10);
+        let log = Path::new("/t/abc").join(FRAME_LOG);
+        assert_eq!(
+            value_of(&args, "-stats_enc_post:v:0"),
+            log.to_string_lossy()
+        );
+        assert_eq!(value_of(&args, "-stats_enc_post_fmt:v:0"), "{n}");
+        // Not on the processor, nor with an ffmpeg that can't.
+        let processor = super::tests::args(&plan.on_processor(), 10);
+        assert!(!processor.iter().any(|a| a.starts_with("-stats_enc")));
+        let older = super::tests::args(&card_plan(false), 10);
+        assert!(!older.iter().any(|a| a.starts_with("-stats_enc")));
     }
 
     /// Keyframes like an encoder places them at scene changes.
@@ -1739,6 +2012,60 @@ mod tests {
     }
 
     #[test]
+    fn copies_with_silence_until_late_audio() {
+        let late = TranscodePlan {
+            audio_start_secs: 30.0,
+            ..copy_plan(false)
+        };
+        // The audio starts in segment 3 (27.736 to 34.535).
+        let (args, end) = copy_args(&late, 0);
+        assert_eq!(end, 3);
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(
+                "-copyts -i file:/m/movie.mkv -f lavfi -i anullsrc=r=48000:cl=stereo:d=27.736000 \
+                 -map 0:0 -map 1:a:0 -sn"
+            ),
+            "{joined}"
+        );
+        assert!(joined.contains("-c:v copy -c:a aac"), "{joined}");
+        assert_eq!(
+            value_of(&args, "-segment_times"),
+            "9.301000,20.103000,27.736000"
+        );
+        assert!(!args.contains(&"-af".to_string()));
+
+        // After a seek, the silence starts where the video does.
+        let (args, end) = copy_args(&late, 1);
+        assert_eq!(end, 3);
+        assert!(
+            args.join(" ").contains(
+                "-ss 9.201000 -i file:/m/movie.mkv -itsoffset 9.201000 -f lavfi \
+                 -i anullsrc=r=48000:cl=stereo:d=18.535000 -map 0:0 -map 1:a:0"
+            ),
+            "{args:?}"
+        );
+        assert_eq!(value_of(&args, "-segment_times"), "10.802000,18.435000");
+
+        // The segment where the audio starts: silence from the seek point.
+        let (args, end) = copy_args(&late, 3);
+        assert_eq!(end, 8);
+        assert_eq!(
+            value_of(&args, "-af"),
+            "aresample=48000:async=1:first_pts=1326528"
+        );
+        assert!(!args.join(" ").contains("anullsrc"));
+        assert_eq!(copy_args(&late, 4), copy_args(&copy_plan(false), 4));
+
+        // Copied audio is left alone (it isn't copied when it starts late).
+        let copied = TranscodePlan {
+            audio_start_secs: 30.0,
+            ..copy_plan(true)
+        };
+        assert_eq!(copy_args(&copied, 0), copy_args(&copy_plan(true), 0));
+    }
+
+    #[test]
     fn describes_copied_streams() {
         let master = master_playlist(&copy_plan(true));
         assert!(
@@ -1831,7 +2158,7 @@ mod tests {
             prefix: "j1-".into(),
             listed: 0,
         };
-        collect_finished(path, &mut copy).await;
+        collect_finished(path, &mut copy, 8).await;
         assert_eq!(copy.listed, 2);
         assert_eq!(
             std::fs::read_to_string(path.join("4.ts")).unwrap(),
@@ -1847,8 +2174,20 @@ mod tests {
             "j1-4.part,0.0,6.0\nj1-5.part,6.0,12.0\nj1-6.part,12.0,18.0\n",
         )
         .unwrap();
-        collect_finished(path, &mut copy).await;
+        collect_finished(path, &mut copy, 8).await;
         assert_eq!(copy.listed, 3);
         assert!(path.join("6.ts").exists());
+
+        // ffmpeg reached the end of the file before being stopped: the run's
+        // last segment goes past its cut point.
+        std::fs::write(path.join("j1-7.part"), "j1-7.part").unwrap();
+        std::fs::write(
+            path.join("j1-segments.csv"),
+            "j1-4.part,0.0,6.0\nj1-5.part,6.0,12.0\nj1-6.part,12.0,18.0\nj1-7.part,18.0,60.0\n",
+        )
+        .unwrap();
+        collect_finished(path, &mut copy, 7).await;
+        assert_eq!(copy.listed, 4);
+        assert!(!path.join("7.ts").exists() && !path.join("j1-7.part").exists());
     }
 }

@@ -25,6 +25,10 @@ pub struct FfmpegInfo {
     /// Hardware decoders (`-hwaccel` methods).
     #[serde(skip)]
     pub hwaccels: BTreeSet<String>,
+    /// ffmpeg can list the frames it encodes (`-stats_enc_post`, 6.1 and
+    /// later).
+    #[serde(skip)]
+    pub encoder_stats: bool,
     /// Set when transcodes decode and scale on an NVIDIA card.
     #[serde(skip)]
     pub cuda: Option<Arc<Cuda>>,
@@ -73,6 +77,9 @@ pub async fn detect(config: &TranscodeConfig, cuda_cache: &Path) -> Option<Ffmpe
         .await
         .map(|out| parse_hwaccels(&out))
         .unwrap_or_default();
+    let encoder_stats = run_stdout(&ffmpeg, &["-hide_banner", "-h", "long"])
+        .await
+        .is_some_and(|out| has_option(&out, "-stats_enc_post"));
     let video_encoder = choose_encoder(&config.video_encoder, &encoders);
     let cuda = Cuda::detect(
         config.hardware_decoding,
@@ -91,6 +98,7 @@ pub async fn detect(config: &TranscodeConfig, cuda_cache: &Path) -> Option<Ffmpe
         encoders,
         filters,
         hwaccels,
+        encoder_stats,
         cuda,
     })
 }
@@ -159,6 +167,13 @@ fn parse_hwaccels(output: &str) -> BTreeSet<String> {
         .filter(|name| !name.is_empty() && is_name(name))
         .map(str::to_string)
         .collect()
+}
+
+/// Whether ffmpeg's help lists an option. Lines look like
+/// "-stats_enc_post     write encoding stats after encoding".
+fn has_option(help: &str, option: &str) -> bool {
+    help.lines()
+        .any(|line| line.split_whitespace().next() == Some(option))
 }
 
 fn is_name(text: &str) -> bool {
@@ -236,6 +251,19 @@ mod tests {
         assert_eq!(hwaccels.len(), 4);
         assert!(hwaccels.contains("cuda"));
         assert!(parse_hwaccels("Hardware acceleration methods:\n\n").is_empty());
+    }
+
+    #[test]
+    fn finds_options_in_help() {
+        let out = "Per-stream options:\n-stats_enc_pre      write encoding stats before encoding\n\
+                   -stats_enc_post     write encoding stats after encoding\n\
+                   -stats_enc_post_fmt  format of the stats written with -stats_enc_post\n";
+        assert!(has_option(out, "-stats_enc_post"));
+        assert!(!has_option(out, "-stats_mux_pre"));
+        assert!(!has_option(
+            "-progress url  write -stats_enc_post",
+            "-stats_enc_post"
+        ));
     }
 
     #[test]

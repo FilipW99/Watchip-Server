@@ -18,6 +18,19 @@ follow [Semantic Versioning](https://semver.org/).
   switches to encoding by itself if the browser can't play the copied
   stream. Turn it off with `remux = false` under `[transcode]`.
 
+### Fixed
+
+- Files whose audio track starts late (a minute in, for example) play from
+  the start: silence fills in until the track begins. Before, ffmpeg wrote
+  nothing until the first audio arrived, so the first segment took as long
+  as decoding up to there, and sessions on an NVIDIA card took that for a
+  stalled card and moved to the processor for good. In the browser,
+  playback then stopped for good just before the audio began, also with
+  direct streaming.
+- A job on the graphics card that is slow to finish its first segment but
+  keeps encoding frames is no longer taken for a stalled card (needs ffmpeg
+  6.1 or later).
+
 ## [0.1.0] - 2026-12-22
 
 First release.

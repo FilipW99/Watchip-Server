@@ -220,8 +220,8 @@ web/                        Web client (Preact + TypeScript + Vite)
    With `h264_nvenc`, formats the card is known to decode (H.264 8-bit, HEVC
    8- and 10-bit, VC-1, and AV1 on cards that pass a check at start-up) are
    decoded, scaled and, with `tonemap_cuda`, converted from HDR on the card.
-   If ffmpeg fails there, or produces nothing for 10 seconds, the session
-   continues on the processor.
+   If ffmpeg fails there before its first segment, or encodes nothing for
+   10 seconds, the session continues on the processor.
    When the client can play the video codec inside HLS (H.264 for the web
    client) and only the container or audio is the problem, the video is
    copied instead of encoded. Copied video can only be cut at its own
@@ -235,6 +235,12 @@ web/                        Web client (Preact + TypeScript + Vite)
    apart are encoded as before, and the web client asks for an encoded
    stream if the browser fails on a copied one. Set `remux = false` under
    `[transcode]` to always encode.
+   ffmpeg writes nothing until the audio track's first frame arrives, so
+   for a track that starts late (some files have none for the first
+   minute) the server looks up where it starts when playback begins. Up to
+   the segment where it starts, ffmpeg runs with silence as the audio; from
+   that segment on it uses the track, with silence until the track begins.
+   Such tracks are converted rather than copied.
 
 4. Subtitles: the response lists every subtitle track and which one to
    show. Text tracks come from `/api/play/{session}/subtitles/{id}.vtt`,

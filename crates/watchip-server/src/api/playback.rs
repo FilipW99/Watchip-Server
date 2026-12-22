@@ -17,7 +17,8 @@ use crate::db::items::MediaFile;
 use crate::db::items::{self, ItemKind};
 use crate::db::{users, watch};
 use crate::error::{ApiError, ApiResult};
-use crate::media::probe::{StreamInfo, default_audio_stream};
+use crate::media::ffmpeg::FfmpegInfo;
+use crate::media::probe::{self, StreamInfo, default_audio_stream};
 use crate::media::{keyframes, language};
 use crate::playback::decision::{self, ClientCapabilities, PlayMethod};
 use crate::playback::hls::{
@@ -189,14 +190,23 @@ pub async fn start(
         let config = &state.config.transcode;
         let segment_secs = config.segment_seconds.clamp(2, 10);
         // Copy the video when the client plays it as it is.
-        let copy_video = match video {
-            Some(video) if decision.copy_video && config.remux && !request.force_transcode => {
-                copied_video(&file, video, duration, segment_secs).await
+        let copy_video = async {
+            match video {
+                Some(video) if decision.copy_video && config.remux && !request.force_transcode => {
+                    copied_video(&file, video, duration, segment_secs).await
+                }
+                _ => None,
             }
-            _ => None,
         };
+        let (copy_video, audio_start_secs) =
+            tokio::join!(copy_video, audio_start(ffmpeg, &file, selected_audio));
+        // Audio that starts late is converted, so that silence can go first.
         let copy_audio = selected_audio
-            .filter(|_| copy_video.is_some() && decision.copy_audio)
+            .filter(|_| {
+                copy_video.is_some()
+                    && decision.copy_audio
+                    && !hls::audio_starts_late(audio_start_secs)
+            })
             .and_then(hls::audio_codec_name);
         let hdr = video
             .and_then(|v| v.color_transfer.as_deref())
@@ -209,6 +219,7 @@ pub async fn start(
             .filter(|cuda| copy_video.is_none() && video.is_some_and(|v| cuda.decodes(v)))
             .map(|cuda| CudaFilters {
                 tonemap: hdr && cuda.tonemap,
+                frame_log: ffmpeg.encoder_stats,
             });
         let max_width = request
             .capabilities
@@ -237,6 +248,7 @@ pub async fn start(
                 }),
             copy_video,
             copy_audio,
+            audio_start_secs,
         };
         let transcoder = Transcoder {
             ffmpeg: ffmpeg.ffmpeg.clone(),
@@ -298,6 +310,42 @@ pub async fn start(
 /// The video of `file` set up for copying: its segments, which need the
 /// keyframes from the file's index. None when they can't be read or are
 /// too far apart, and the video gets encoded instead.
+/// Where the audio track starts, in seconds from the start of the file (see
+/// `TranscodePlan::audio_start_secs`); 0 when that can't be found out.
+async fn audio_start(ffmpeg: &FfmpegInfo, file: &MediaFile, audio: Option<&StreamInfo>) -> f64 {
+    let Some(audio) = audio else {
+        return 0.0;
+    };
+    let path = std::path::Path::new(&file.path);
+    let started = std::time::Instant::now();
+    match probe::first_packet_secs(&ffmpeg.ffprobe, path, audio.index).await {
+        Ok(Some(secs)) => {
+            if hls::audio_starts_late(secs) {
+                tracing::info!(
+                    "audio track {} of {} starts {secs:.1} seconds in (found in {:?}); \
+                     playing silence before it",
+                    audio.index,
+                    file.path,
+                    started.elapsed()
+                );
+            }
+            secs.max(0.0)
+        }
+        Ok(None) => {
+            tracing::info!(
+                "audio track {} of {} is empty; playing silence",
+                audio.index,
+                file.path
+            );
+            f64::INFINITY
+        }
+        Err(err) => {
+            tracing::warn!("finding where the audio of {} starts: {err:#}", file.path);
+            0.0
+        }
+    }
+}
+
 async fn copied_video(
     file: &MediaFile,
     video: &StreamInfo,

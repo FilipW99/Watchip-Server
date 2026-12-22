@@ -127,6 +127,83 @@ pub async fn probe(ffprobe: &Path, file: &Path) -> anyhow::Result<FileInfo> {
     Ok(to_file_info(parsed, file))
 }
 
+/// How long finding a stream's first packet may take. ffprobe reads the
+/// file up to that packet, so a track that starts very late takes a while.
+const FIRST_PACKET_TIMEOUT: Duration = Duration::from_secs(20);
+
+#[derive(Debug, Deserialize)]
+struct PacketOutput {
+    #[serde(default)]
+    packets: Vec<PacketTimes>,
+    format: Option<FormatStart>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PacketTimes {
+    pts_time: Option<String>,
+    dts_time: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FormatStart {
+    start_time: Option<String>,
+}
+
+/// When a stream's first packet comes, in seconds after the start of the
+/// file; `None` when the stream has no packets at all. The start times
+/// ffprobe reports for streams can't tell: a track with nothing in the
+/// first few seconds gets the file's start time.
+pub async fn first_packet_secs(
+    ffprobe: &Path,
+    file: &Path,
+    stream_index: i64,
+) -> anyhow::Result<Option<f64>> {
+    let mut command = background_command(ffprobe);
+    command
+        .args(["-v", "error", "-select_streams"])
+        .arg(stream_index.to_string())
+        // Reads up to the stream's first packet.
+        .args(["-read_intervals", "%+#1"])
+        .args([
+            "-show_entries",
+            "packet=pts_time,dts_time:format=start_time",
+        ])
+        .args(["-of", "json", "-i"])
+        .arg(ffmpeg_file_arg(file))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = tokio::time::timeout(FIRST_PACKET_TIMEOUT, command.output())
+        .await
+        .context("ffprobe timed out")?
+        .context("running ffprobe")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("ffprobe failed: {}", stderr.trim());
+    }
+    let parsed: PacketOutput =
+        serde_json::from_slice(&output.stdout).context("parsing ffprobe output")?;
+    Ok(first_packet_from(&parsed))
+}
+
+fn first_packet_from(output: &PacketOutput) -> Option<f64> {
+    let seconds = |text: &Option<String>| {
+        text.as_deref()
+            .and_then(|t| t.parse::<f64>().ok())
+            .filter(|t| t.is_finite())
+    };
+    let packet = output.packets.first()?;
+    let start = output
+        .format
+        .as_ref()
+        .and_then(|f| seconds(&f.start_time))
+        .unwrap_or(0.0);
+    // A packet without timestamps tells nothing; take it as at the start.
+    let time = seconds(&packet.pts_time)
+        .or_else(|| seconds(&packet.dts_time))
+        .unwrap_or(start);
+    Some(time - start)
+}
+
 fn to_file_info(probe: ProbeOutput, file: &Path) -> FileInfo {
     let streams: Vec<StreamInfo> = probe
         .streams
@@ -268,6 +345,22 @@ mod tests {
         assert!(streams[3].forced);
         assert_eq!(streams[4].language.as_deref(), Some("ger"), "normalised");
         assert!(streams[4].hearing_impaired);
+    }
+
+    #[test]
+    fn reads_first_packets() {
+        let read = |json: &str| first_packet_from(&serde_json::from_str(json).unwrap());
+        let late = r#"{"packets": [{"pts_time": "65.000000", "dts_time": "65.000000"}],
+                       "format": {"start_time": "0.000000"}}"#;
+        assert_eq!(read(late), Some(65.0));
+        // Measured from the start of the file.
+        let offset = r#"{"packets": [{"pts_time": "11.5", "dts_time": "11.4"}],
+                         "format": {"start_time": "1.5"}}"#;
+        assert_eq!(read(offset), Some(10.0));
+        let no_pts = r#"{"packets": [{"pts_time": "N/A", "dts_time": "3.0"}], "format": {}}"#;
+        assert_eq!(read(no_pts), Some(3.0));
+        assert_eq!(read(r#"{"packets": [], "format": {}}"#), None);
+        assert_eq!(read("{}"), None);
     }
 
     #[test]

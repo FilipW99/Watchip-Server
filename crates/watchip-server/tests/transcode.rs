@@ -231,11 +231,136 @@ async fn transcodes_and_seeks() {
     assert_eq!(response.status().as_u16(), 404);
 }
 
+/// Where a segment's audio starts and how long it lasts, and how much of it
+/// is silence at the start.
+fn audio_times(path: &Path) -> (f64, f64, f64) {
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "a:0"])
+        .args(["-show_entries", "stream=start_time,duration", "-of", "json"])
+        .arg(path)
+        .output()
+        .unwrap();
+    let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let stream = &value["streams"][0];
+    let get = |key: &str| stream[key].as_str().unwrap().parse::<f64>().unwrap();
+    (get("start_time"), get("duration"), leading_silence(path))
+}
+
+/// Seconds of silence at the start of a file's audio.
+fn leading_silence(path: &Path) -> f64 {
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-nostats", "-i"])
+        .arg(path)
+        .args([
+            "-map",
+            "0:a:0",
+            "-af",
+            "silencedetect=noise=-50dB:duration=0.1",
+        ])
+        .args(["-f", "null", "-"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&output.stderr);
+    let value = |key: &str| {
+        log.split(key)
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|v| v.parse::<f64>().ok())
+    };
+    match value("silence_start: ") {
+        Some(start) if start < 0.1 => value("silence_end: ").unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+/// An audio track that starts 20 seconds in: segments before it are
+/// silent, and the one where it starts begins with silence.
+#[tokio::test]
+async fn plays_silence_until_late_audio() {
+    use watchip_server::media::probe::first_packet_secs;
+    use watchip_server::playback::hls::{HlsStream, TranscodePlan, Transcoder};
+
+    if !have_ffmpeg() {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    }
+    let work = tempfile::tempdir().unwrap();
+    let source = work.path().join("late.mkv");
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25"])
+        .args(["-itsoffset", "20", "-f", "lavfi"])
+        .args(["-i", "sine=frequency=440:sample_rate=48000"])
+        .args(["-t", "40", "-map", "0:v", "-map", "1:a"])
+        .args(["-c:v", "libx264", "-preset", "ultrafast", "-g", "50"])
+        .args(["-c:a", "flac"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let ffprobe = which::which("ffprobe").unwrap();
+    let audio_start = first_packet_secs(&ffprobe, &source, 1)
+        .await
+        .unwrap()
+        .expect("the audio track has packets");
+    assert!((audio_start - 20.0).abs() < 0.05, "{audio_start}");
+
+    let plan = TranscodePlan {
+        encoder: "libx264".into(),
+        x264_preset: "ultrafast".into(),
+        x264_crf: 23,
+        segment_secs: 6,
+        video_stream: Some(0),
+        audio_stream: Some(1),
+        source_width: Some(320),
+        source_height: Some(180),
+        max_width: 1920,
+        max_video_bitrate_kbps: 4_000,
+        audio_bitrate_kbps: 128,
+        tonemap: false,
+        cuda: None,
+        burn_in: None,
+        copy_video: None,
+        copy_audio: None,
+        audio_start_secs: audio_start,
+    };
+    let transcoder = Transcoder {
+        ffmpeg: which::which("ffmpeg").unwrap(),
+        cuda: None,
+    };
+    let stream = HlsStream::new(work.path().join("session"), source, plan, 40.0, transcoder);
+
+    let (video0, _) = probe_times(&stream.segment(0).await.unwrap());
+    // Segment 3 (18 to 24 s) is where the audio starts: a new run of ffmpeg
+    // makes it after the silent one stopped at segment 2.
+    for (index, silence) in [(0, 6.0), (1, 6.0), (2, 6.0), (3, 2.0), (4, 0.0), (6, 0.0)] {
+        let segment = stream.segment(index).await.unwrap();
+        let (video, video_length) = probe_times(&segment);
+        let (audio, audio_length, leading) = audio_times(&segment);
+        assert!(
+            (video - video0 - 6.0 * index as f64).abs() < 0.1,
+            "segment {index} starts at {video}"
+        );
+        assert!(
+            (audio - video).abs() < 0.1 && (audio_length - video_length).abs() < 0.3,
+            "segment {index}: audio from {audio} for {audio_length}, video from {video} for \
+             {video_length}"
+        );
+        assert!(
+            (leading - silence).abs() < 0.15,
+            "segment {index} starts with {leading} s of silence, expected {silence}"
+        );
+    }
+    stream.shutdown().await;
+}
+
 /// Decoding on an NVIDIA card, faked: a script standing in for ffmpeg fails
 /// the way the card does for some formats (`failure`) when asked to decode
 /// there, and runs the real ffmpeg otherwise. Each call is logged.
+/// `frame_log` has ffmpeg list the frames it encodes.
 #[cfg(unix)]
-async fn falls_back_from_the_card(failure: &str) {
+async fn falls_back_from_the_card(failure: &str, frame_log: bool) {
     use std::os::unix::fs::PermissionsExt;
     use watchip_server::playback::hls::{CudaFilters, HlsStream, TranscodePlan, Transcoder};
 
@@ -277,10 +402,14 @@ async fn falls_back_from_the_card(failure: &str) {
         max_video_bitrate_kbps: 4_000,
         audio_bitrate_kbps: 128,
         tonemap: false,
-        cuda: Some(CudaFilters { tonemap: false }),
+        cuda: Some(CudaFilters {
+            tonemap: false,
+            frame_log,
+        }),
         burn_in: None,
         copy_video: None,
         copy_audio: None,
+        audio_start_secs: 0.0,
     };
     let transcoder = Transcoder {
         ffmpeg: fake,
@@ -317,6 +446,7 @@ async fn falls_back_from_the_card(failure: &str) {
 async fn falls_back_when_the_card_fails() {
     falls_back_from_the_card(
         "echo 'Impossible to convert between the formats supported by the filter' >&2; exit 1",
+        false,
     )
     .await;
 }
@@ -325,8 +455,31 @@ async fn falls_back_when_the_card_fails() {
 #[tokio::test]
 async fn falls_back_when_the_card_hangs() {
     let started = std::time::Instant::now();
-    falls_back_from_the_card("exec sleep 600").await;
+    falls_back_from_the_card("exec sleep 600", true).await;
     if have_ffmpeg() {
         assert!(started.elapsed() >= Duration::from_secs(10));
+    }
+}
+
+/// A card that takes long over its first segment but keeps encoding frames
+/// (as while waiting for audio that starts late) is left to carry on: here
+/// it fails after 14 seconds, past the 10 that count as a stall.
+#[cfg(unix)]
+#[tokio::test]
+async fn waits_for_a_slow_card_that_keeps_encoding() {
+    let started = std::time::Instant::now();
+    falls_back_from_the_card(
+        r#"log=; previous=
+    for arg in "$@"; do
+      [ "$previous" = "-stats_enc_post:v:0" ] && log="$arg"
+      previous="$arg"
+    done
+    for second in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do echo "$second" >> "$log"; sleep 1; done
+    exit 1"#,
+        true,
+    )
+    .await;
+    if have_ffmpeg() {
+        assert!(started.elapsed() >= Duration::from_secs(14));
     }
 }
