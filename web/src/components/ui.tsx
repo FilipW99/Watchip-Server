@@ -63,10 +63,14 @@ export function Dialog({
   title,
   children,
   onClose,
+  clear,
 }: {
   title: string;
   children: ComponentChildren;
   onClose: () => void;
+  /** At the top, without darkening what's behind: for changes the user
+      watches take effect, such as subtitle timing. */
+  clear?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -82,7 +86,7 @@ export function Dialog({
     };
   }, []);
   return (
-    <div class="dialog-backdrop" data-nav-scope>
+    <div class={`dialog-backdrop${clear ? ' dialog-backdrop-clear' : ''}`} data-nav-scope>
       <div class="dialog" ref={ref} role="dialog" aria-label={title}>
         <h2 class="dialog-title">{title}</h2>
         {children}

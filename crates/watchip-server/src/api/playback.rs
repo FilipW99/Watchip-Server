@@ -12,6 +12,7 @@ use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use super::items::{FileView, file_view};
+use super::subtitle_timing::{TimingView, attach_timings};
 use crate::auth::AuthUser;
 use crate::db::items::MediaFile;
 use crate::db::items::{self, ItemKind};
@@ -81,6 +82,9 @@ pub struct SubtitleView {
     /// are burned into the video.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// How the cues are moved to match the video, when they are.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timing: Option<TimingView>,
 }
 
 /// A session's subtitle tracks with their URLs.
@@ -98,6 +102,7 @@ pub fn subtitle_views(session: &PlaySession) -> Vec<SubtitleView> {
                 )
             }),
             track,
+            timing: None,
         })
         .collect()
 }
@@ -309,6 +314,8 @@ pub async fn start_session(
         PlayMethod::Hls => format!("/api/play/{}/hls/master.m3u8", session.id),
     };
     let online_subtitles = Sources::load(state).await?.any();
+    let mut subtitles = subtitle_views(&session);
+    attach_timings(state, file.id, &session.file_path, &mut subtitles).await?;
     let resume_secs = watch::for_items(&state.db, auth.user.id, &[item_id])
         .await?
         .get(&item_id)
@@ -330,7 +337,7 @@ pub async fn start_session(
             .cloned()
             .collect(),
         selected_audio: selected_audio.map(|a| a.index),
-        subtitles: subtitle_views(&session),
+        subtitles,
         subtitle,
         online_subtitles,
         file: file_view(file, auth.user.is_admin),
@@ -522,12 +529,17 @@ pub struct SubtitleQuery {
     /// Where the viewer is, in seconds; an embedded track is read from
     /// there first.
     at: Option<f64>,
+    /// WebVTT cues moved for a player that can't move them itself (a
+    /// Chromecast): see `subtitles::sync::Timing`.
+    offset: Option<f64>,
+    speed: Option<f64>,
 }
 
 /// A text subtitle track as WebVTT, or as ASS for an ASS/SSA track,
 /// converted (and cached) on first use. While an embedded track is still
 /// being read, the answer is 202 Accepted with what has been found so far;
-/// ask again for more.
+/// ask again for more. WebVTT can be asked for with its cues moved
+/// (`?offset=&speed=`).
 pub async fn subtitle(
     State(state): State<AppState>,
     Path((id, track)): Path<(String, String)>,
@@ -544,6 +556,19 @@ pub async fn subtitle(
         .find(|t| t.id == track_id && t.format == SubtitleFormat::Text)
         .filter(|t| format == TextFormat::WebVtt || TextFormat::for_codec(&t.codec) == format)
         .ok_or(ApiError::NotFound)?;
+    let retime = match (format, query.offset, query.speed) {
+        (TextFormat::WebVtt, offset, speed) if offset.is_some() || speed.is_some() => {
+            let timing = subtitles::sync::Timing {
+                offset: offset.unwrap_or(0.0),
+                speed: speed.unwrap_or(1.0),
+            };
+            if !(timing.offset.abs() <= 3600.0 && (0.5..=2.0).contains(&timing.speed)) {
+                return Err(ApiError::BadRequest("that timing is out of range".into()));
+            }
+            Some(timing)
+        }
+        _ => None,
+    };
     let Some(ffmpeg) = &state.ffmpeg else {
         return Err(ApiError::Unavailable(
             "subtitles need ffmpeg, which isn't installed on the server".into(),
@@ -578,7 +603,11 @@ pub async fn subtitle(
     let content_type = HeaderValue::from_static(format.content_type());
     Ok(match prepared {
         Prepared::Ready(path) => {
-            let body = tokio::fs::read(&path).await?;
+            let mut body = tokio::fs::read(&path).await?;
+            if let Some(timing) = retime {
+                body = subtitles::sync::retime_vtt(&String::from_utf8_lossy(&body), timing)
+                    .into_bytes();
+            }
             (
                 [
                     (header::CONTENT_TYPE, content_type),
@@ -597,7 +626,10 @@ pub async fn subtitle(
                 (header::CONTENT_TYPE, content_type),
                 (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
             ],
-            text,
+            match retime {
+                Some(timing) => subtitles::sync::retime_vtt(&text, timing),
+                None => text,
+            },
         )
             .into_response(),
     })

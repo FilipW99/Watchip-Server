@@ -367,14 +367,19 @@ fn text_tracks(play: &PlayResponse, server_url: &str) -> Vec<TextTrack> {
                         .map(str::to_string)
                 })
                 .unwrap_or_else(|| format!("Subtitles {}", i + 1));
+            // Always WebVTT, whatever the track's own format, with the
+            // cues moved by the track's timing (the device can't).
+            let mut url = format!(
+                "{server_url}/api/play/{}/subtitles/{}.vtt",
+                play.session_id, track.id
+            );
+            if let Some(timing) = s.timing.as_ref().filter(|t| t.moves()) {
+                url.push_str(&format!("?offset={}&speed={}", timing.offset, timing.speed));
+            }
             TextTrack {
                 cast_id: i as i64 + 1,
                 track_id: track.id.clone(),
-                // Always WebVTT, whatever the track's own format.
-                url: format!(
-                    "{server_url}/api/play/{}/subtitles/{}.vtt",
-                    play.session_id, track.id
-                ),
+                url,
                 language: language.map(|l| language::to_short(l).unwrap_or(l).to_string()),
                 name,
                 hearing_impaired: track.hearing_impaired,

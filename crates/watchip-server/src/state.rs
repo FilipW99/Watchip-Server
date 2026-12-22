@@ -11,6 +11,7 @@ use crate::config::{Config, Paths};
 use crate::library::LibraryTasks;
 use crate::library::watch::LibraryWatch;
 use crate::media::ffmpeg::FfmpegInfo;
+use crate::media::speech::SpeechCache;
 use crate::playback::PlaybackManager;
 use crate::playback::keyframes::KeyframeScans;
 use crate::shutdown::Shutdown;
@@ -32,6 +33,7 @@ pub struct AppInner {
     pub playback: Arc<PlaybackManager>,
     pub keyframe_scans: KeyframeScans,
     pub subtitles: Arc<SubtitleCache>,
+    pub speech: Arc<SpeechCache>,
     pub online: OnlineState,
     pub updater: Arc<Updater>,
     pub cast: Arc<CastManager>,
@@ -59,6 +61,7 @@ impl AppState {
             .build()?;
         let playback = Arc::new(PlaybackManager::new(paths.transcodes.clone()));
         let subtitles = Arc::new(SubtitleCache::new(paths.subtitle_cache.clone()));
+        let speech = Arc::new(SpeechCache::new(paths.speech_cache.clone()));
         let updater = Arc::new(Updater::detect(&config.updates, paths.web_dir.as_deref()));
         Ok(Self(Arc::new(AppInner {
             config,
@@ -71,6 +74,7 @@ impl AppState {
             playback,
             keyframe_scans: KeyframeScans::default(),
             subtitles,
+            speech,
             online: OnlineState::default(),
             updater,
             cast: Arc::new(CastManager::default()),

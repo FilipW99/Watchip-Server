@@ -107,6 +107,31 @@ struct Attributes {
     moviehash_match: bool,
     #[serde(default)]
     files: Vec<File>,
+    feature_details: Option<FeatureDetails>,
+}
+
+/// What a subtitle was made for.
+#[derive(Debug, Default, Deserialize)]
+struct FeatureDetails {
+    imdb_id: Option<i64>,
+    tmdb_id: Option<i64>,
+    season_number: Option<i64>,
+    episode_number: Option<i64>,
+    parent_tmdb_id: Option<i64>,
+}
+
+/// Whether a result was made for what's searched for, as far as its
+/// details tell. Results for another episode or film come back too: those
+/// another user tied to this file's hash, for one, which then rank first.
+fn made_for(query: &Query, details: &FeatureDetails) -> bool {
+    let differs = |wanted: Option<i64>, found: Option<i64>| matches!((wanted, found), (Some(a), Some(b)) if a != b);
+    if query.episode {
+        !(differs(query.season, details.season_number)
+            || differs(query.episode_number, details.episode_number)
+            || differs(query.show_tmdb_id, details.parent_tmdb_id))
+    } else {
+        !(differs(query.imdb_id, details.imdb_id) || differs(query.tmdb_id, details.tmdb_id))
+    }
 }
 
 #[derive(Deserialize)]
@@ -293,6 +318,11 @@ impl Client<'_> {
                 let [file] = a.files.as_slice() else {
                     return None;
                 };
+                if let Some(details) = &a.feature_details
+                    && !made_for(query, details)
+                {
+                    return None;
+                }
                 let language = a.language.as_deref().and_then(language::normalize)?;
                 (language == query.language).then(|| Candidate {
                     provider: Provider::OpenSubtitles,
@@ -376,6 +406,52 @@ impl Client<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skips_results_for_something_else() {
+        let episode = Query {
+            episode: true,
+            title: "House of Cards".into(),
+            year: None,
+            imdb_id: None,
+            tmdb_id: None,
+            show_tmdb_id: Some(1425),
+            season: Some(1),
+            episode_number: Some(1),
+            moviehash: None,
+            file_name: "House of Cards - S01E01.mkv".into(),
+            language: "eng".into(),
+        };
+        let details = |season, episode, show| FeatureDetails {
+            season_number: Some(season),
+            episode_number: Some(episode),
+            parent_tmdb_id: Some(show),
+            ..Default::default()
+        };
+        assert!(made_for(&episode, &details(1, 1, 1425)));
+        assert!(!made_for(&episode, &details(1, 4, 1425)));
+        assert!(!made_for(&episode, &details(2, 1, 1425)));
+        assert!(!made_for(&episode, &details(1, 1, 999)));
+        // Details that aren't given don't count against a result.
+        assert!(made_for(&episode, &FeatureDetails::default()));
+
+        let movie = Query {
+            episode: false,
+            imdb_id: Some(2084970),
+            tmdb_id: None,
+            show_tmdb_id: None,
+            season: None,
+            episode_number: None,
+            ..episode
+        };
+        let film = |imdb_id| FeatureDetails {
+            imdb_id: Some(imdb_id),
+            tmdb_id: Some(205596),
+            ..Default::default()
+        };
+        assert!(made_for(&movie, &film(2084970)));
+        assert!(!made_for(&movie, &film(1234567)));
+    }
 
     #[test]
     fn maps_languages() {
