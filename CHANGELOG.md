@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+This version changes the database (keyframe index, subtitle timings), and
+older versions can't open it afterwards. Release downloads copy it to
+`backups/` before updating. With Docker or a build from source, stop
+Watchip and copy `watchip.db` from the data folder (`/data` in the
+container) first, with `watchip.db-wal` if it's there.
+
 ### Added
 
 - Apps can find and recognise a server. `GET /api/server` now also says
@@ -53,7 +61,6 @@ follow [Semantic Versioning](https://semver.org/).
   database; turn that off with `scan_keyframes = false` under
   `[transcode]`. AVI video with B-frames is still encoded, since AVI stores
   no presentation times.
-
 - Casting from Chrome on HTTPS pages: when Watchip runs where it can't see
   your Chromecasts (a hosted server), Chrome finds the ones on your own
   network and casts itself, with Google's Cast SDK (loaded from Google in
@@ -251,7 +258,8 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.4.0
 [0.3.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.3.0
 [0.2.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.2.0
 [0.1.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.1.0
