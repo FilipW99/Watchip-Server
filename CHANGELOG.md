@@ -6,6 +6,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Embedded text subtitles show up within a second or so, even in very
+  large files. Watchip used to read the whole video with ffmpeg first, which
+  took minutes for a 75 GB remux and slowed down playback starting at the
+  same time. Subtitles in MKV files are now read through the file's index
+  (which mkvmerge and ffmpeg write), so only the subtitles themselves are
+  read: on a 20 GB test file, 4 MB in 0.05 seconds instead of 20 GB in 14
+  seconds. Other files still go through ffmpeg, which now starts where you
+  are watching, and the subtitles it has found show while it reads the
+  rest.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::body::Body;
-use axum::extract::{Path, Request, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,7 @@ use crate::playback::hls::{
 use crate::playback::{NewSession, PlaySession};
 use crate::state::AppState;
 use crate::subtitles::online::Sources;
-use crate::subtitles::webvtt::ConvertJob;
+use crate::subtitles::webvtt::{ConvertJob, Prepared};
 use crate::subtitles::{self, SubtitleFormat, SubtitleTrack, TrackSource};
 
 #[derive(Deserialize, Default)]
@@ -469,10 +469,20 @@ pub async fn segment(
         .into_response())
 }
 
+#[derive(Deserialize)]
+pub struct SubtitleQuery {
+    /// Where the viewer is, in seconds; an embedded track is read from
+    /// there first.
+    at: Option<f64>,
+}
+
 /// A text subtitle track as WebVTT, converted (and cached) on first use.
+/// While an embedded track is still being read, the answer is 202 Accepted
+/// with the cues found so far; ask again for more.
 pub async fn subtitle(
     State(state): State<AppState>,
     Path((id, track)): Path<(String, String)>,
+    Query(query): Query<SubtitleQuery>,
 ) -> ApiResult<Response> {
     let track_id = track.strip_suffix(".vtt").ok_or(ApiError::NotFound)?;
     let session = session(&state, &id)?;
@@ -489,18 +499,18 @@ pub async fn subtitle(
     let siblings = tracks
         .iter()
         .filter(|t| t.format == SubtitleFormat::Text)
-        .filter_map(|t| match t.source {
-            TrackSource::Embedded(index) => Some(index),
-            TrackSource::External(_) => None,
-        })
+        .filter(|t| matches!(t.source, TrackSource::Embedded(_)))
+        .cloned()
         .collect();
-    let path = state
+    let prepared = state
         .subtitles
         .webvtt(ConvertJob {
             ffmpeg: ffmpeg.ffmpeg.clone(),
+            ffprobe: ffmpeg.ffprobe.clone(),
             video: session.file_path.clone(),
             track: track.clone(),
             siblings,
+            at: query.at.filter(|at| at.is_finite() && *at >= 0.0),
         })
         .await
         .map_err(|err| {
@@ -508,19 +518,30 @@ pub async fn subtitle(
             ApiError::Unavailable("these subtitles couldn't be converted".into())
         })?;
     session.touch();
-    let body = tokio::fs::read(&path).await?;
-    Ok((
-        [
+    let vtt = HeaderValue::from_static("text/vtt; charset=utf-8");
+    Ok(match prepared {
+        Prepared::Ready(path) => {
+            let body = tokio::fs::read(&path).await?;
             (
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("text/vtt; charset=utf-8"),
-            ),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("private, max-age=3600"),
-            ),
-        ],
-        body,
-    )
-        .into_response())
+                [
+                    (header::CONTENT_TYPE, vtt),
+                    (
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("private, max-age=3600"),
+                    ),
+                ],
+                body,
+            )
+                .into_response()
+        }
+        Prepared::Partial(text) => (
+            StatusCode::ACCEPTED,
+            [
+                (header::CONTENT_TYPE, vtt),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+            text,
+        )
+            .into_response(),
+    })
 }

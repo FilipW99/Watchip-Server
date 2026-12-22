@@ -1,10 +1,10 @@
-//! Converting text subtitles to WebVTT with ffmpeg, cached on disk.
+//! Converting text subtitles to WebVTT, cached on disk.
 //!
-//! Getting an embedded track out of a video means reading the whole file,
-//! which can take a while for a large file on a network share, so all text
-//! tracks of a file are converted in one pass and kept. Cache entries are
-//! keyed on the source file's path, size and modification time, so edited
-//! files are converted again.
+//! Embedded tracks are read out of the video (see [`super::extract`]); all
+//! text tracks of a file are read in one pass and kept, and the cues found
+//! so far can be shown while that runs. Subtitle files are converted with
+//! ffmpeg. Cache entries are keyed on the source file's path, size and
+//! modification time, so edited files are converted again.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -17,13 +17,16 @@ use chardetng::{EncodingDetector, Iso2022JpDetection, Utf8Detection};
 use encoding_rs::Encoding;
 use sha2::{Digest, Sha256};
 
+use super::extract::{self, Job, Source, Wanted};
 use super::{SubtitleFormat, SubtitleTrack, TrackSource, sidecar};
 use crate::media::{background_command, ffmpeg_file_arg};
 use crate::util::random_id;
 
-/// Longest a conversion may take. Reading a large remux from a slow network
-/// share can take minutes.
+/// Longest converting a subtitle file may take.
 const CONVERT_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How long a request waits for an embedded track before getting the cues
+/// found so far.
+const PARTIAL_AFTER: Duration = Duration::from_secs(1);
 /// Cached files unused for this long are deleted.
 const KEEP_UNUSED: Duration = Duration::from_secs(60 * 24 * 60 * 60);
 /// Leftovers of interrupted conversions are deleted after this long.
@@ -31,18 +34,34 @@ const KEEP_PARTIAL: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct SubtitleCache {
     dir: PathBuf,
-    /// One lock per source file, so a file is only converted once at a time.
+    /// One lock per subtitle file, so a file is only converted once at a
+    /// time.
     locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// Videos whose embedded tracks are being read, by cache key.
+    reading: Mutex<HashMap<String, Arc<Job>>>,
 }
 
 /// What the cache needs to convert one track.
 #[derive(Debug, Clone)]
 pub struct ConvertJob {
     pub ffmpeg: PathBuf,
+    pub ffprobe: PathBuf,
     pub video: PathBuf,
     pub track: SubtitleTrack,
-    /// The video's other embedded text tracks, converted in the same pass.
-    pub siblings: Vec<i64>,
+    /// The video's other embedded text tracks, read in the same pass.
+    pub siblings: Vec<SubtitleTrack>,
+    /// Where the viewer is, in seconds: an embedded track is read from
+    /// there first.
+    pub at: Option<f64>,
+}
+
+/// What the cache has for a track.
+#[derive(Debug)]
+pub enum Prepared {
+    /// The whole track as a WebVTT file.
+    Ready(PathBuf),
+    /// The cues found so far, as WebVTT; the rest is still being read.
+    Partial(String),
 }
 
 impl SubtitleCache {
@@ -50,26 +69,28 @@ impl SubtitleCache {
         Self {
             dir,
             locks: Mutex::new(HashMap::new()),
+            reading: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Returns the path of a WebVTT file for the job's track, converting it
-    /// first if needed. The conversion keeps running if the caller gives up
-    /// waiting, so a retry finds it done.
-    pub async fn webvtt(self: &Arc<Self>, job: ConvertJob) -> anyhow::Result<PathBuf> {
+    /// The job's track as WebVTT, converting it first if needed. An
+    /// embedded track that takes a while to read gives what has been found
+    /// so far. Converting keeps running if the caller gives up waiting, so
+    /// a retry finds it done.
+    pub async fn webvtt(self: &Arc<Self>, job: ConvertJob) -> anyhow::Result<Prepared> {
         if job.track.format != SubtitleFormat::Text {
             bail!("only text subtitles can be converted to WebVTT");
         }
-        let cache = self.clone();
-        tokio::spawn(async move { cache.convert(job).await })
-            .await
-            .context("subtitle conversion task failed")?
-    }
-
-    async fn convert(&self, job: ConvertJob) -> anyhow::Result<PathBuf> {
         match &job.track.source {
             TrackSource::Embedded(index) => self.embedded(&job, *index).await,
-            TrackSource::External(path) => self.external(&job.ffmpeg, path).await,
+            TrackSource::External(path) => {
+                let cache = self.clone();
+                let (ffmpeg, path) = (job.ffmpeg.clone(), path.clone());
+                tokio::spawn(async move { cache.external(&ffmpeg, &path).await })
+                    .await
+                    .context("subtitle conversion task failed")?
+                    .map(Prepared::Ready)
+            }
         }
     }
 
@@ -90,50 +111,99 @@ impl SubtitleCache {
         }
     }
 
-    async fn embedded(&self, job: &ConvertJob, index: i64) -> anyhow::Result<PathBuf> {
-        let key = file_key(&job.video).await?;
-        let output = |i: i64| self.dir.join(format!("{key}-{i}.vtt"));
-        let target = output(index);
-        if target.is_file() {
-            touch(&target);
-            return Ok(target);
-        }
+    fn embedded_file(&self, key: &str, index: i64) -> PathBuf {
+        self.dir.join(format!("{key}-{index}.vtt"))
+    }
 
-        let lock = self.lock(&key);
-        let result = async {
-            let _guard = lock.lock().await;
+    async fn embedded(self: &Arc<Self>, job: &ConvertJob, index: i64) -> anyhow::Result<Prepared> {
+        let key = file_key(&job.video).await?;
+        let target = self.embedded_file(&key, index);
+        loop {
             if target.is_file() {
-                return Ok(());
+                touch(&target);
+                return Ok(Prepared::Ready(target));
             }
-            let mut wanted = vec![index];
-            wanted.extend(
-                job.siblings
-                    .iter()
-                    .copied()
-                    .filter(|&i| i != index && !output(i).is_file()),
-            );
-            let outputs: Vec<(String, PathBuf)> = wanted
-                .iter()
-                .map(|&i| (format!("0:{i}"), output(i)))
-                .collect();
-            let all = self
-                .run_ffmpeg(&job.ffmpeg, &job.video, &outputs)
-                .await
-                .with_context(|| format!("converting subtitles of {}", job.video.display()));
-            match all {
-                // One broken track shouldn't keep the others from working.
-                Err(err) if outputs.len() > 1 => {
-                    tracing::warn!("{err:#}; trying track {index} alone");
-                    self.run_ffmpeg(&job.ffmpeg, &job.video, &outputs[..1])
-                        .await
+            let reading = self.read_embedded(&key, job, index);
+            match reading.wait(PARTIAL_AFTER).await {
+                // Saved, or a pass for other tracks ended: look again.
+                Some(Ok(())) if target.is_file() || !reading.has(index) => continue,
+                Some(Ok(())) => bail!("subtitle track {index} couldn't be read"),
+                Some(Err(err)) => bail!("{err}"),
+                None => {
+                    let text = reading
+                        .track(index)
+                        .map_or_else(|| "WEBVTT\n\n".to_string(), |track| track.webvtt());
+                    return Ok(Prepared::Partial(text));
                 }
-                other => other,
             }
         }
-        .await;
-        self.unlock(&key, lock);
-        result?;
-        Ok(target)
+    }
+
+    /// The pass reading the video's embedded tracks, started if there's
+    /// none: the job's track and the siblings not converted yet.
+    fn read_embedded(self: &Arc<Self>, key: &str, job: &ConvertJob, index: i64) -> Arc<Job> {
+        let mut reading = self.reading.lock().unwrap();
+        if let Some(running) = reading.get(key) {
+            return running.clone();
+        }
+        let wanted_of = |track: &SubtitleTrack| match track.source {
+            TrackSource::Embedded(stream) if track.format == SubtitleFormat::Text => Some(Wanted {
+                stream,
+                codec: track.codec.clone(),
+                language: track.language.clone(),
+            }),
+            _ => None,
+        };
+        let mut wanted: Vec<Wanted> = wanted_of(&job.track).into_iter().collect();
+        wanted.extend(
+            job.siblings
+                .iter()
+                .filter_map(wanted_of)
+                .filter(|w| w.stream != index && !self.embedded_file(key, w.stream).is_file()),
+        );
+        let running = Job::new(wanted.iter().map(|w| w.stream).collect());
+        reading.insert(key.to_string(), running.clone());
+
+        let cache = self.clone();
+        let key = key.to_string();
+        let source = Source {
+            ffmpeg: job.ffmpeg.clone(),
+            ffprobe: job.ffprobe.clone(),
+            video: job.video.clone(),
+        };
+        let (at, task) = (job.at, running.clone());
+        tokio::spawn(async move {
+            let result = match extract::run(&source, &wanted, at, &task).await {
+                Ok(read) => cache.save_embedded(&key, &task, &read.streams).await,
+                Err(err) => Err(err),
+            };
+            if let Err(err) = &result {
+                tracing::warn!("subtitles of {}: {err:#}", source.video.display());
+            }
+            {
+                let mut reading = cache.reading.lock().unwrap();
+                if reading.get(&key).is_some_and(|j| Arc::ptr_eq(j, &task)) {
+                    reading.remove(&key);
+                }
+            }
+            task.finish(result.map_err(|err| format!("{err:#}")));
+        });
+        running
+    }
+
+    async fn save_embedded(&self, key: &str, job: &Job, streams: &[i64]) -> anyhow::Result<()> {
+        for &stream in streams {
+            let Some(track) = job.track(stream) else {
+                continue;
+            };
+            let target = self.embedded_file(key, stream);
+            let partial = target.with_extension(format!("{}.part", random_id(4)));
+            tokio::fs::write(&partial, track.webvtt()).await?;
+            tokio::fs::rename(&partial, &target)
+                .await
+                .with_context(|| format!("saving {}", target.display()))?;
+        }
+        Ok(())
     }
 
     async fn external(&self, ffmpeg: &Path, path: &Path) -> anyhow::Result<PathBuf> {

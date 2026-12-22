@@ -5,9 +5,12 @@
 //! subtitles (Blu-ray PGS, DVD VobSub, DVB) can't become text, so they are
 //! burned into the video while transcoding.
 
+pub mod extract;
+pub mod matroska;
 pub mod online;
 pub mod pgs;
 pub mod sidecar;
+pub mod text;
 pub mod webvtt;
 
 use std::path::{Path, PathBuf};

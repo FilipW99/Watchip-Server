@@ -32,12 +32,11 @@ import { episodeCode, formatDuration, languageName } from '../format';
 import { useInterval } from '../hooks';
 import { KEY, directionOf, focusElement, isBackKey, pushBackHandler } from '../nav';
 import { goBack } from '../router';
-import { type Cue, CueIndex, parseVtt, preferenceFor, subtitleLabel } from '../subtitles';
+import { type Cue, CueIndex, loadSubtitleText, parseVtt, preferenceFor, subtitleLabel } from '../subtitles';
 
 const HIDE_AFTER_MS = 4000;
 const SEEK_STEP = 10;
 const PROGRESS_EVERY_MS = 10000;
-const SUBTITLE_RETRIES = 3;
 const NOTICE_MS = 5000;
 
 interface Source {
@@ -206,48 +205,42 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     setTracks(source.play.subtitles);
   }, [source]);
 
-  // Load the cues of the chosen text track.
+  // Load the cues of the chosen text track. Embedded subtitles of a large
+  // file can take a while to read; the cues found so far show meanwhile.
   useEffect(() => {
     setCueIndex(null);
     setSubtitleNotice(null);
     const track = subtitleId ? tracks.find((t) => t.id === subtitleId) : undefined;
     if (!track || track.format !== 'text' || !track.url) return;
-    const url = serverPath(track.url);
-    let cancelled = false;
-    let retryTimer: number | undefined;
-    // Embedded subtitles are read out of the whole video file the first
-    // time, which can take a while.
+    const video = videoRef.current;
+    const at = video && video.currentTime > 0 ? video.currentTime : source ? source.start : 0;
+    let loaded = false;
+    let hideTimer: number | undefined;
     const noticeTimer = window.setTimeout(() => {
-      if (!cancelled) setSubtitleNotice('Loading subtitles…');
+      if (!loaded) setSubtitleNotice('Loading subtitles…');
     }, 1500);
-    const load = (attempt: number) => {
-      fetch(url)
-        .then((response) => {
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          return response.text();
-        })
-        .then((text) => {
-          if (cancelled) return;
+    const stop = loadSubtitleText(
+      serverPath(track.url),
+      at,
+      (text, complete) => {
+        const index = new CueIndex(parseVtt(text));
+        if (!loaded && (index.size > 0 || complete)) {
+          loaded = true;
           window.clearTimeout(noticeTimer);
           setSubtitleNotice(null);
-          setCueIndex(new CueIndex(parseVtt(text)));
-        })
-        .catch(() => {
-          if (cancelled) return;
-          if (attempt < SUBTITLE_RETRIES) {
-            retryTimer = window.setTimeout(() => load(attempt + 1), 2000 * attempt);
-            return;
-          }
-          window.clearTimeout(noticeTimer);
-          setSubtitleNotice("Subtitles couldn't be loaded");
-          retryTimer = window.setTimeout(() => setSubtitleNotice(null), NOTICE_MS);
-        });
-    };
-    load(1);
+        }
+        setCueIndex(index);
+      },
+      () => {
+        window.clearTimeout(noticeTimer);
+        setSubtitleNotice("Subtitles couldn't be loaded");
+        hideTimer = window.setTimeout(() => setSubtitleNotice(null), NOTICE_MS);
+      },
+    );
     return () => {
-      cancelled = true;
+      stop();
       window.clearTimeout(noticeTimer);
-      window.clearTimeout(retryTimer);
+      window.clearTimeout(hideTimer);
     };
   }, [tracks, subtitleId]);
 
