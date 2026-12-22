@@ -15,6 +15,7 @@ use crate::media::speech::SpeechCache;
 use crate::playback::PlaybackManager;
 use crate::playback::keyframes::KeyframeScans;
 use crate::shutdown::Shutdown;
+use crate::sign_in_codes::SignInCodes;
 use crate::subtitles::convert::SubtitleCache;
 use crate::subtitles::online::OnlineState;
 use crate::update::Updater;
@@ -26,6 +27,8 @@ pub struct AppInner {
     pub config: Config,
     pub paths: Paths,
     pub db: SqlitePool,
+    /// Identifies this server to apps across restarts and address changes.
+    pub server_id: String,
     pub http: reqwest::Client,
     pub ffmpeg: Option<FfmpegInfo>,
     pub tasks: LibraryTasks,
@@ -37,6 +40,8 @@ pub struct AppInner {
     pub online: OnlineState,
     pub updater: Arc<Updater>,
     pub cast: Arc<CastManager>,
+    /// Codes TVs show to be signed in from another device.
+    pub sign_in_codes: SignInCodes,
     pub shutdown: Shutdown,
 }
 
@@ -53,6 +58,7 @@ impl AppState {
         config: Config,
         paths: Paths,
         db: SqlitePool,
+        server_id: String,
         ffmpeg: Option<FfmpegInfo>,
     ) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
@@ -67,6 +73,7 @@ impl AppState {
             config,
             paths,
             db,
+            server_id,
             http,
             ffmpeg,
             tasks: LibraryTasks::default(),
@@ -78,6 +85,7 @@ impl AppState {
             online: OnlineState::default(),
             updater,
             cast: Arc::new(CastManager::default()),
+            sign_in_codes: SignInCodes::default(),
             shutdown: Shutdown::default(),
         })))
     }

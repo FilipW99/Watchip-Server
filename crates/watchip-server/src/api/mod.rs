@@ -28,6 +28,9 @@ pub fn router(state: AppState) -> Router {
         .route("/setup", post(auth::setup))
         .route("/auth/login", post(auth::login))
         .route("/auth/logout", post(auth::logout))
+        .route("/auth/code", post(auth::create_code))
+        .route("/auth/code/poll", post(auth::poll_code))
+        .route("/auth/code/approve", post(auth::approve_code))
         .route("/auth/me", get(auth::me))
         .route(
             "/auth/me/preferences",
@@ -93,10 +96,12 @@ pub fn router(state: AppState) -> Router {
         .fallback(|| async { ApiError::NotFound })
         .with_state(state);
 
-    // CORS lets the packaged TV app (loaded from the device, not from this
-    // server) call the API. Auth uses bearer tokens, never cookies.
+    // CORS lets the TV apps (loaded from the device, not from this server)
+    // call the API. Auth uses bearer tokens, never cookies. Private network
+    // access lets browsers that ask first reach a server on the home network
+    // from a page that isn't.
     Router::new()
         .nest("/api", api)
-        .layer(CorsLayer::permissive())
+        .layer(CorsLayer::permissive().allow_private_network(true))
         .layer(TraceLayer::new_for_http())
 }

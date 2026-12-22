@@ -3,6 +3,8 @@
 // The client talks to the server it was loaded from, unless a server URL was
 // saved (the packaged TV app loads from the device, not from the server).
 
+import { deviceName } from './platform';
+
 export interface User {
   id: number;
   username: string;
@@ -11,8 +13,14 @@ export interface User {
 }
 
 export interface ServerInfo {
+  /** "watchip"; missing on servers older than 0.4.0. */
+  product?: string;
+  /** Stays the same across restarts and address changes. */
+  id?: string;
   name: string;
   version: string;
+  /** Raised for API changes that break apps. */
+  api_version?: number;
   setup_required: boolean;
 }
 
@@ -296,6 +304,22 @@ export interface PlayOptions {
   file_id?: number;
 }
 
+/** A code a TV shows to be signed in from another device. */
+export interface SignInCode {
+  code: string;
+  /** Asks the server whether the code was entered; never shown. */
+  secret: string;
+  /** Seconds until the code expires. */
+  expires_in: number;
+  /** Seconds between polls. */
+  interval: number;
+}
+
+export type SignInCodePoll =
+  | { status: 'pending' }
+  | { status: 'expired' }
+  | { status: 'approved'; token: string; user: User };
+
 export interface Preferences {
   subtitle_language: string | null;
   /** Start the next episode by itself when one ends. */
@@ -530,6 +554,11 @@ export const api = {
   login: (username: string, password: string) =>
     request<{ token: string; user: User }>('POST', '/api/auth/login', { username, password, device_name: deviceName() }),
   logout: () => request<unknown>('POST', '/api/auth/logout'),
+  createSignInCode: () => request<SignInCode>('POST', '/api/auth/code', { device_name: deviceName() }),
+  pollSignInCode: (secret: string) => request<SignInCodePoll>('POST', '/api/auth/code/poll', { secret }),
+  /** Signs the device showing `code` in as the current user. */
+  approveSignInCode: (code: string) =>
+    request<{ device_name: string }>('POST', '/api/auth/code/approve', { code }),
   me: () => request<User>('GET', '/api/auth/me'),
   preferences: () => request<Preferences>('GET', '/api/auth/me/preferences'),
   /** Changes the preferences given; the others stay as they are. */
@@ -634,14 +663,4 @@ export function stopPlaybackBeacon(sessionId: string) {
   } catch {
     // Best effort.
   }
-}
-
-function deviceName(): string {
-  const ua = navigator.userAgent;
-  if (/Web0S|webOS/i.test(ua)) return 'LG TV';
-  if (/Android/i.test(ua)) return 'Android';
-  if (/iPhone|iPad/i.test(ua)) return 'iOS';
-  if (/Macintosh/i.test(ua)) return 'Mac browser';
-  if (/Windows/i.test(ua)) return 'Windows browser';
-  return 'Web browser';
 }

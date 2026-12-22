@@ -15,7 +15,13 @@ bind = "0.0.0.0:8460"
 # data_dir = "/var/lib/watchip"
 # The built web client (web/dist). Found automatically in most setups.
 # web_dir = "/opt/watchip/web"
+# Shown to apps and in the browser.
 name = "Watchip"
+# Announce the server on the local network (DNS-SD, service _watchip._tcp)
+# so the apps find it without typing an address. In Docker this only
+# reaches the network with host networking; the apps also look for servers
+# on port 8460, which finds the default Docker setup too.
+advertise = true
 
 [metadata]
 # TMDB API key (v3) or Read Access Token (v4). Can also be set from the web

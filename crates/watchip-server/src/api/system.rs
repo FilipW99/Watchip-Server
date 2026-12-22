@@ -12,10 +12,17 @@ use crate::media::ffmpeg::FfmpegInfo;
 use crate::playback::SessionSummary;
 use crate::state::AppState;
 
+/// What apps check an address with; see `docs/connecting.md`.
 #[derive(Serialize)]
 pub struct ServerInfo {
+    /// Always "watchip": how an app knows it reached a Watchip server.
+    product: &'static str,
+    /// Stays the same across restarts, updates and address changes.
+    id: String,
     name: String,
     version: &'static str,
+    /// Raised only for API changes that break existing apps.
+    api_version: u32,
     /// True until the first account has been created.
     setup_required: bool,
 }
@@ -23,8 +30,11 @@ pub struct ServerInfo {
 /// Public: lets clients find out what they're talking to before signing in.
 pub async fn info(State(state): State<AppState>) -> ApiResult<Json<ServerInfo>> {
     Ok(Json(ServerInfo {
+        product: "watchip",
+        id: state.server_id.clone(),
         name: state.config.server.name.clone(),
         version: crate::VERSION,
+        api_version: crate::API_VERSION,
         setup_required: users::count(&state.db).await? == 0,
     }))
 }

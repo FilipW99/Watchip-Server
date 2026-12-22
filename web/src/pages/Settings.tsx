@@ -18,6 +18,7 @@ import {
 import { Button, Dialog, ErrorMessage, Spinner, TextField } from '../components/ui';
 import { SUBTITLE_LANGUAGES, formatBytes, formatDate, languageName, timeAgo } from '../format';
 import { useAsync, useInterval, usePageFocus } from '../hooks';
+import { navigate } from '../router';
 
 const SOURCE_URL = 'https://github.com/FilipW99/Watchip-Server';
 
@@ -791,6 +792,7 @@ function AccountSection({ user, onSignOut }: { user: User; onSignOut: () => void
       {done && <p class="form-ok">Password changed.</p>}
       <div class="setting-actions" data-nav-group="account">
         <Button onClick={() => setChanging(true)}>Change password</Button>
+        <Button onClick={() => navigate('/link')}>Sign in a TV with a code</Button>
         <Button onClick={onSignOut}>Sign out</Button>
       </div>
       {changing && (

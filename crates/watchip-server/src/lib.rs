@@ -1,5 +1,6 @@
 //! Watchip: a self-hosted media server.
 
+pub mod announce;
 pub mod api;
 pub mod auth;
 pub mod cast;
@@ -11,6 +12,7 @@ pub mod media;
 pub mod metadata;
 pub mod playback;
 pub mod shutdown;
+pub mod sign_in_codes;
 pub mod state;
 pub mod subtitles;
 pub mod update;
@@ -28,6 +30,10 @@ use state::AppState;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Raised only when an API change would break existing apps; new fields and
+/// endpoints don't raise it. Apps read it from `GET /api/server`.
+pub const API_VERSION: u32 = 1;
+
 /// Opens the database, finds ffmpeg and builds the shared state.
 pub async fn build_state(config: Config) -> anyhow::Result<AppState> {
     let paths = Paths::resolve(&config)?;
@@ -35,6 +41,7 @@ pub async fn build_state(config: Config) -> anyhow::Result<AppState> {
     playback::clean_transcode_root(&paths.transcodes);
 
     let db = db::connect(&paths.database).await?;
+    let server_id = db::settings::server_id(&db).await?;
     let ffmpeg = media::ffmpeg::detect(&config.transcode, &paths.cuda_cache).await;
     match &ffmpeg {
         Some(info) => tracing::info!(
@@ -47,7 +54,7 @@ pub async fn build_state(config: Config) -> anyhow::Result<AppState> {
              Install ffmpeg or set transcode.ffmpeg_path."
         ),
     }
-    AppState::new(config, paths, db, ffmpeg)
+    AppState::new(config, paths, db, server_id, ffmpeg)
 }
 
 /// The complete HTTP application: API plus web client.
@@ -81,6 +88,11 @@ pub async fn serve(config: Config) -> anyhow::Result<Outcome> {
     if state.config.cast.enabled {
         state.cast.discovery.start();
     }
+    let announcer = if state.config.server.advertise {
+        announce::Announcer::start(&state.server_id, &state.config.server.name, bind)
+    } else {
+        None
+    };
 
     let listener = tokio::net::TcpListener::bind(bind)
         .await
@@ -116,6 +128,9 @@ pub async fn serve(config: Config) -> anyhow::Result<Outcome> {
     }
     playback.stop_all().await;
     cast.shutdown();
+    if let Some(announcer) = announcer {
+        announcer.stop();
+    }
     // Closing the last connection lets SQLite checkpoint and remove the
     // write-ahead log.
     if tokio::time::timeout(std::time::Duration::from_secs(5), db.close())

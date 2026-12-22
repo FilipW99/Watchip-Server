@@ -1,17 +1,25 @@
 // First-run setup, sign-in and choosing a server.
 
 import type { ComponentChildren } from 'preact';
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 
-import { ApiError, type User, api, getServerUrl, setServerUrl, setToken } from '../api';
+import { ApiError, type SignInCode, type User, api, getServerUrl, setServerUrl, setToken } from '../api';
 import { Logo } from '../components/Logo';
+import { QrCode } from '../components/QrCode';
 import { Button, TextField } from '../components/ui';
 import { usePageFocus } from '../hooks';
+import { restoreFocus } from '../nav';
+import { isTv } from '../platform';
 
-function AuthFrame({ title, intro, children }: { title: string; intro?: string; children: ComponentChildren }) {
+function AuthFrame({ title, intro, wide, children }: {
+  title: string;
+  intro?: string;
+  wide?: boolean;
+  children: ComponentChildren;
+}) {
   return (
     <div class="auth-page">
-      <div class="auth-card">
+      <div class={`auth-card${wide ? ' auth-card-wide' : ''}`}>
         <div class="brand brand-large">
           <Logo class="brand-logo" />
         </div>
@@ -73,11 +81,19 @@ export function LoginPage({ serverName, onDone, onChangeServer }: {
   onDone: (user: User) => void;
   onChangeServer?: () => void;
 }) {
+  // TVs start with a code to enter on a phone; typing a password with a
+  // remote is the fallback. Elsewhere it's the other way round.
+  const [mode, setMode] = useState<'code' | 'password'>(isTv() ? 'code' : 'password');
+  // Servers before 0.4.0 can't sign in with a code.
+  const [codes, setCodes] = useState(true);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   usePageFocus('login', true);
+  useEffect(() => {
+    window.requestAnimationFrame(() => restoreFocus('login'));
+  }, [mode]);
 
   const submit = async (e: Event) => {
     e.preventDefault();
@@ -94,6 +110,26 @@ export function LoginPage({ serverName, onDone, onChangeServer }: {
     }
   };
 
+  if (mode === 'code' && codes) {
+    return (
+      <AuthFrame title={`Sign in to ${serverName}`} wide>
+        <CodeSignIn
+          onDone={onDone}
+          onUnavailable={() => {
+            setCodes(false);
+            setMode('password');
+          }}
+        />
+        <div class="auth-actions" data-nav-group="login-actions">
+          <Button onClick={() => setMode('password')} autofocus>
+            Sign in with a password
+          </Button>
+          {onChangeServer && <Button onClick={onChangeServer}>Change server</Button>}
+        </div>
+      </AuthFrame>
+    );
+  }
+
   return (
     <AuthFrame title={`Sign in to ${serverName}`}>
       <form onSubmit={submit} class="form">
@@ -103,9 +139,96 @@ export function LoginPage({ serverName, onDone, onChangeServer }: {
         <Button type="submit" primary disabled={busy}>
           Sign in
         </Button>
+        {codes && <Button onClick={() => setMode('code')}>Sign in with a code</Button>}
         {onChangeServer && <Button onClick={onChangeServer}>Change server</Button>}
       </form>
     </AuthFrame>
+  );
+}
+
+/** Where people enter sign-in codes: this server's /link page. */
+function linkAddress(): string {
+  const base = getServerUrl() || window.location.origin + window.location.pathname.replace(/\/[^/]*$/, '');
+  return `${base}/link`;
+}
+
+/** Shows a code to enter on another device, and waits until it has been. */
+function CodeSignIn({ onDone, onUnavailable }: { onDone: (user: User) => void; onUnavailable: () => void }) {
+  const [code, setCode] = useState<SignInCode | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let timer = 0;
+    const start = async () => {
+      let current: SignInCode;
+      try {
+        current = await api.createSignInCode();
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
+          onUnavailable();
+          return;
+        }
+        setError((err as Error).message);
+        timer = window.setTimeout(start, 10000);
+        return;
+      }
+      if (cancelled) return;
+      setCode(current);
+      setError(null);
+      const expires = Date.now() + current.expires_in * 1000;
+      const poll = async () => {
+        if (cancelled) return;
+        try {
+          const result = await api.pollSignInCode(current.secret);
+          if (cancelled) return;
+          if (result.status === 'approved') {
+            setToken(result.token);
+            onDone(result.user);
+            return;
+          }
+          if (result.status === 'expired') {
+            start();
+            return;
+          }
+        } catch {
+          // A blip on the network: keep asking until the code expires.
+        }
+        if (Date.now() > expires) {
+          start();
+          return;
+        }
+        timer = window.setTimeout(poll, current.interval * 1000);
+      };
+      timer = window.setTimeout(poll, current.interval * 1000);
+    };
+    start();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, []);
+
+  const address = linkAddress();
+  if (!code) {
+    return <p class={error ? 'form-error' : 'muted'}>{error || 'Getting a sign-in code…'}</p>;
+  }
+  return (
+    <div class="code-sign-in">
+      <div class="code-steps">
+        <p>On your phone or computer, go to</p>
+        <p class="code-address">{address.replace(/^https?:\/\//, '')}</p>
+        <p>and enter this code:</p>
+        <p class="code-value" aria-label={code.code.split('').join(' ')}>
+          {code.code.slice(0, 3)}
+          <span class="code-gap" />
+          {code.code.slice(3)}
+        </p>
+        <p class="muted">Or scan the square with your phone's camera.</p>
+      </div>
+      <QrCode text={`${address}?code=${code.code}`} label="Sign-in link" />
+    </div>
   );
 }
 
