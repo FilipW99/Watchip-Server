@@ -132,11 +132,18 @@ export const Icon = {
   back10: (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z" fill="currentColor" />
+      <text x="12" y="15.6" class="icon-seconds">10</text>
     </svg>
   ),
-  fwd30: (
+  fwd10: (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z" fill="currentColor" />
+      <text x="12" y="15.6" class="icon-seconds">10</text>
+    </svg>
+  ),
+  arrowBack: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z" fill="currentColor" />
     </svg>
   ),
   restart: (

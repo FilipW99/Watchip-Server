@@ -17,6 +17,16 @@ follow [Semantic Versioning](https://semver.org/).
   encoded. The player shows *Direct stream* instead of *Transcoding*, and
   switches to encoding by itself if the browser can't play the copied
   stream. Turn it off with `remux = false` under `[transcode]`.
+- Player: a Back button at the top left of the controls.
+
+### Changed
+
+- Player: the forward button jumps 10 seconds instead of 30, like the back
+  button, and both show the number. The remote's rewind and fast-forward
+  keys still jump 30 seconds.
+- Player: the Subtitles button is always there. For a video without
+  subtitles it says so and offers *Search online*; when no subtitle site is
+  set up, it says where to add a SubDL key.
 
 ## [0.1.0] - 2026-12-22
 
