@@ -4,15 +4,29 @@ import type { Library, User } from '../api';
 import { link } from '../router';
 import { Icon } from './ui';
 
-export function TopBar({ libraries, user, active }: { libraries: Library[]; user: User; active: string }) {
-  const tab = (key: string, href: string, label: string, icon?: ComponentChildren) => (
+export function TopBar({ libraries, user, active, updateAvailable }: {
+  libraries: Library[];
+  user: User;
+  active: string;
+  /** Marks Settings for admins when a new version of Watchip is out. */
+  updateAvailable: boolean;
+}) {
+  const tab = (key: string, href: string, label: string, icon?: ComponentChildren, dot?: boolean) => (
     <a
       class={`topbar-link focusable${active === key ? ' active' : ''}`}
       href={href}
       data-focus-key={`top-${key}`}
-      aria-label={label}
+      aria-label={dot ? `${label} (update available)` : label}
+      title={dot ? 'A new version of Watchip is available' : undefined}
     >
-      {icon ? <span class="topbar-icon">{icon}</span> : label}
+      {icon ? (
+        <span class="topbar-icon">
+          {icon}
+          {dot && <span class="update-dot" />}
+        </span>
+      ) : (
+        label
+      )}
     </a>
   );
   return (
@@ -27,7 +41,7 @@ export function TopBar({ libraries, user, active }: { libraries: Library[]; user
       </nav>
       <div class="topbar-right">
         {tab('search', link.search(), 'Search', Icon.search)}
-        {tab('settings', link.settings(), user.is_admin ? 'Settings' : 'Account', Icon.settings)}
+        {tab('settings', link.settings(), user.is_admin ? 'Settings' : 'Account', Icon.settings, updateAvailable)}
       </div>
     </header>
   );

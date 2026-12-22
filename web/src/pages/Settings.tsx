@@ -1,18 +1,28 @@
 // Server settings (admins) and account settings (everyone).
 
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 
-import { type FsListing, type Library, type LibraryKind, type User, api } from '../api';
+import {
+  type FsListing,
+  type Library,
+  type LibraryKind,
+  type ReleaseInfo,
+  type UpdateSettings,
+  type UpdateStatus,
+  type User,
+  api,
+} from '../api';
 import { Button, Dialog, ErrorMessage, Spinner, TextField } from '../components/ui';
-import { SUBTITLE_LANGUAGES, languageName } from '../format';
+import { SUBTITLE_LANGUAGES, formatBytes, formatDate, languageName, timeAgo } from '../format';
 import { useAsync, useInterval, usePageFocus } from '../hooks';
 
 const SOURCE_URL = 'https://github.com/FilipW99/Watchip-Server';
 
-export function SettingsPage({ user, onSignOut, onLibrariesChanged }: {
+export function SettingsPage({ user, onSignOut, onLibrariesChanged, onUpdateStatus }: {
   user: User;
   onSignOut: () => void;
   onLibrariesChanged: () => void;
+  onUpdateStatus: (status: UpdateStatus) => void;
 }) {
   usePageFocus('settings', true);
   return (
@@ -24,6 +34,7 @@ export function SettingsPage({ user, onSignOut, onLibrariesChanged }: {
       {user.is_admin && <UsersSection self={user} />}
       <PlaybackSection />
       <AccountSection user={user} onSignOut={onSignOut} />
+      {user.is_admin && <UpdatesSection onStatus={onUpdateStatus} />}
       {user.is_admin && <StatusSection />}
       <section class="settings-section">
         <h2>About</h2>
@@ -647,5 +658,298 @@ function StatusSection() {
         <dd>{data.sessions.length}</dd>
       </dl>
     </section>
+  );
+}
+
+// ----- updates -----
+
+/** How often progress is polled during an install. */
+const INSTALL_POLL_MS = 1000;
+/** Shown when the server doesn't come back after an update. */
+const RESTART_PATIENCE_MS = 90 * 1000;
+
+function UpdatesSection({ onStatus }: { onStatus: (status: UpdateStatus) => void }) {
+  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [slowRestart, setSlowRestart] = useState(false);
+  const firstVersion = useRef<string | null>(null);
+  const failedPolls = useRef(0);
+
+  const apply = (next: UpdateStatus) => {
+    // Watchip restarted with a new version: load its web client.
+    if (firstVersion.current === null) firstVersion.current = next.current_version;
+    else if (next.current_version !== firstVersion.current) {
+      window.location.reload();
+      return;
+    }
+    failedPolls.current = 0;
+    setStatus(next);
+    onStatus(next);
+  };
+  const run = async (action: () => Promise<UpdateStatus>) => {
+    setError(null);
+    try {
+      apply(await action());
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+  useEffect(() => {
+    run(api.updateStatus);
+  }, []);
+
+  const phase = status ? status.install.phase : 'idle';
+  const working = phase === 'downloading' || phase === 'installing';
+  // Follow the install, and the restart after it: requests fail while
+  // Watchip restarts, then the new version answers.
+  useInterval(
+    () =>
+      api
+        .updateStatus()
+        .then(apply)
+        .catch(() => {
+          failedPolls.current += 1;
+          if (failedPolls.current * INSTALL_POLL_MS > RESTART_PATIENCE_MS) setSlowRestart(true);
+        }),
+    working || phase === 'restarting' ? INSTALL_POLL_MS : null,
+  );
+
+  if (!status) {
+    return error ? (
+      <section class="settings-section">
+        <h2>Updates</h2>
+        <p class="form-error">{error}</p>
+      </section>
+    ) : null;
+  }
+
+  const latest = status.latest;
+  const install = status.install;
+  const check = async () => {
+    setChecking(true);
+    await run(api.checkForUpdates);
+    setChecking(false);
+  };
+  const change = (body: Partial<UpdateSettings>) => run(() => api.setUpdateSettings(body));
+  const startInstall = (version: string) => run(() => api.installUpdate(version));
+  const offerInstall = status.update_available && status.can_install && !working && phase !== 'restarting';
+
+  let headline: string;
+  if (install.phase === 'downloading') {
+    headline = `Downloading Watchip ${install.version}…`;
+    if (install.total) headline += ` ${formatBytes(install.downloaded)} of ${formatBytes(install.total)}`;
+  } else if (install.phase === 'installing') {
+    headline = `Installing Watchip ${install.version}…`;
+  } else if (install.phase === 'restarting') {
+    headline = `Restarting with Watchip ${install.version}. This page reloads when it's back.`;
+  } else if (status.update_available && latest) {
+    headline = `Watchip ${latest.version} is available. This server runs ${status.current_version}.`;
+  } else if (latest) {
+    headline = `Watchip ${status.current_version} is up to date.`;
+  } else {
+    headline = `This server runs Watchip ${status.current_version}.`;
+  }
+
+  return (
+    <section class="settings-section">
+      <h2>Updates</h2>
+      <p class="status-line">{headline}</p>
+      {phase === 'idle' && <CheckedLine status={status} checking={checking} />}
+      {install.phase === 'failed' && (
+        <p class="form-error">
+          Couldn't install Watchip {install.version}: {install.error}. Nothing was changed.
+        </p>
+      )}
+      {slowRestart && (
+        <p class="form-error">
+          Watchip hasn't come back yet. If it doesn't, start it again by hand. The version you had before is kept
+          next to the program as watchip-previous.
+        </p>
+      )}
+      {status.last_update && phase === 'idle' && (
+        <p class="muted">
+          Updated from {status.last_update.from} on {formatDate(status.last_update.at)}. The version before is kept
+          next to the program as watchip-previous, and a copy of the database from before the update is in the
+          backups folder in Watchip's data folder.
+        </p>
+      )}
+      {status.update_available && phase === 'idle' && <HowToUpdate status={status} />}
+
+      <div class="setting-actions" data-nav-group="update-actions">
+        {offerInstall && latest && (
+          <Button primary onClick={() => startInstall(latest.version)}>
+            {install.phase === 'failed' ? `Try ${latest.version} again` : `Install ${latest.version} and restart`}
+          </Button>
+        )}
+        {!status.check_disabled && !working && phase !== 'restarting' && (
+          <Button onClick={check} disabled={checking}>
+            {checking ? 'Checking…' : 'Check now'}
+          </Button>
+        )}
+      </div>
+      {error && <p class="form-error">{error}</p>}
+      {latest && status.update_available && <ReleaseNotes release={latest} />}
+
+      <h3>Check for updates</h3>
+      {status.check_disabled ? (
+        <p class="muted">Turned off in the server's configuration file.</p>
+      ) : (
+        <OnOff
+          group="update-check"
+          value={status.settings.check}
+          onChange={(value) => change({ check: value })}
+          on="Twice a day"
+          off="Off"
+        />
+      )}
+      <p class="muted">Watchip asks GitHub whether a new release is out. Nothing else is sent.</p>
+
+      {status.installation === 'archive' && status.can_install && (
+        <div>
+          <h3>Install updates automatically</h3>
+          <OnOff
+            group="update-automatic"
+            value={status.settings.automatic}
+            onChange={(value) => change({ automatic: value })}
+          />
+          <p class="muted">
+            {status.settings.automatic
+              ? 'A new release is installed a day after it comes out, at a time when nobody is watching. Watchip ' +
+                'backs up its database first and restarts, which takes a few seconds.'
+              : 'New releases are shown here and installed when you choose.'}
+          </p>
+        </div>
+      )}
+
+      <h3>Pre-releases</h3>
+      <OnOff
+        group="update-prereleases"
+        value={status.settings.prereleases}
+        onChange={(value) => change({ prereleases: value })}
+        on="Include test versions"
+        off="Stable releases only"
+      />
+    </section>
+  );
+}
+
+function CheckedLine({ status, checking }: { status: UpdateStatus; checking: boolean }) {
+  if (checking) return <p class="muted">Asking GitHub…</p>;
+  if (status.check_error) return <p class="form-error">Couldn't check for updates: {status.check_error}.</p>;
+  if (status.last_checked) return <p class="muted">Checked {timeAgo(status.last_checked)}.</p>;
+  if (status.check_disabled || !status.settings.check) return <p class="muted">Checking for updates is off.</p>;
+  return <p class="muted">Not checked yet; Watchip checks a minute after it starts.</p>;
+}
+
+/** What the admin does to update, which depends on how Watchip is installed. */
+function HowToUpdate({ status }: { status: UpdateStatus }) {
+  const version = status.latest ? status.latest.version : '';
+  switch (status.installation) {
+    case 'archive':
+      if (!status.can_install) {
+        return (
+          <p class="muted">
+            Watchip can't update itself here: {status.cannot_install}. Download the new version from GitHub and replace
+            the files by hand.
+          </p>
+        );
+      }
+      if (!status.settings.automatic) return null;
+      return (
+        <p class="muted">
+          {status.automatic_after && status.automatic_after * 1000 > Date.now()
+            ? `Watchip installs it by itself after ${formatDate(status.automatic_after)}, when nobody is watching.`
+            : 'Watchip installs it by itself the next time nobody is watching.'}
+        </p>
+      );
+    case 'docker':
+      return (
+        <div>
+          <p class="muted">
+            This server runs in Docker, so it can't replace itself: pull the new image and recreate the container. Your
+            libraries, users and settings are in the data volume and stay as they are. With Docker Compose, in the
+            folder with your compose.yml:
+          </p>
+          <pre class="command">docker compose pull{'\n'}docker compose up -d</pre>
+          <p class="muted">With docker run, pull the image, then remove the container and start it again as before:</p>
+          <pre class="command">docker pull {status.docker_image}:latest</pre>
+        </div>
+      );
+    case 'docker_source':
+      return (
+        <p class="muted">
+          This server's Docker image was built from source. Build it again from the v{version} release (or the latest
+          main), or switch to the published image, {status.docker_image || 'from GitHub'}, which updates with
+          "docker compose pull".
+        </p>
+      );
+    case 'source':
+      return (
+        <p class="muted">
+          This copy of Watchip was built from source. To update, get the source of v{version} and build it again, or
+          use a release download, which updates itself.
+        </p>
+      );
+    case 'package':
+      return <p class="muted">Watchip was installed with {status.package}. Update it there.</p>;
+  }
+  return null;
+}
+
+/** The release notes, with Markdown reduced to headings, lists and text. */
+function ReleaseNotes({ release }: { release: ReleaseInfo }) {
+  const MAX_LINES = 25;
+  const plain = (text: string) =>
+    text
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/`([^`]+)`/g, '$1');
+  const lines = release.notes.split('\n').filter((line) => line.trim() !== '');
+  const shown = lines.slice(0, MAX_LINES);
+  return (
+    <div class="release-notes">
+      <h3>
+        What's new in {release.name}
+        {release.published_at ? <span class="muted"> · {formatDate(release.published_at)}</span> : null}
+      </h3>
+      {shown.map((line, index) => {
+        const heading = /^#+\s*(.*)$/.exec(line);
+        if (heading) return <h4 key={index}>{plain(heading[1])}</h4>;
+        const item = /^\s*[-*]\s+(.*)$/.exec(line);
+        if (item) return <p key={index} class="release-note-item">{plain(item[1])}</p>;
+        return <p key={index}>{plain(line)}</p>;
+      })}
+      <p>
+        <a class="text-link focusable" href={release.url} target="_blank" rel="noopener noreferrer">
+          {lines.length > MAX_LINES ? 'All release notes on GitHub' : 'The release on GitHub'}
+        </a>
+      </p>
+    </div>
+  );
+}
+
+function OnOff({ group, value, onChange, on = 'On', off = 'Off' }: {
+  group: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+  on?: string;
+  off?: string;
+}) {
+  return (
+    <div class="chips" data-nav-group={group}>
+      {[true, false].map((option) => (
+        <button
+          type="button"
+          key={String(option)}
+          class={`chip focusable${value === option ? ' active' : ''}`}
+          aria-pressed={value === option}
+          onClick={() => onChange(option)}
+        >
+          {value === option ? '✓ ' : ''}
+          {option ? on : off}
+        </button>
+      ))}
+    </div>
   );
 }

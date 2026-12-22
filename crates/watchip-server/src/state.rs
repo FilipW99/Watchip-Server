@@ -10,8 +10,10 @@ use crate::config::{Config, Paths};
 use crate::library::LibraryTasks;
 use crate::media::ffmpeg::FfmpegInfo;
 use crate::playback::PlaybackManager;
+use crate::shutdown::Shutdown;
 use crate::subtitles::online::OnlineState;
 use crate::subtitles::webvtt::SubtitleCache;
+use crate::update::Updater;
 
 #[derive(Clone)]
 pub struct AppState(Arc<AppInner>);
@@ -26,6 +28,8 @@ pub struct AppInner {
     pub playback: Arc<PlaybackManager>,
     pub subtitles: Arc<SubtitleCache>,
     pub online: OnlineState,
+    pub updater: Arc<Updater>,
+    pub shutdown: Shutdown,
 }
 
 impl Deref for AppState {
@@ -49,6 +53,7 @@ impl AppState {
             .build()?;
         let playback = Arc::new(PlaybackManager::new(paths.transcodes.clone()));
         let subtitles = Arc::new(SubtitleCache::new(paths.subtitle_cache.clone()));
+        let updater = Arc::new(Updater::detect(&config.updates, paths.web_dir.as_deref()));
         Ok(Self(Arc::new(AppInner {
             config,
             paths,
@@ -59,6 +64,16 @@ impl AppState {
             playback,
             subtitles,
             online: OnlineState::default(),
+            updater,
+            shutdown: Shutdown::default(),
         })))
+    }
+
+    /// Replaces the updater; for tests, right after `build_state`.
+    pub fn with_updater(self, updater: Updater) -> Self {
+        let mut inner =
+            Arc::into_inner(self.0).expect("with_updater needs the only copy of the state");
+        inner.updater = Arc::new(updater);
+        Self(Arc::new(inner))
     }
 }

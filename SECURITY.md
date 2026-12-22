@@ -22,3 +22,14 @@ fixes.
 - Use a strong password for the admin account.
 - Give the server read-only access to your media folders where possible
   (in Docker, mount them with `:ro`).
+
+## Updates
+
+Release downloads install updates by themselves (see *Updating* in the
+README). An update is installed only when the release's `SHA256SUMS.txt`
+has a valid [minisign](https://jedisct1.github.io/minisign/) signature
+from a key built into Watchip, signed for that version, and the download
+matches its checksum in that file. A release that fails any check is not
+installed, and nothing on the server changes. Turn automatic installs off
+under Settings → Updates, or all update checks with `check = false` under
+`[updates]` in `watchip.toml`.

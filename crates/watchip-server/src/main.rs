@@ -1,11 +1,13 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 use watchip_server::config::{Config, Paths, default_data_dir};
+use watchip_server::shutdown::Outcome;
 
 /// Watchip, a self-hosted media server.
 #[derive(Debug, Parser)]
@@ -103,8 +105,7 @@ fn load_config(cli: &Cli) -> anyhow::Result<Config> {
     Ok(config)
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
@@ -114,10 +115,21 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
     let config = load_config(&cli)?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
 
     match cli.command.unwrap_or(Command::Serve) {
-        Command::Serve => watchip_server::serve(config).await,
-        Command::ResetPassword { username, password } => {
+        Command::Serve => {
+            let outcome = runtime.block_on(watchip_server::serve(config))?;
+            runtime.shutdown_timeout(Duration::from_secs(5));
+            match outcome {
+                Outcome::Stop => Ok(()),
+                // An update was installed: run the new version.
+                Outcome::Restart(program) => watchip_server::update::restart::restart(&program),
+            }
+        }
+        Command::ResetPassword { username, password } => runtime.block_on(async {
             watchip_server::auth::validate_credentials(&username, &password)
                 .map_err(|err| anyhow::anyhow!("{err}"))?;
             let paths = Paths::resolve(&config)?;
@@ -130,6 +142,6 @@ async fn main() -> anyhow::Result<()> {
             watchip_server::db::users::delete_sessions_for_user(&db, user.id).await?;
             println!("Password for {username} updated. Existing sessions were signed out.");
             Ok(())
-        }
+        }),
     }
 }
