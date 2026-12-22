@@ -33,6 +33,13 @@ follow [Semantic Versioning](https://semver.org/).
   Libraries are still scanned when Watchip starts, also with
   `interval_minutes = 0` while watching is on.
 
+### Fixed
+
+- Direct stream of files whose timestamps don't start at zero (cut from a
+  broadcast or a stream): the stream counted from zero instead of the
+  file's start time, so subtitles could be off by that much, and after a
+  seek the converted audio started that much late, so playback stalled.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

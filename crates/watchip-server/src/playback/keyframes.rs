@@ -18,8 +18,8 @@ use tokio::sync::watch;
 
 use crate::db;
 use crate::db::items::MediaFile;
-use crate::media::keyframes;
 use crate::media::probe::StreamInfo;
+use crate::media::{keyframes, probe};
 use crate::playback::hls::{KeyframeSource, Keyframes};
 use crate::state::AppState;
 use crate::util::now;
@@ -63,11 +63,26 @@ pub async fn find(state: &AppState, file: &MediaFile, video: &StreamInfo) -> Out
     let container = file.container.clone().unwrap_or_default();
     if keyframes::has_index(&container) {
         let path = PathBuf::from(&file.path);
-        match tokio::task::spawn_blocking(move || keyframes::read(&path, &container)).await {
+        let index_path = path.clone();
+        let read = tokio::task::spawn_blocking(move || keyframes::read(&index_path, &container));
+        let start = async {
+            let ffmpeg = state.ffmpeg.as_ref()?;
+            match probe::start_secs(&ffmpeg.ffprobe, &path).await {
+                Ok(start) => Some(start),
+                Err(err) => {
+                    tracing::warn!("finding where {} starts: {err:#}", file.path);
+                    None
+                }
+            }
+        };
+        let (read, start) = tokio::join!(read, start);
+        match read {
             Ok(Ok(times)) => {
                 return Ok(Keyframes {
                     times,
-                    origin: 0.0,
+                    // The playlist counts from the file's start time, like
+                    // an encoded stream and the subtitles.
+                    origin: start.unwrap_or(0.0),
                     source: KeyframeSource::Index,
                 });
             }

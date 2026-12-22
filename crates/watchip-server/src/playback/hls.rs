@@ -650,6 +650,17 @@ impl TranscodePlan {
             false => start_segment,
         };
 
+        let silence = matches!(audio, JobAudio::Silence { .. });
+        // Audio converted from the file after a seek is trimmed to the seek
+        // point with atrim. ffmpeg's own trimming (-accurate_seek) adds the
+        // file's start time to the seek point when timestamps are copied, so
+        // in a file that doesn't start at zero (MPEG-TS hardly ever does) it
+        // cut that much audio away.
+        let trim_audio = run.seek.is_some()
+            && !silence
+            && self.audio_stream.is_some()
+            && self.copy_audio.is_none();
+
         let mut args: Vec<OsString> = Vec::new();
         let mut push = |values: &[&str]| args.extend(values.iter().map(OsString::from));
         push(&["-hide_banner", "-nostdin", "-loglevel", "warning", "-y"]);
@@ -659,16 +670,18 @@ impl TranscodePlan {
             push(&["-fflags", "+genpts"]);
         }
         if let Some(seek) = run.seek {
+            if trim_audio {
+                push(&["-noaccurate_seek"]);
+            }
             push(&["-seek_timestamp", "1", "-ss", &format!("{seek:.6}")]);
         }
         args.push("-i".into());
         args.push(ffmpeg_file_arg(input));
-        let silence = matches!(audio, JobAudio::Silence { .. });
         if silence {
             // On the file's timeline, from where the run's audio starts to
             // the cut where the audio track takes over.
             let length = at(stop) - audio_from;
-            if audio_from > 0.0 {
+            if audio_from != 0.0 {
                 args.extend(["-itsoffset".into(), format!("{audio_from:.6}").into()]);
             }
             args.extend(["-f", "lavfi", "-i"].map(OsString::from));
@@ -708,8 +721,15 @@ impl TranscodePlan {
                 ]),
             }
         }
+        let mut audio_filters = Vec::new();
+        if trim_audio {
+            audio_filters.push(format!("atrim=start={audio_from:.6}"));
+        }
         if audio == JobAudio::Padded {
-            push(&["-af", &padding_filter(audio_from)]);
+            audio_filters.push(padding_filter(audio_from));
+        }
+        if !audio_filters.is_empty() {
+            push(&["-af", &audio_filters.join(",")]);
         }
         if run.seek.is_some() {
             // ffmpeg seeks to a keyframe at or before the seek point, often
@@ -2466,7 +2486,7 @@ mod tests {
         assert_eq!(end, 8);
         assert_eq!(
             value_of(&args, "-af"),
-            "aresample=48000:async=1:first_pts=1326528"
+            "atrim=start=27.636000,aresample=48000:async=1:first_pts=1326528"
         );
         assert!(!args.join(" ").contains("anullsrc"));
         assert_eq!(copy_args(&late, 4), copy_args(&copy_plan(false), 4));
@@ -2746,10 +2766,13 @@ mod tests {
         assert_eq!(end, 8);
         let joined = args.join(" ");
         assert!(
-            joined.contains("-copyts -seek_timestamp 1 -ss 21.513000 -i file:/m/movie.mkv"),
+            joined.contains(
+                "-copyts -noaccurate_seek -seek_timestamp 1 -ss 21.513000 -i file:/m/movie.mkv"
+            ),
             "{joined}"
         );
         assert!(joined.contains("-copypriorss 0"));
+        assert_eq!(value_of(&args, "-af"), "atrim=start=21.513000");
         assert_eq!(
             value_of(&args, "-segment_times"),
             "6.715000,13.514000,20.020000,27.194000,33.992000"
@@ -2782,7 +2805,73 @@ mod tests {
         let (args, _) = copy_args(&late, 3);
         assert_eq!(
             value_of(&args, "-af"),
-            "aresample=48000:async=1:first_pts=1032624"
+            "atrim=start=21.513000,aresample=48000:async=1:first_pts=1032624"
+        );
+    }
+
+    #[test]
+    fn trims_converted_audio_after_seeking() {
+        // ffmpeg's own trimming would start the audio late in a file that
+        // doesn't start at zero; atrim starts it at the seek point.
+        let (args, _) = copy_args(&copy_plan(false), 3);
+        let joined = args.join(" ");
+        assert!(
+            joined.contains(
+                "-copyts -noaccurate_seek -seek_timestamp 1 -ss 27.636000 -i file:/m/movie.mkv"
+            ),
+            "{joined}"
+        );
+        assert_eq!(value_of(&args, "-af"), "atrim=start=27.636000");
+        // Not from the start, where there's nothing to trim, nor for copied
+        // audio.
+        let (args, _) = copy_args(&copy_plan(false), 0);
+        assert!(!args.iter().any(|a| a == "-af" || a == "-noaccurate_seek"));
+        let (args, _) = copy_args(&copy_plan(true), 3);
+        assert!(!args.iter().any(|a| a == "-af" || a == "-noaccurate_seek"));
+    }
+
+    #[test]
+    fn copies_indexed_files_that_start_late_on_their_own_timeline() {
+        // The file's timestamps start at 5 s, so its keyframes are 5 s
+        // later than KEYFRAMES; the playlist starts at zero.
+        let keyframes = Keyframes {
+            times: KEYFRAMES.iter().map(|t| t + 5.0).collect(),
+            origin: 5.0,
+            source: KeyframeSource::Index,
+        };
+        let segments = Segments::at_keyframes(&keyframes, 60.019, 6).unwrap();
+        let plain = Segments::at_keyframes(&indexed(&KEYFRAMES), 60.019, 6).unwrap();
+        assert_eq!(segments.count(), plain.count());
+        assert!(
+            (0..segments.count()).all(|i| (segments.start(i) - plain.start(i)).abs() < 1e-9),
+            "{segments:?}"
+        );
+        let mut plan = copy_plan(false);
+        plan.copy_video.as_mut().unwrap().segments = segments;
+        let (args, _) = copy_args(&plan, 3);
+        let joined = args.join(" ");
+        // Seeks and trims on the file's timeline.
+        assert!(
+            joined.contains("-seek_timestamp 1 -ss 32.636000 -i file:/m/movie.mkv"),
+            "{joined}"
+        );
+        assert_eq!(value_of(&args, "-af"), "atrim=start=32.636000");
+        // Cut points are the same distances apart.
+        assert_eq!(
+            value_of(&args, "-segment_times"),
+            value_of(&copy_args(&copy_plan(false), 3).0, "-segment_times")
+        );
+
+        // Silence before late audio starts where the file does.
+        let late = TranscodePlan {
+            audio_start_secs: 30.0,
+            ..plan
+        };
+        let (args, _) = copy_args(&late, 0);
+        assert!(
+            args.join(" ")
+                .contains("-itsoffset 5.000000 -f lavfi -i anullsrc"),
+            "{args:?}"
         );
     }
 
@@ -2792,7 +2881,9 @@ mod tests {
         plan.copy_video.as_mut().unwrap().generate_pts = true;
         let joined = copy_args(&plan, 3).0.join(" ");
         assert!(
-            joined.contains("-copyts -fflags +genpts -seek_timestamp 1 -ss 27.636000 -i"),
+            joined.contains(
+                "-copyts -fflags +genpts -noaccurate_seek -seek_timestamp 1 -ss 27.636000 -i"
+            ),
             "{joined}"
         );
         assert!(

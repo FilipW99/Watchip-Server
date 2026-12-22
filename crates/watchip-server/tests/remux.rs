@@ -409,11 +409,14 @@ async fn copies_video_into_hls() {
     );
     assert_eq!(audio0.unwrap().codec, "aac");
     // Jumping ahead restarts ffmpeg there; every segment starts with its
-    // keyframe at the time the playlist says, on one timeline.
+    // keyframe at the time the playlist says, on one timeline. The playlist
+    // starts at the file's start time (a few milliseconds before the video
+    // here, as ffmpeg's AC-3 encoder starts the audio early).
+    let lead = video_lead(&folder("Surround"), false);
     for index in [5, 6, 1, 2, 7] {
         let (video, audio, keyframe) = fetch(index).await;
         assert!(keyframe, "segment {index} starts with a keyframe");
-        let offset = video.start - video0.start;
+        let offset = video.start - video0.start + lead;
         assert!(
             (offset - starts[index]).abs() < 0.002,
             "segment {index} starts at {offset}, playlist says {}",
@@ -574,6 +577,23 @@ fn remux(from: &Path, to: &Path) {
     ffmpeg(&["-i", &from, "-map", "0", "-c", "copy"], to);
 }
 
+/// Copies `from` into `to` with its timestamps starting `seconds` later.
+fn shift(from: &Path, to: &Path, seconds: f64) {
+    let from = from.to_string_lossy().into_owned();
+    let offset = seconds.to_string();
+    let args = [
+        "-i",
+        &from,
+        "-map",
+        "0",
+        "-c",
+        "copy",
+        "-output_ts_offset",
+        &offset,
+    ];
+    ffmpeg(&args, to);
+}
+
 /// Where a file's video starts after its start time, as ffmpeg reads it:
 /// the playlist starts at the file's start time.
 fn video_lead(path: &Path, generate_pts: bool) -> f64 {
@@ -707,6 +727,11 @@ async fn copies_hevc_mpeg_ts_and_avi() {
         &["-x264-params", "keyint=1000:scenecut=0:bframes=0"],
     );
     make_video(&folder("Reordered", "avi"), "libmp3lame", &[]);
+    // Files whose timestamps don't start at zero: the playlist starts at
+    // their start time, and converted audio must still start with the video
+    // after a seek.
+    shift(&source, &folder("Shifted", "mp4"), 5.0);
+    shift(&source, &folder("Broadcast Recording", "ts"), 3600.0);
     if hevc {
         make_hevc(&folder("Hevc", "mkv"), "ac3", false);
         make_hevc(&folder("Late Hevc", "mkv"), "aac", true);
@@ -729,15 +754,20 @@ async fn copies_hevc_mpeg_ts_and_avi() {
     });
 
     // MPEG-TS and AVI: read through for keyframes, then copied.
-    for (title, generate_pts) in [("Recording", false), ("Old", true)] {
+    for (title, extension) in [
+        ("Recording", "ts"),
+        ("Old", "avi"),
+        ("Shifted", "mp4"),
+        ("Broadcast Recording", "ts"),
+    ] {
         let started = server.play(server.item(title), &browser, json!({})).await;
         assert_eq!(started["method"], "hls", "{started}");
         assert_eq!(started["copy_video"], true, "{title}: {started}");
-        let path = media.path().join(format!("{title} (2020)")).join(format!(
-            "{title} (2020).{}",
-            if generate_pts { "avi" } else { "ts" }
-        ));
-        let lead = video_lead(&path, generate_pts);
+        let path = media
+            .path()
+            .join(format!("{title} (2020)"))
+            .join(format!("{title} (2020).{extension}"));
+        let lead = video_lead(&path, extension == "avi");
         let session = started["session_id"].as_str().unwrap();
         let playlist = check_copied(&server, session, lead, out.path(), title).await;
         assert!(playlist.contains("0.ts") && !playlist.contains("EXT-X-MAP"));
@@ -799,10 +829,7 @@ async fn copies_hevc_mpeg_ts_and_avi() {
             .path()
             .join(format!("{title} (2020)"))
             .join(format!("{title} (2020).{extension}"));
-        let lead = match title {
-            "Hevc" => 0.0,
-            _ => video_lead(&path, false),
-        };
+        let lead = video_lead(&path, false);
         let playlist = check_copied(&server, session, lead, out.path(), title).await;
         assert!(playlist.contains("#EXT-X-VERSION:7"), "{playlist}");
         let (video, _, _) = probe(&out.path().join(format!("{title}-5.mp4")));
