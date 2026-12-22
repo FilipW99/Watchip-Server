@@ -313,8 +313,8 @@ async fn read_window(
                 Err(err) if err.kind() == std::io::ErrorKind::UnexpectedEof => break,
                 Err(err) => return Err(err).context("reading ffmpeg output"),
             }
-            for (sample, pair) in samples.iter_mut().zip(bytes.chunks_exact(2)) {
-                *sample = i16::from_le_bytes([pair[0], pair[1]]);
+            for (sample, pair) in samples.iter_mut().zip(bytes.as_chunks::<2>().0) {
+                *sample = i16::from_le_bytes(*pair);
             }
             scores.push(detector.predict(&samples[..]).as_f32());
         }
