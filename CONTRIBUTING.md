@@ -63,8 +63,15 @@ checksums, and pushes the Docker image to
 `ghcr.io/filipw99/watchip-server`. Tags with a hyphen, such as
 `v0.2.0-beta.1`, are published as pre-releases and don't move `latest`.
 
-Release binaries include Watchip's OpenSubtitles.com API key from the
-`OPENSUBTITLES_API_KEY` repository secret (OpenSubtitles issues one key per
-application; users must not be asked to create their own). Builds without
-it still work; online search then uses SubDL only, unless
-`subtitles.opensubtitles_api_key` is set in the configuration.
+Release binaries include Watchip's subtitle API keys from repository
+secrets: OpenSubtitles.com from `OPENSUBTITLES_API_KEY` (or
+`OPENSUBTITLE_API_KEY`) and SubDL from `SUBDL_KEY`. OpenSubtitles issues
+one key per application and users must not be asked to create their own.
+The free SubDL key allows 2,000 searches a day across everyone using it;
+if that runs short, switch to SubDL Pro or let users enter their own key
+(Settings → Subtitles already allows it).
+
+Local builds pick the same keys up from `WATCHIP_OPENSUBTITLES_API_KEY` or
+`OPENSUBTITLE_API_KEY`, and `WATCHIP_SUBDL_API_KEY` or `SUBDL_KEY`, at build
+time or when the server starts. Without them, online search is off for that
+source, unless a key is set in the configuration file.

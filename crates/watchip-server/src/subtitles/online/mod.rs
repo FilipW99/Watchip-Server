@@ -186,7 +186,10 @@ impl Sources {
         Ok(Self {
             opensubtitles_key: state.config.subtitles.opensubtitles_key(),
             opensubtitles_credentials: username.zip(password),
-            subdl_key: get(settings::SUBDL_API_KEY).await?,
+            // The owner's own key wins over the one built in.
+            subdl_key: get(settings::SUBDL_API_KEY)
+                .await?
+                .or_else(|| state.config.subtitles.subdl_key()),
         })
     }
 

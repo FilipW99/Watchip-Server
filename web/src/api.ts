@@ -209,6 +209,7 @@ export interface SubtitleSettings {
   opensubtitles_username: string | null;
   opensubtitles_status: string | null;
   subdl_api_key_set: boolean;
+  subdl_builtin: boolean;
   auto_languages: string[];
 }
 

@@ -1,5 +1,6 @@
-//! SubDL API client. Each server owner uses their own free SubDL API key
-//! (2,000 searches a day); downloads need no key (300 a day per address).
+//! SubDL API client. A free SubDL API key allows 2,000 searches a day;
+//! downloads need the key too. Release builds include one, and the server
+//! owner can use their own instead.
 
 use std::time::Duration;
 
@@ -57,6 +58,13 @@ struct PackedFile {
     episode: Option<i64>,
     #[serde(default)]
     hi: bool,
+}
+
+/// The download path of a result. SubDL adds the API key as a query
+/// string, which must not reach clients; it's sent as a header instead.
+fn download_path(url: Option<&str>) -> Option<String> {
+    let path = url?.split('?').next()?;
+    valid_id(path).then(|| path.to_string())
 }
 
 /// Download paths are only ever "/subtitle/..." on SubDL's own host.
@@ -164,7 +172,7 @@ impl Client<'_> {
                         .iter()
                         .find(|f| f.season == query.season && f.episode == query.episode_number);
                     if let Some(file) = file
-                        && let Some(url) = file.url.clone().filter(|u| valid_id(u))
+                        && let Some(url) = download_path(file.url.as_deref())
                     {
                         let release = file.release_name.clone().or(file.name.clone());
                         candidates.push(candidate(url, release, file.hi));
@@ -184,7 +192,7 @@ impl Client<'_> {
                     continue;
                 }
             }
-            if let Some(url) = subtitle.url.filter(|u| valid_id(u)) {
+            if let Some(url) = download_path(subtitle.url.as_deref()) {
                 let release = subtitle.release_name.or(subtitle.name);
                 candidates.push(candidate(url, release, subtitle.hi));
             }
@@ -206,24 +214,60 @@ impl Client<'_> {
             .http
             .get(format!("{}{id}", self.download_url))
             .timeout(REQUEST_TIMEOUT)
+            .header("x-api-key", self.api_key)
             .send()
             .await
             .context("downloading from SubDL")?;
-        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+        let status = response.status();
+        if status == StatusCode::TOO_MANY_REQUESTS {
             return Err(OnlineError::Quota {
                 provider: Provider::Subdl,
                 resets: None,
                 signed_in: false,
             });
         }
-        let data = response
-            .error_for_status()
-            .context("downloading from SubDL")?
-            .bytes()
-            .await
-            .context("downloading from SubDL")?;
+        if !status.is_success() {
+            // Errors come as {"error": "...", "message": "..."}.
+            let body: serde_json::Value = response.json().await.unwrap_or_default();
+            let code = body["error"].as_str().unwrap_or_default();
+            if code.contains("limit") || code.contains("quota") {
+                return Err(OnlineError::Quota {
+                    provider: Provider::Subdl,
+                    resets: None,
+                    signed_in: false,
+                });
+            }
+            if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+                return Err(OnlineError::Account(format!(
+                    "SubDL refused the download ({}); check the API key",
+                    if code.is_empty() {
+                        status.as_str()
+                    } else {
+                        code
+                    }
+                )));
+            }
+            return Err(OnlineError::Other(anyhow::anyhow!(
+                "SubDL download failed ({status}): {code}"
+            )));
+        }
+        // Single files say their name, and so their format.
+        let named_extension = response
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.rsplit_once('.'))
+            .map(|(_, ext)| {
+                ext.trim_matches(|c: char| !c.is_ascii_alphanumeric())
+                    .to_ascii_lowercase()
+            })
+            .filter(|ext| EXTENSIONS.contains(&ext.as_str()));
+        let data = response.bytes().await.context("downloading from SubDL")?;
         if !archive::is_zip(&data) {
-            return Ok((data.to_vec(), "srt".into()));
+            return Ok((
+                data.to_vec(),
+                named_extension.unwrap_or_else(|| "srt".into()),
+            ));
         }
         let entries = archive::entries(&data)?;
         let extension = |name: &str| {
@@ -258,6 +302,20 @@ impl Client<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keeps_the_api_key_out_of_ids() {
+        assert_eq!(
+            download_path(Some("/subtitle/1136761-2468929.zip?api_key=subdl_secret")).as_deref(),
+            Some("/subtitle/1136761-2468929.zip")
+        );
+        assert_eq!(
+            download_path(Some("/subtitle/ygRWjdUw8Q/8d1hKnnf7O?api_key=x")).as_deref(),
+            Some("/subtitle/ygRWjdUw8Q/8d1hKnnf7O")
+        );
+        assert_eq!(download_path(Some("https://evil.example/x")), None);
+        assert_eq!(download_path(None), None);
+    }
 
     #[test]
     fn accepts_only_subtitle_paths() {

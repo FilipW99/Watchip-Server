@@ -17,7 +17,8 @@ follow [Semantic Versioning](https://semver.org/).
   that language; forced subtitles are always shown.
 - Subtitles from OpenSubtitles.com and SubDL: search from the player, or
   let Watchip download missing subtitles in chosen languages after every
-  scan. Set up under Settings → Subtitles.
+  scan. Release builds include API keys for both sites; set up accounts and
+  languages under Settings → Subtitles.
 - CI on Linux, macOS and Windows; release builds for five platforms and a
   Docker image published on version tags.
 

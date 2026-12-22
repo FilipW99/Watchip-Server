@@ -133,7 +133,7 @@ fn fake_sites(fake: Fake) -> Router {
                     let subtitles = match q["languages"].as_str() {
                         "SV" => json!([{
                             "release_name": "Harbour.Lights.2021.1080p.BluRay-GRP",
-                            "name": "SUBDL::harbour.zip", "url": "/subtitle/1-2.zip",
+                            "name": "SUBDL::harbour.zip", "url": "/subtitle/1-2.zip?api_key=subdl-key",
                             "language": "SV", "hi": false, "full_season": false
                         }]),
                         _ => json!([]),
@@ -144,8 +144,9 @@ fn fake_sites(fake: Fake) -> Router {
         )
         .route(
             "/dl/subtitle/{name}",
-            get(|UrlPath(name): UrlPath<String>| async move {
+            get(|UrlPath(name): UrlPath<String>, headers: HeaderMap| async move {
                 assert_eq!(name, "1-2.zip");
+                assert_eq!(headers["x-api-key"], "subdl-key");
                 // Windows-1252, as on many subtitle sites.
                 let srt = b"1\r\n00:00:01,000 --> 00:00:02,000\r\nFr\xE5n SubDL, \xE4ntligen\r\n"
                     .to_vec();
@@ -255,6 +256,8 @@ async fn searches_downloads_and_fetches_automatically() {
     config.subtitles.opensubtitles_api_url = format!("http://{sites}/os");
     config.subtitles.subdl_api_url = format!("http://{sites}/subdl");
     config.subtitles.subdl_download_url = format!("http://{sites}/dl");
+    // As if built in; a key entered under Settings would win.
+    config.subtitles.subdl_api_key = Some("subdl-key".into());
     config.subtitles.search_interval_hours = 0;
     let state = watchip_server::build_state(config).await.unwrap();
     let addr = spawn(watchip_server::app(state)).await;
@@ -310,6 +313,8 @@ async fn searches_downloads_and_fetches_automatically() {
     // work.
     let settings = client.ok(reqwest::Method::GET, "/api/settings", None).await;
     assert_eq!(settings["subtitles"]["opensubtitles_available"], true);
+    assert_eq!(settings["subtitles"]["subdl_builtin"], true);
+    assert_eq!(settings["subtitles"]["subdl_api_key_set"], false);
 
     // A wrong password is refused and not stored.
     let (status, error) = client
@@ -352,6 +357,10 @@ async fn searches_downloads_and_fetches_automatically() {
     assert_eq!(search["providers"].as_array().unwrap().len(), 2);
     let results = search["results"].as_array().unwrap();
     assert_eq!(results.len(), 4, "{search}");
+    assert!(
+        !search.to_string().contains("subdl-key"),
+        "the SubDL key never reaches clients: {search}"
+    );
     assert_eq!(results[0]["id"], "12");
     assert_eq!(results[0]["hash_match"], true);
     let subdl = results.iter().find(|r| r["provider"] == "subdl").unwrap();

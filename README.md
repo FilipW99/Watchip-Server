@@ -95,12 +95,11 @@ For titles and posters, create a free TMDB API key at
 <https://www.themoviedb.org/settings/api> and paste it under
 **Settings → Metadata**, then press **Refresh metadata** on your libraries.
 
-For subtitles from the internet, go to **Settings → Subtitles**. In
-release builds, searching OpenSubtitles.com works straight away (5 downloads
-a day); sign in with a
-free OpenSubtitles account for 20 a day, and add a free SubDL API key for
-more. Pick languages under *Download automatically* to have missing
-subtitles fetched without asking.
+For subtitles from the internet, go to **Settings → Subtitles**. Release
+builds come with keys for SubDL and OpenSubtitles.com, so searching works
+straight away; sign in with a free OpenSubtitles account to go from 5 to 20
+OpenSubtitles downloads a day. Pick languages under *Download
+automatically* to have missing subtitles fetched without asking.
 
 To reach Watchip from a TV or phone, use your computer's address on the
 local network, e.g. `http://192.168.1.20:8460`.

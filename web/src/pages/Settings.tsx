@@ -36,12 +36,6 @@ export function SettingsPage({ user, onSignOut, onLibrariesChanged }: {
           Watchip uses metadata and images from TMDB. This product uses the TMDB API but is not endorsed or certified
           by TMDB.
         </p>
-        <p class="muted">
-          Subtitles provided by{' '}
-          <a class="text-link focusable" href="https://opensubtitles.com" target="_blank" rel="noopener noreferrer">
-            OpenSubtitles.com
-          </a>
-        </p>
       </section>
     </div>
   );
@@ -365,9 +359,9 @@ function SubtitlesSection() {
     <section class="settings-section">
       <h2>Subtitles</h2>
       <p class="muted">
-        Watchip can find subtitles on OpenSubtitles.com and SubDL: in the player, choose Subtitles, then Search online.
-        It can also download them by itself for every video that lacks them in the languages you pick below, after each
-        library scan and every few hours.
+        Watchip can find subtitles online: in the player, choose Subtitles, then Search online. It can also download
+        them by itself for every video that lacks them in the languages you pick below, after each library scan and
+        every few hours.
       </p>
 
       <h3>Download automatically</h3>
@@ -396,8 +390,34 @@ function SubtitlesSection() {
           : 'Off. Pick one or more languages to turn it on.'}
       </p>
 
-      <h3>OpenSubtitles.com</h3>
-      {settings.opensubtitles_available ? (
+      <h3>SubDL</h3>
+      <form class="form" onSubmit={saveSubdl}>
+        <p class="muted">
+          {settings.subdl_api_key_set
+            ? 'Using your own SubDL API key.'
+            : settings.subdl_builtin
+              ? 'Ready to use: this copy of Watchip has a SubDL key. You can enter your own key instead.'
+              : 'Create a free account at subdl.com and copy the API key from your account panel.'}
+        </p>
+        <TextField
+          label={settings.subdl_api_key_set ? 'SubDL API key (saved; enter a new one to replace it)' : 'SubDL API key'}
+          type="password"
+          value={subdlKey}
+          onInput={setSubdlKey}
+          autocomplete="off"
+        />
+        <div class="dialog-actions" data-nav-group="subdl-actions">
+          <Button type="submit" primary>
+            Save
+          </Button>
+          {settings.subdl_api_key_set && (
+            <Button onClick={() => update({ subdl_api_key: '' }, 'SubDL key removed.')}>Remove key</Button>
+          )}
+        </div>
+      </form>
+
+      {settings.opensubtitles_available && <h3>OpenSubtitles.com</h3>}
+      {settings.opensubtitles_available && (
         <form class="form" onSubmit={signIn}>
           <p class="muted">
             Without an account, Watchip can download 5 subtitles a day. Sign in with a free account for 20 a day (VIP
@@ -422,39 +442,11 @@ function SubtitlesSection() {
             )}
           </div>
         </form>
-      ) : (
-        <p class="muted">
-          This copy of Watchip has no OpenSubtitles API key. If you built it yourself, create one under your
-          OpenSubtitles profile → API consumers and set subtitles.opensubtitles_api_key in watchip.toml.
-        </p>
       )}
-
-      <h3>SubDL</h3>
-      <form class="form" onSubmit={saveSubdl}>
-        <p class="muted">
-          Optional, for more subtitles and a larger daily allowance. Create a free account at subdl.com and copy the API
-          key from your account panel.
-        </p>
-        <TextField
-          label={settings.subdl_api_key_set ? 'SubDL API key (saved; enter a new one to replace it)' : 'SubDL API key'}
-          type="password"
-          value={subdlKey}
-          onInput={setSubdlKey}
-          autocomplete="off"
-        />
-        <div class="dialog-actions" data-nav-group="subdl-actions">
-          <Button type="submit" primary>
-            Save
-          </Button>
-          {settings.subdl_api_key_set && (
-            <Button onClick={() => update({ subdl_api_key: '' }, 'SubDL key removed.')}>Remove key</Button>
-          )}
-        </div>
-      </form>
 
       {error && <p class="form-error">{error}</p>}
       {message && <p class="form-ok">{message}</p>}
-      <p class="muted attribution">Subtitles provided by OpenSubtitles.com</p>
+      {settings.opensubtitles_available && <p class="muted attribution">Subtitles provided by OpenSubtitles.com</p>}
     </section>
   );
 }

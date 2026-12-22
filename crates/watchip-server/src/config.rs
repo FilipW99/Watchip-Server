@@ -133,6 +133,9 @@ pub struct SubtitlesConfig {
     /// OpenSubtitles.com API key. Release builds include Watchip's own key;
     /// set this only when building from source.
     pub opensubtitles_api_key: Option<String>,
+    /// SubDL API key. Release builds include one; a key entered under
+    /// Settings takes precedence.
+    pub subdl_api_key: Option<String>,
     /// Look for missing subtitles this often (hours), besides after every
     /// library scan. 0 only searches after scans.
     pub search_interval_hours: u64,
@@ -148,6 +151,7 @@ impl Default for SubtitlesConfig {
     fn default() -> Self {
         Self {
             opensubtitles_api_key: None,
+            subdl_api_key: None,
             search_interval_hours: 6,
             opensubtitles_api_url: "https://api.opensubtitles.com/api/v1".to_string(),
             subdl_api_url: "https://api.subdl.com/api/v1".to_string(),
@@ -157,14 +161,29 @@ impl Default for SubtitlesConfig {
 }
 
 impl SubtitlesConfig {
-    /// The OpenSubtitles API key: the configured one, or the one built in.
+    /// The OpenSubtitles API key: the configured one, or the one built in
+    /// (from WATCHIP_OPENSUBTITLES_API_KEY, or OPENSUBTITLE_API_KEY, at
+    /// build time).
     pub fn opensubtitles_key(&self) -> Option<String> {
-        self.opensubtitles_api_key
-            .clone()
-            .or_else(|| option_env!("WATCHIP_OPENSUBTITLES_API_KEY").map(str::to_string))
-            .map(|key| key.trim().to_string())
-            .filter(|key| !key.is_empty())
+        non_empty(self.opensubtitles_api_key.as_deref())
+            .or_else(|| non_empty(option_env!("WATCHIP_OPENSUBTITLES_API_KEY")))
+            .or_else(|| non_empty(option_env!("OPENSUBTITLE_API_KEY")))
     }
+
+    /// The SubDL API key from the configuration, or the one built in
+    /// (from WATCHIP_SUBDL_API_KEY, or SUBDL_KEY, at build time).
+    pub fn subdl_key(&self) -> Option<String> {
+        non_empty(self.subdl_api_key.as_deref())
+            .or_else(|| non_empty(option_env!("WATCHIP_SUBDL_API_KEY")))
+            .or_else(|| non_empty(option_env!("SUBDL_KEY")))
+    }
+}
+
+fn non_empty(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
 }
 
 impl Default for ScannerConfig {

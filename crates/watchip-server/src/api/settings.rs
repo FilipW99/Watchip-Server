@@ -35,7 +35,10 @@ pub struct SubtitleSettings {
     opensubtitles_username: Option<String>,
     /// e.g. "Signed in, 20 downloads a day", or why signing in failed.
     opensubtitles_status: Option<String>,
+    /// Whether a SubDL key was entered under Settings.
     subdl_api_key_set: bool,
+    /// Whether this build (or the config) has a SubDL key of its own.
+    subdl_builtin: bool,
     /// Languages downloaded automatically, ISO 639-2/B.
     auto_languages: Vec<String>,
 }
@@ -70,6 +73,7 @@ async fn load(state: &AppState) -> ApiResult<Settings> {
             opensubtitles_username: username,
             opensubtitles_status,
             subdl_api_key_set: store::get(&state.db, SUBDL_API_KEY).await?.is_some(),
+            subdl_builtin: state.config.subtitles.subdl_key().is_some(),
             auto_languages: auto::languages(state).await?,
         },
     })

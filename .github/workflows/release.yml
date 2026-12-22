@@ -78,7 +78,9 @@ jobs:
         env:
           # Watchip's own OpenSubtitles API key, built into release binaries
           # (OpenSubtitles issues one key per application).
-          WATCHIP_OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          WATCHIP_OPENSUBTITLES_API_KEY: ${{ secrets.OPENSUBTITLES_API_KEY || secrets.OPENSUBTITLE_API_KEY }}
+          # And the SubDL key (the SUBDL_KEY repository secret).
+          WATCHIP_SUBDL_API_KEY: ${{ secrets.SUBDL_KEY }}
       - uses: actions/download-artifact@v8
         with:
           name: web
