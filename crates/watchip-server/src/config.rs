@@ -139,7 +139,20 @@ pub enum HardwareDecoding {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ScannerConfig {
-    /// Rescan all libraries this often. 0 disables periodic scans.
+    /// Have the operating system report changes in library folders, and
+    /// scan just what changed.
+    pub watch: bool,
+    /// Look for changes in folders on network shares (and others whose
+    /// changes aren't reported) this often, in seconds. 0 turns it off.
+    pub poll_seconds: u64,
+    /// Look for changes that way in every library folder, not only on
+    /// network shares.
+    pub poll_all: bool,
+    /// A changed file is scanned once it has been left alone this long
+    /// (seconds), so files being copied aren't read half-written.
+    pub settle_seconds: u64,
+    /// Rescan all libraries completely this often. 0 disables periodic
+    /// scans (libraries are still scanned at start-up while watching).
     pub interval_minutes: u64,
     /// How many files are probed with ffprobe at the same time.
     pub probe_concurrency: usize,
@@ -226,7 +239,11 @@ impl Default for UpdatesConfig {
 impl Default for ScannerConfig {
     fn default() -> Self {
         Self {
-            interval_minutes: 60,
+            watch: true,
+            poll_seconds: 60,
+            poll_all: false,
+            settle_seconds: 5,
+            interval_minutes: 12 * 60,
             probe_concurrency: 4,
         }
     }
@@ -344,6 +361,8 @@ mod tests {
         assert!(config.transcode.remux);
         assert_eq!(config.metadata.language, "en-US");
         assert!(config.updates.check);
+        assert!(config.scanner.watch);
+        assert_eq!(config.scanner.interval_minutes, 720);
     }
 
     #[test]

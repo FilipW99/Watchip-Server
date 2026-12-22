@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 
 import {
+  type FolderWatch,
   type FsListing,
   type Library,
   type LibraryKind,
@@ -78,6 +79,7 @@ function LibrariesSection({ onChanged }: { onChanged: () => void }) {
             <span class="muted">
               {library.kind === 'movies' ? 'Movies' : 'Shows'} · {library.paths.join(', ')}
             </span>
+            {watchNote(library) && <span class="muted">{watchNote(library)}</span>}
             {library.task && (
               <span class="status-pill">{library.task.phase === 'scanning' ? 'Scanning files…' : 'Fetching metadata…'}</span>
             )}
@@ -109,6 +111,37 @@ function LibrariesSection({ onChanged }: { onChanged: () => void }) {
       )}
     </section>
   );
+}
+
+function every(seconds: number): string {
+  if (seconds % 60 === 0) return seconds === 60 ? 'every minute' : `every ${seconds / 60} minutes`;
+  return `every ${seconds} seconds`;
+}
+
+/** How a folder's changes are found, or why they aren't. */
+function folderNote(folder: FolderWatch): string {
+  if (!folder.available) return 'not available';
+  const polled = folder.poll_seconds ? `checked for changes ${every(folder.poll_seconds)}` : '';
+  if (folder.problem) {
+    return `can't be watched (${folder.problem}); ${polled ? `${polled} instead` : 'new files show up at the next scan'}`;
+  }
+  if (folder.remote && polled) {
+    return `network share${folder.filesystem ? ` (${folder.filesystem})` : ''}, ${polled}`;
+  }
+  if (folder.events) return polled ? `watched for changes and ${polled}` : 'watched for changes';
+  return polled || 'not watched; new files show up at the next scan';
+}
+
+/** One line on how new files are found, for the library list. */
+function watchNote(library: Library): string | null {
+  const folders = library.watch || [];
+  if (!folders.length) return null;
+  if (folders.every((f) => f.available && f.events && !f.problem && !f.poll_seconds)) {
+    return 'Watched for changes: new files show up within seconds';
+  }
+  const notes = folders.map((f) => folderNote(f));
+  if (folders.length === 1) return notes[0].charAt(0).toUpperCase() + notes[0].slice(1);
+  return folders.map((f, i) => `${f.path}: ${notes[i]}`).join(' · ');
 }
 
 function LibraryDialog({ library, onClose, onSaved }: { library: Library | null; onClose: () => void; onSaved: () => void }) {
