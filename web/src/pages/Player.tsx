@@ -11,7 +11,7 @@
 //   Subtitle key, C  choose subtitles
 
 import type Hls from 'hls.js';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import {
   type ItemDetail,
@@ -24,7 +24,9 @@ import {
   serverPath,
   stopPlaybackBeacon,
 } from '../api';
+import { type AssScript, looksLikeAss, parseAss } from '../ass';
 import { detectCapabilities, usesNativeHls } from '../capabilities';
+import { AssSubtitles } from '../components/AssSubtitles';
 import { OnlineSubtitlesDialog } from '../components/OnlineSubtitles';
 import { useUpNext } from '../components/UpNext';
 import { Button, Dialog, Icon, Spinner } from '../components/ui';
@@ -66,6 +68,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   // burned into the video by the server.
   const [subtitleId, setSubtitleId] = useState<string | null>(null);
   const [cueIndex, setCueIndex] = useState<CueIndex | null>(null);
+  // An ASS/SSA track, drawn with its own styling and positions instead.
+  const [assScript, setAssScript] = useState<AssScript | null>(null);
   const [activeCues, setActiveCues] = useState<Cue[]>([]);
   const [subtitleNotice, setSubtitleNotice] = useState<string | null>(null);
   const subtitleRef = useRef<string | null>(null);
@@ -206,9 +210,23 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     setTracks(source.play.subtitles);
   }, [source]);
 
+  // The file's stored picture size: ASS text keeps its shape in it (wider
+  // on anamorphic video), and some scripts size outlines by it.
+  const pictureSize = useMemo(() => {
+    const file = source && source.play.file;
+    return file && file.width && file.height ? { width: file.width, height: file.height } : null;
+  }, [source]);
+
+  // Where subtitles are in their own timeline: the video's current time.
+  const subtitleTime = useCallback(() => {
+    const video = videoRef.current;
+    return video ? video.currentTime : 0;
+  }, []);
+
   // Load the cues of the chosen text track.
   useEffect(() => {
     setCueIndex(null);
+    setAssScript(null);
     setSubtitleNotice(null);
     const track = subtitleId ? tracks.find((t) => t.id === subtitleId) : undefined;
     if (!track || track.format !== 'text' || !track.url) return;
@@ -230,7 +248,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           if (cancelled) return;
           window.clearTimeout(noticeTimer);
           setSubtitleNotice(null);
-          setCueIndex(new CueIndex(parseVtt(text)));
+          const script = looksLikeAss(text) ? parseAss(text) : null;
+          if (script) setAssScript(script);
+          else setCueIndex(new CueIndex(parseVtt(text)));
         })
         .catch(() => {
           if (cancelled) return;
@@ -260,7 +280,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     let frame = 0;
     let shown: Cue[] = [];
     const tick = () => {
-      const now = cueIndex.at(video.currentTime);
+      const now = cueIndex.at(subtitleTime());
       if (now.length !== shown.length || now.some((cue, i) => cue !== shown[i])) {
         shown = now;
         setActiveCues(now);
@@ -269,7 +289,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     };
     tick();
     return () => window.cancelAnimationFrame(frame);
-  }, [cueIndex]);
+  }, [cueIndex, subtitleTime]);
 
   // Stop the server-side session when switching sources or leaving.
   useEffect(() => {
@@ -579,6 +599,14 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       }}
     >
       <video ref={videoRef} class="player-video" playsInline preload="auto" />
+      {assScript && videoRef.current && !error && (
+        <AssSubtitles
+          script={assScript}
+          video={videoRef.current}
+          clock={subtitleTime}
+          storage={pictureSize}
+        />
+      )}
       {(activeCues.length > 0 || subtitleNotice) && !error && (
         <div class="player-subs" aria-hidden="true">
           {subtitleNotice && <div class="player-subs-notice">{subtitleNotice}</div>}

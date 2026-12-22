@@ -6,6 +6,19 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- ASS/SSA subtitles keep their styling. The player draws them itself, laid
+  out the way libass (mpv, VLC) does: fonts, sizes, colours, outlines,
+  shadows and boxes, alignment, margins and positions, rotation, fades,
+  moves, karaoke, and lines that would overlap moved apart. Fonts come from
+  the device (fonts embedded in the file aren't loaded yet), and vector
+  drawings aren't drawn. Other players can still fetch any text track as
+  WebVTT.
+- VobSub subtitle files (`.idx` with its `.sub`): every language in the
+  index is its own track, burned into the video while transcoding, like
+  DVD subtitles inside a file.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

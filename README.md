@@ -38,13 +38,16 @@ still missing (see [Roadmap](#roadmap)).
   and HDR to SDR conversion run on the NVIDIA card as well, so 4K HDR plays
   even on a slow server processor.
 - **Subtitles**, embedded or in files next to the video. Text subtitles (SRT,
-  ASS/SSA, WebVTT, MP4 timed text) are converted to WebVTT and drawn by the
-  client, so they never force a transcode; files in older encodings such as
-  Windows-1252 are converted to UTF-8. Image subtitles (Blu-ray PGS, DVD and
-  DVB) are burned into the video while transcoding. Watchip remembers the
-  subtitle language each user last picked and turns it on by itself, except
-  when the audio is already in that language; forced subtitles are always
-  shown.
+  ASS/SSA, WebVTT, MP4 timed text) are drawn by the client, so they never
+  force a transcode; files in older encodings such as Windows-1252 are
+  converted to UTF-8. ASS/SSA keep their styling: colours, outlines,
+  shadows and boxes, positions, rotation, fades, moves and karaoke. Their
+  fonts are used when the device has them (fonts embedded in the file
+  aren't), and vector drawings are left out. Image subtitles (Blu-ray PGS,
+  DVD and DVB, and VobSub `.idx`/`.sub` files) are burned into the video
+  while transcoding. Watchip remembers the subtitle language each user last
+  picked and turns it on by itself, except when the audio is already in
+  that language; forced subtitles are always shown.
 - **Subtitles from the internet**: search OpenSubtitles.com and SubDL from
   the player (results made for your exact file come first), or have Watchip
   download missing subtitles in your languages by itself after every scan.
@@ -215,7 +218,9 @@ Shows/
 Subtitle files are found when they're named after the video, optionally
 with a language and `forced`, `sdh` or `default`:
 `Blade Runner (1982).en.srt`, `Blade Runner (1982).sv.forced.srt`,
-`Blade Runner (1982).English.SDH.ass`. They can also be in a `Subs` folder
+`Blade Runner (1982).English.SDH.ass`. For VobSub, name the `.idx` file
+this way and keep its `.sub` file next to it; each language in it becomes
+a track. They can also be in a `Subs` folder
 next to the video, and a folder holding a single video takes any subtitle
 file in it (`English.srt`, `Subs/2_English.srt`).
 
@@ -256,7 +261,7 @@ crates/watchip-server/      The server (binary: watchip)
   src/metadata/             TMDB client and image cache
   src/playback/             Direct play vs. transcode decision, HLS transcoder
   src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS,
-                            online search and automatic downloads
+                            VobSub, online search and automatic downloads
   src/update/               Update checks, signature checks, self-install
   tests/                    End-to-end API, transcoding and subtitle tests
 web/                        Web client (Preact + TypeScript + Vite)
@@ -305,9 +310,12 @@ web/                        Web client (Preact + TypeScript + Vite)
    show. Text tracks come from `/api/play/{session}/subtitles/{id}.vtt`,
    converted by ffmpeg the first time and cached under
    `<data dir>/cache/subtitles` (an embedded track means reading the whole
-   video file once, so all its text tracks are converted together). The
-   client draws the cues itself, so they look the same everywhere. Choosing
-   an image track starts a transcode with the subtitles laid over the video.
+   video file once, so all its text tracks are converted together). ASS and
+   SSA tracks come unchanged from `{id}.ass` instead (fonts embedded in the
+   file are left out), and `web/src/components/AssSubtitles.tsx` lays them
+   out the way libass does, as HTML over the video. The client draws the
+   cues itself, so they look the same everywhere. Choosing an image track
+   starts a transcode with the subtitles laid over the video.
 
 Stream URLs contain a random session id rather than the user's token, so
 `<video>` elements and native HLS players (Safari, TVs) can load them.
@@ -359,8 +367,6 @@ including as a hosted service, you must offer them its source code.
 
 ## Roadmap
 
-- More subtitle formats: VobSub files (`.idx`/`.sub`), and ASS styling and
-  positioning (only the text is shown today)
 - Copying HEVC video into the stream as well (needs fragmented MP4 HLS
   segments), and copying video from MPEG-TS and AVI files
 - LG webOS packaging
