@@ -21,6 +21,39 @@ follow [Semantic Versioning](https://semver.org/).
   Timings are saved per file for everyone, and Chromecasts get the moved
   subtitles. Turn automatic syncing off with `sync_automatically = false`
   under `[subtitles]`.
+- Direct stream for more files: video from MPEG-TS recordings and AVI
+  files is copied into the stream too, and HEVC video is copied for
+  clients that play HEVC (Safari, TVs, and browsers whose Media Source
+  takes it), in fragmented MP4 segments. Files without a keyframe index
+  (MPEG-TS, AVI, MKV written as a live stream) are read through once in the
+  background while nobody is watching, and the keyframes are kept in the
+  database; turn that off with `scan_keyframes = false` under
+  `[transcode]`. AVI video with B-frames is still encoded, since AVI stores
+  no presentation times.
+
+### Changed
+
+- Building Watchip needs Rust 1.95 or newer (was 1.94).
+
+### Fixed
+
+- Online subtitles made for another episode or film are left out. A
+  subtitle that someone on OpenSubtitles tied to the wrong file came first
+  in the list, and was downloaded automatically: House of Cards S01E01 got
+  episode 4's subtitles, which no timing could fix. When subtitles don't
+  match the speech at all, the player now says so.
+- In Chrome, files whose timestamps don't start at zero (recordings and
+  files cut from a broadcast, for example) showed subtitles early by that
+  much when played directly, and saved a wrong position.
+- Direct stream of files whose timestamps don't start at zero (cut from a
+  broadcast or a stream): the stream counted from zero instead of the
+  file's start time, so subtitles could be off by that much, and after a
+  seek the converted audio started that much late, so playback stalled.
+
+## [0.3.0] - 2026-12-22
+
+### Added
+
 - ASS/SSA subtitles keep their styling. The player draws them itself, laid
   out the way libass (mpv, VLC) does: fonts, sizes, colours, outlines,
   shadows and boxes, alignment, margins and positions, rotation, fades,
@@ -54,18 +87,6 @@ follow [Semantic Versioning](https://semver.org/).
   hour (`interval_minutes`), as a safety net for what watching can't see.
   Libraries are still scanned when Watchip starts, also with
   `interval_minutes = 0` while watching is on.
-- Building Watchip needs Rust 1.95 or newer (was 1.94).
-
-### Fixed
-
-- Online subtitles made for another episode or film are left out. A
-  subtitle that someone on OpenSubtitles tied to the wrong file came first
-  in the list, and was downloaded automatically: House of Cards S01E01 got
-  episode 4's subtitles, which no timing could fix. When subtitles don't
-  match the speech at all, the player now says so.
-- In Chrome, files whose timestamps don't start at zero (recordings and
-  files cut from a broadcast, for example) showed subtitles early by that
-  much when played directly, and saved a wrong position.
 
 ## [0.2.0] - 2026-12-22
 
@@ -168,6 +189,7 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.3.0
 [0.2.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.2.0
 [0.1.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.1.0

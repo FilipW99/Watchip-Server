@@ -1,6 +1,7 @@
 //! Database access. SQLite through sqlx; migrations are embedded in the binary.
 
 pub mod items;
+pub mod keyframes;
 pub mod libraries;
 pub mod subtitle_timing;
 pub mod subtitles;

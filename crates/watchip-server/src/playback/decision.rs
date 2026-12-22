@@ -7,10 +7,11 @@ use crate::db::items::MediaFile;
 use crate::media::probe::StreamInfo;
 use crate::subtitles::{self, SubtitleFormat, SubtitleTrack};
 
-/// Video codecs Watchip copies into its MPEG-TS segments.
-const TS_VIDEO_CODECS: &[&str] = &["h264", "hevc"];
-/// Audio codecs Watchip copies into its MPEG-TS segments.
-const TS_AUDIO_CODECS: &[&str] = &["aac", "mp3", "ac3", "eac3"];
+/// Video codecs Watchip copies into HLS: H.264 into MPEG-TS segments, HEVC
+/// into fragmented MP4 ones.
+const COPY_VIDEO_CODECS: &[&str] = &["h264", "hevc"];
+/// Audio codecs Watchip copies into its HLS segments (either kind).
+const COPY_AUDIO_CODECS: &[&str] = &["aac", "mp3", "ac3", "eac3"];
 
 /// What a client says it can play natively. Codec names use ffprobe's
 /// spelling: h264, hevc, vp9, av1, aac, mp3, opus, flac, ac3, eac3, ...
@@ -27,8 +28,9 @@ pub struct ClientCapabilities {
     pub h264_10bit: bool,
     pub max_width: Option<i64>,
     pub max_height: Option<i64>,
-    /// Video codecs the client plays inside an HLS stream, whose segments
-    /// are MPEG-TS. Left out: H.264, if the client plays it at all.
+    /// Video codecs the client plays inside an HLS stream: H.264 comes in
+    /// MPEG-TS segments, HEVC in fragmented MP4. Left out: H.264, if the
+    /// client plays it at all.
     #[serde(default)]
     pub hls_video_codecs: Option<Vec<String>>,
     /// Audio codecs the client plays inside an HLS stream. Left out: AAC,
@@ -44,7 +46,7 @@ impl ClientCapabilities {
 
     /// Whether video in `codec` can be copied into the HLS stream.
     fn hls_video(&self, codec: &str) -> bool {
-        TS_VIDEO_CODECS.contains(&codec)
+        COPY_VIDEO_CODECS.contains(&codec)
             && match &self.hls_video_codecs {
                 Some(list) => Self::has(list, codec),
                 None => codec == "h264" && Self::has(&self.video_codecs, codec),
@@ -53,7 +55,7 @@ impl ClientCapabilities {
 
     /// Whether audio in `codec` can be copied into the HLS stream.
     fn hls_audio(&self, codec: &str) -> bool {
-        TS_AUDIO_CODECS.contains(&codec)
+        COPY_AUDIO_CODECS.contains(&codec)
             && match &self.hls_audio_codecs {
                 Some(list) => Self::has(list, codec),
                 None => codec == "aac" && Self::has(&self.audio_codecs, codec),

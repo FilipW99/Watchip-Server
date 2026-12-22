@@ -13,6 +13,7 @@ use crate::library::watch::LibraryWatch;
 use crate::media::ffmpeg::FfmpegInfo;
 use crate::media::speech::SpeechCache;
 use crate::playback::PlaybackManager;
+use crate::playback::keyframes::KeyframeScans;
 use crate::shutdown::Shutdown;
 use crate::subtitles::convert::SubtitleCache;
 use crate::subtitles::online::OnlineState;
@@ -30,6 +31,7 @@ pub struct AppInner {
     pub tasks: LibraryTasks,
     pub watch: LibraryWatch,
     pub playback: Arc<PlaybackManager>,
+    pub keyframe_scans: KeyframeScans,
     pub subtitles: Arc<SubtitleCache>,
     pub speech: Arc<SpeechCache>,
     pub online: OnlineState,
@@ -70,6 +72,7 @@ impl AppState {
             tasks: LibraryTasks::default(),
             watch: LibraryWatch::default(),
             playback,
+            keyframe_scans: KeyframeScans::default(),
             subtitles,
             speech,
             online: OnlineState::default(),

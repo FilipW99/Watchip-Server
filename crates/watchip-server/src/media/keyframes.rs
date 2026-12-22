@@ -1,16 +1,27 @@
 //! Where a file's video keyframes are, read from the index the container
-//! keeps for seeking: Matroska's Cues and the MP4 sample tables.
+//! keeps for seeking (Matroska's Cues and the MP4 sample tables) or, for
+//! files without one, found by reading the whole file with ffprobe.
 //!
 //! Copying video into HLS needs segments that start on keyframes, and the
 //! playlist lists every segment up front. Reading the index takes a few
-//! small reads; finding keyframes by reading the whole file would take
-//! minutes for a large movie.
+//! small reads; reading the whole file takes as long as reading a large
+//! movie from disk does, so it's done once and kept (see
+//! `playback::keyframes`).
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::process::Stdio;
 
 use anyhow::{Context, Result, bail, ensure};
+use tokio::io::{AsyncBufReadExt, BufReader as AsyncBufReader};
+
+use super::{background_command, ffmpeg_file_arg};
+
+/// Whether keyframes of files in `container` can be read from an index.
+pub fn has_index(container: &str) -> bool {
+    matches!(container, "mkv" | "webm" | "mp4" | "mov")
+}
 
 /// Keyframe times of the file's first video track, in seconds on the
 /// file's own timeline (as ffmpeg reports them), ascending.
@@ -47,6 +58,124 @@ fn read_at<R: Read + Seek>(reader: &mut R, position: u64, length: u64) -> Result
 
 fn uint(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0, |value, &b| (value << 8) | b as u64)
+}
+
+/// Keyframes found by reading a whole file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scan {
+    /// ffmpeg's start time of the file, in seconds.
+    pub start: f64,
+    /// Keyframe times of the video stream on the file's timeline, ascending.
+    pub times: Vec<f64>,
+}
+
+/// Reads a whole file with ffprobe for the keyframes of video stream
+/// `stream_index` (ffprobe's index). With `generate_pts`, ffprobe makes up
+/// presentation timestamps the file doesn't have (AVI), as ffmpeg does when
+/// copying with the same flag. Made-up timestamps follow the order frames
+/// are stored in, so such a file is refused when its video has B-frames:
+/// copied, its frames would be shown out of order.
+pub async fn scan(
+    ffprobe: &Path,
+    file: &Path,
+    stream_index: i64,
+    generate_pts: bool,
+) -> Result<Scan> {
+    let mut command = background_command(ffprobe);
+    command.args(["-v", "error"]);
+    if generate_pts {
+        command.args(["-fflags", "+genpts"]);
+    }
+    command
+        .args(["-select_streams", &stream_index.to_string()])
+        .args([
+            "-show_entries",
+            "packet=pts_time,flags:stream=has_b_frames:format=start_time",
+        ])
+        .args(["-of", "compact", "-i"])
+        .arg(ffmpeg_file_arg(file))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().context("running ffprobe")?;
+    let stdout = child.stdout.take().context("ffprobe has no output")?;
+    let stderr = child.stderr.take().context("ffprobe has no error output")?;
+    // Errors are read alongside, so a chatty file can't fill the pipe.
+    let errors = tokio::spawn(async move {
+        let mut lines = AsyncBufReader::new(stderr).lines();
+        let mut kept = Vec::new();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if kept.len() < 5 {
+                kept.push(line);
+            }
+        }
+        kept.join(" | ")
+    });
+    let mut parser = ScanParser::default();
+    let mut lines = AsyncBufReader::new(stdout).lines();
+    while let Some(line) = lines.next_line().await.context("reading ffprobe output")? {
+        parser.line(&line);
+    }
+    let status = child.wait().await.context("running ffprobe")?;
+    let errors = errors.await.unwrap_or_default();
+    if !status.success() {
+        bail!("ffprobe failed ({status}): {errors}");
+    }
+    let reorders = parser.reorders;
+    let scan = parser.finish()?;
+    ensure!(
+        !(generate_pts && reorders),
+        "the video has B-frames and the file stores no presentation times"
+    );
+    Ok(scan)
+}
+
+/// Reads ffprobe's compact output: `packet|pts_time=1.5|flags=K__` lines,
+/// then `stream|has_b_frames=2` and `format|start_time=1.4`.
+#[derive(Default)]
+struct ScanParser {
+    start: Option<f64>,
+    times: Vec<f64>,
+    /// The video has B-frames: frames are stored out of display order.
+    reorders: bool,
+}
+
+impl ScanParser {
+    fn line(&mut self, line: &str) {
+        let mut fields = line.split('|');
+        let section = fields.next().unwrap_or_default();
+        let mut time = None;
+        let mut keyframe = false;
+        for field in fields {
+            let Some((key, value)) = field.split_once('=') else {
+                continue;
+            };
+            match key {
+                "pts_time" | "start_time" => {
+                    time = value.parse::<f64>().ok().filter(|t| t.is_finite())
+                }
+                // D: a packet ffmpeg discards.
+                "flags" => keyframe = value.starts_with('K') && !value.contains('D'),
+                "has_b_frames" => self.reorders |= value.parse::<u32>().is_ok_and(|n| n > 0),
+                _ => {}
+            }
+        }
+        match section {
+            "packet" if keyframe => self.times.extend(time),
+            "format" => self.start = time,
+            _ => {}
+        }
+    }
+
+    fn finish(mut self) -> Result<Scan> {
+        self.times.sort_by(f64::total_cmp);
+        self.times.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        ensure!(!self.times.is_empty(), "the video has no keyframes");
+        let start = self.start.unwrap_or(0.0);
+        Ok(Scan {
+            start,
+            times: self.times,
+        })
+    }
 }
 
 mod matroska {
@@ -752,6 +881,33 @@ mod tests {
                 && times.len() == 2,
             "{times:?}"
         );
+    }
+
+    #[test]
+    fn reads_scan_output() {
+        let mut parser = ScanParser::default();
+        for line in [
+            "packet|pts_time=1.523000|flags=__",
+            "packet|pts_time=1.483000|flags=K__",
+            "packet|pts_time=N/A|flags=K__",
+            "packet|pts_time=3.986000|flags=K_D",
+            "packet|pts_time=3.986000|flags=K__",
+            "stream|has_b_frames=2",
+            "format|start_time=1.478000",
+        ] {
+            parser.line(line);
+        }
+        assert!(parser.reorders);
+        assert_eq!(
+            parser.finish().unwrap(),
+            Scan {
+                start: 1.478,
+                times: vec![1.483, 3.986]
+            }
+        );
+        let mut empty = ScanParser::default();
+        empty.line("packet|pts_time=0.5|flags=__");
+        assert!(empty.finish().is_err());
     }
 
     #[test]

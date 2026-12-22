@@ -185,6 +185,36 @@ pub async fn first_packet_secs(
     Ok(first_packet_from(&parsed))
 }
 
+/// Where the file's timestamps start, in seconds: ffmpeg's start time for
+/// the whole file, which it subtracts when converting (so that an encoded
+/// stream and extracted subtitles start at zero). Usually 0, but files cut
+/// from a broadcast or a stream can start anywhere.
+pub async fn start_secs(ffprobe: &Path, file: &Path) -> anyhow::Result<f64> {
+    let mut command = background_command(ffprobe);
+    command
+        .args(["-v", "error", "-show_entries", "format=start_time"])
+        .args(["-of", "json", "-i"])
+        .arg(ffmpeg_file_arg(file))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = tokio::time::timeout(FIRST_PACKET_TIMEOUT, command.output())
+        .await
+        .context("ffprobe timed out")?
+        .context("running ffprobe")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("ffprobe failed: {}", stderr.trim());
+    }
+    let parsed: PacketOutput =
+        serde_json::from_slice(&output.stdout).context("parsing ffprobe output")?;
+    Ok(parsed
+        .format
+        .and_then(|f| f.start_time)
+        .and_then(|t| t.parse::<f64>().ok())
+        .filter(|t| t.is_finite())
+        .unwrap_or(0.0))
+}
+
 fn first_packet_from(output: &PacketOutput) -> Option<f64> {
     let seconds = |text: &Option<String>| {
         text.as_deref()
