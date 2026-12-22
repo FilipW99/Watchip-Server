@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets" xmlns:tizen="http://tizen.org/ns/widgets"
+        id="https://github.com/FilipW99/Watchip-Server" version="0.3.0" viewmodes="maximized">
+    <tizen:application id="WatchipTV1.Watchip" package="WatchipTV1" required_version="5.5"/>
+    <name>Watchip</name>
+    <description>Watch your own Watchip media server.</description>
+    <author href="https://github.com/FilipW99/Watchip-Server">Watchip</author>
+    <license href="https://www.gnu.org/licenses/agpl-3.0.html">AGPL-3.0-or-later</license>
+    <content src="index.html"/>
+    <icon src="icon.png"/>
+    <!-- Watchip servers can be anywhere: at home over http, or in public over https. -->
+    <access origin="*" subdomains="true"/>
+    <!-- The chosen server's web client runs in a frame; let it reload itself. -->
+    <tizen:allow-navigation>*</tizen:allow-navigation>
+    <feature name="http://tizen.org/feature/screen.size.all"/>
+    <tizen:profile name="tv-samsung"/>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <!-- Play, pause, stop, rewind, fast forward and subtitle keys. -->
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <!-- The TV's address, to look for servers on its network. -->
+    <tizen:privilege name="http://developer.samsung.com/privilege/network.public"/>
+    <tizen:metadata key="http://samsung.com/tv/metadata/use.network" value="true"/>
+    <tizen:setting screen-orientation="landscape" context-menu="disable" background-support="disable"
+                   encryption="disable" install-location="auto" hwkey-event="enable"/>
+</widget>

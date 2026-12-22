@@ -1,6 +1,9 @@
 /target/
 /web/node_modules/
 /web/dist/
+/web/dist-tv/
+/apps/webos/build/
+/apps/tizen/build/
 *.db
 *.db-shm
 *.db-wal

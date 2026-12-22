@@ -3,6 +3,8 @@
 
 import { useEffect, useState } from 'preact/hooks';
 
+import { tellTvApp } from './shell';
+
 export interface Route {
   path: string;
   parts: string[];
@@ -38,10 +40,13 @@ export function navigate(path: string, replace = false) {
   }
 }
 
-/** Goes back, or home when there is no in-app history. */
+/** Goes back, or home when there is no in-app history; from home, out of the TV app. */
 export function goBack() {
   const route = parse();
-  if (route.path === '/') return;
+  if (route.path === '/') {
+    tellTvApp('exit');
+    return;
+  }
   if (window.history.length > 1) {
     window.history.back();
   } else {

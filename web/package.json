@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node scripts/check-compat.mjs",
+    "build:tv": "tsc --noEmit && vite build --config vite.tv.config.ts && node scripts/check-compat.mjs dist-tv/assets",
+    "tv": "npm run build:tv && node scripts/package-tv.mjs",
     "typecheck": "tsc --noEmit",
     "check-compat": "node scripts/check-compat.mjs",
     "preview": "vite preview"

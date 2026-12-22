@@ -13,7 +13,7 @@ import {
 } from './api';
 import { useInterval } from './hooks';
 import { TopBar } from './components/TopBar';
-import { ErrorMessage, Spinner } from './components/ui';
+import { Button, ErrorMessage, Spinner } from './components/ui';
 import { ConnectPage, LoginPage, SetupPage } from './pages/Auth';
 import { HomePage } from './pages/Home';
 import { ItemPage } from './pages/Item';
@@ -23,6 +23,7 @@ import { PlayerPage } from './pages/Player';
 import { SearchPage } from './pages/Search';
 import { SettingsPage } from './pages/Settings';
 import { navigate, useRoute } from './router';
+import { tellTvApp, tvApp } from './shell';
 
 type Phase = 'loading' | 'connect' | 'setup' | 'login' | 'ready' | 'offline';
 
@@ -93,7 +94,8 @@ export function App() {
   useInterval(loadUpdateStatus, isAdmin ? 60 * 60 * 1000 : null);
 
   // After the server is updated, load the matching web client, except in
-  // the middle of a video. The packaged TV app brings its own client.
+  // the middle of a video. (The TV apps load the client from the server
+  // too, so this reaches them; only a client opened from a file can't.)
   useInterval(
     () => {
       if (window.location.protocol === 'file:' || window.location.hash.indexOf('#/play/') === 0) return;
@@ -134,17 +136,28 @@ export function App() {
           serverName={server?.name || 'Watchip'}
           onDone={signedIn}
           onChangeServer={
-            window.location.protocol === 'file:'
-              ? () => {
-                  setServerUrl('');
-                  setPhase('connect');
-                }
-              : undefined
+            tvApp
+              ? () => tellTvApp('change-server')
+              : window.location.protocol === 'file:'
+                ? () => {
+                    setServerUrl('');
+                    setPhase('connect');
+                  }
+                : undefined
           }
         />
       );
     case 'offline':
-      return <ErrorMessage message={error || "Can't reach the server."} onRetry={boot} />;
+      return (
+        <>
+          <ErrorMessage message={error || "Can't reach the server."} onRetry={boot} />
+          {tvApp && (
+            <div class="offline-actions">
+              <Button onClick={() => tellTvApp('change-server')}>Choose another server</Button>
+            </div>
+          )}
+        </>
+      );
   }
   if (!user) return null;
 
@@ -176,6 +189,7 @@ export function App() {
       <SettingsPage
         user={user}
         onSignOut={signOut}
+        onChangeServer={tvApp ? () => tellTvApp('change-server') : undefined}
         onLibrariesChanged={loadLibraries}
         onUpdateStatus={(status) => setUpdateAvailable(status.update_available)}
       />

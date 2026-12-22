@@ -883,6 +883,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           pauseNow();
           return;
         case KEY.PLAY_PAUSE:
+        case KEY.TIZEN_PLAY_PAUSE:
         case KEY.SPACE:
           consume();
           togglePlay();
@@ -900,6 +901,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           seekBy(SEEK_STEP * 3);
           return;
         case KEY.SUBTITLES:
+        case KEY.TIZEN_CAPTION:
         case KEY.C:
           consume();
           if (source) {

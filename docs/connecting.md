@@ -133,3 +133,21 @@ and someone signed in on a phone or computer enters it.
    the code, so it is never entered automatically from a link: the page
    fills it in from `?code=` and waits for a button press.
 
+## 6. The LG and Samsung apps
+
+The TV apps ([`apps/webos`](../apps/webos), [`apps/tizen`](../apps/tizen))
+only contain the server picker (`web/src/tv`). Once a server is chosen,
+they load its own web client full screen in a frame, at
+`<base>/?app=webos` or `?app=tizen`, so the client always matches the
+server's version. Native apps use the API directly, which is why
+`api_version` exists.
+
+The client and the app talk with `postMessage`, `{"watchip": <message>}`:
+
+- `ready`: the client has started (the app then gives it the keyboard
+  focus; without it within 30 s, the app offers to try again).
+- `exit`: Back was pressed on the client's home screen; the app closes.
+- `change-server`: *Change server* was chosen; the app shows its list.
+
+On a TV the client's sign-in page starts with a sign-in code (section 5).
+

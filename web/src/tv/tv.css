@@ -1,0 +1,74 @@
+/* The TV apps' server picker; the rest comes from the web client's styles. */
+
+html,
+body {
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.tv-card {
+  max-width: 56rem;
+  max-height: 100vh;
+  overflow-y: auto;
+  padding: 2rem 0;
+}
+.tv-section {
+  margin-top: 1.5rem;
+}
+.tv-section h2 {
+  font-size: 1rem;
+  color: var(--muted);
+  font-weight: 600;
+  margin: 0 0 0.75rem;
+}
+.tv-server-row {
+  display: flex;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+.tv-server-row .btn {
+  margin-left: 0.75rem;
+}
+.tv-server {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  padding: 0.9rem 1.25rem;
+  border: 2px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.tv-server strong {
+  font-size: 1.2rem;
+  margin-bottom: 0.2rem;
+}
+.tv-server:focus,
+.tv-server:hover {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.tv-actions {
+  margin-top: 1.5rem;
+}
+.tv-actions .btn {
+  margin-right: 0.75rem;
+}
+
+.tv-frame {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: var(--bg);
+}
+.tv-frame-loading {
+  visibility: hidden;
+}
