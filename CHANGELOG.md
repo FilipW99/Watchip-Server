@@ -8,6 +8,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Subtitles, embedded or in files next to the video (`Movie.en.srt`,
+  `Movie.sv.forced.srt`, `Subs/` folders). Text subtitles are converted to
+  WebVTT and drawn by the web client; image subtitles (PGS, DVD, DVB) are
+  burned in while transcoding. Subtitle files in older encodings such as
+  Windows-1252 are read correctly. Watchip remembers each user's subtitle
+  language and turns subtitles on by itself unless the audio is already in
+  that language; forced subtitles are always shown.
 - CI on Linux, macOS and Windows; release builds for five platforms and a
   Docker image published on version tags.
 
