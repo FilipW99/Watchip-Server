@@ -6,14 +6,16 @@ use std::time::Duration;
 
 use sqlx::SqlitePool;
 
+use crate::cast::CastManager;
 use crate::config::{Config, Paths};
 use crate::library::LibraryTasks;
+use crate::library::watch::LibraryWatch;
 use crate::media::ffmpeg::FfmpegInfo;
 use crate::media::speech::SpeechCache;
 use crate::playback::PlaybackManager;
 use crate::shutdown::Shutdown;
+use crate::subtitles::convert::SubtitleCache;
 use crate::subtitles::online::OnlineState;
-use crate::subtitles::webvtt::SubtitleCache;
 use crate::update::Updater;
 
 #[derive(Clone)]
@@ -26,11 +28,13 @@ pub struct AppInner {
     pub http: reqwest::Client,
     pub ffmpeg: Option<FfmpegInfo>,
     pub tasks: LibraryTasks,
+    pub watch: LibraryWatch,
     pub playback: Arc<PlaybackManager>,
     pub subtitles: Arc<SubtitleCache>,
     pub speech: Arc<SpeechCache>,
     pub online: OnlineState,
     pub updater: Arc<Updater>,
+    pub cast: Arc<CastManager>,
     pub shutdown: Shutdown,
 }
 
@@ -64,11 +68,13 @@ impl AppState {
             http,
             ffmpeg,
             tasks: LibraryTasks::default(),
+            watch: LibraryWatch::default(),
             playback,
             subtitles,
             speech,
             online: OnlineState::default(),
             updater,
+            cast: Arc::new(CastManager::default()),
             shutdown: Shutdown::default(),
         })))
     }

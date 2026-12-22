@@ -6,6 +6,42 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- ASS/SSA subtitles keep their styling. The player draws them itself, laid
+  out the way libass (mpv, VLC) does: fonts, sizes, colours, outlines,
+  shadows and boxes, alignment, margins and positions, rotation, fades,
+  moves, karaoke, and lines that would overlap moved apart. Fonts come from
+  the device (fonts embedded in the file aren't loaded yet), and vector
+  drawings aren't drawn. Other players can still fetch any text track as
+  WebVTT.
+- VobSub subtitle files (`.idx` with its `.sub`): every language in the
+  index is its own track, burned into the video while transcoding, like
+  DVD subtitles inside a file.
+- Library folders are watched for changes: new, changed, renamed and
+  deleted videos show up a few seconds after they've finished copying, and
+  only the changed folders are scanned. Folders on network shares (NFS,
+  SMB, rclone and similar mounts) and folders shared into Docker Desktop or
+  WSL don't report changes made by other computers, so Watchip checks those
+  for changes every minute instead, by comparing folder modification times.
+  Settings shows how each library folder is watched. New `[scanner]`
+  settings: `watch`, `poll_seconds`, `poll_all` and `settle_seconds`.
+- Casting. The player's cast button plays the video on a Chromecast or
+  Google TV. Watchip finds them on its network and controls them itself,
+  so casting works from any browser over plain http, from phones and from
+  the TV app; the player becomes a remote meanwhile, and watch progress is
+  saved as the TV plays. Chromecasts Watchip can't find (in Docker without
+  host networking, or on another subnet) can be added by address under
+  Settings → Casting. In Safari, the same button offers AirPlay to an Apple
+  TV.
+
+### Changed
+
+- The full rescan of every library now runs every 12 hours instead of every
+  hour (`interval_minutes`), as a safety net for what watching can't see.
+  Libraries are still scanned when Watchip starts, also with
+  `interval_minutes = 0` while watching is on.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

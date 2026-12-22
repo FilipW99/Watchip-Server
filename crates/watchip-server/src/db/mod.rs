@@ -83,6 +83,8 @@ pub mod settings {
     pub const UPDATE_PRERELEASES: &str = "update_prereleases";
     /// JSON `update::LastUpdate`.
     pub const UPDATE_LAST: &str = "update_last";
+    /// JSON list of `cast::ManualDevice`: Chromecasts added by address.
+    pub const CAST_DEVICES: &str = "cast_devices";
 
     pub async fn get(pool: &SqlitePool, key: &str) -> sqlx::Result<Option<String>> {
         sqlx::query_scalar("SELECT value FROM settings WHERE key = ?")

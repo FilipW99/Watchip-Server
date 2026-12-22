@@ -1,11 +1,12 @@
 //! The JSON API under `/api`.
 
 mod auth;
+mod cast;
 mod fs;
 mod images;
 mod items;
 mod libraries;
-mod playback;
+pub(crate) mod playback;
 mod settings;
 mod subtitle_timing;
 mod subtitles;
@@ -83,6 +84,11 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/play/{session}/hls/{segment}", get(playback::segment))
         .route("/play/{session}/subtitles/{track}", get(playback::subtitle))
+        .route("/cast/devices", get(cast::devices))
+        .route("/cast/devices/{id}", get(cast::status))
+        .route("/cast/devices/{id}/play", post(cast::play))
+        .route("/cast/devices/{id}/control", post(cast::control))
+        .route("/cast/devices/{id}/subtitle", put(cast::set_subtitle))
         .route("/images/{size}/{file}", get(images::get))
         .fallback(|| async { ApiError::NotFound })
         .with_state(state);

@@ -98,6 +98,14 @@ pub enum BurnIn {
     Stream(i64),
     /// A PGS subtitle file (`.sup`).
     File(PathBuf),
+    /// A VobSub subtitle: its `.idx` index file, the `.sub` file with the
+    /// pictures (when it isn't simply the index's name with `.sub`), and
+    /// which of the index's languages (ffmpeg's stream number).
+    VobSub {
+        index: PathBuf,
+        pictures: Option<PathBuf>,
+        stream: usize,
+    },
 }
 
 /// Where the part of a subtitle file needed for the current transcode is
@@ -413,12 +421,37 @@ impl TranscodePlan {
                 args.push(ffmpeg_file_arg(&out_dir.join(SUBTITLE_FILE)));
                 Some("1:s:0".to_string())
             }
+            Some(BurnIn::VobSub {
+                index,
+                pictures,
+                stream,
+            }) => {
+                // The index lists every picture's time, so ffmpeg seeks in
+                // it exactly, to the picture showing at the start position.
+                // That picture starts before the position, so it is kept
+                // rather than cut off as -ss normally would (-noaccurate_seek);
+                // -seek_timestamp keeps the times as they are in the file.
+                args.extend(["-f", "vobsub"].map(OsString::from));
+                if let Some(pictures) = pictures {
+                    args.push("-sub_name".into());
+                    args.push(ffmpeg_file_arg(pictures));
+                }
+                if start_secs > 0 {
+                    args.extend(
+                        ["-noaccurate_seek", "-seek_timestamp", "1", "-ss"].map(OsString::from),
+                    );
+                    args.push(start_secs.to_string().into());
+                }
+                args.push("-i".into());
+                args.push(ffmpeg_file_arg(index));
+                Some(format!("1:s:{stream}"))
+            }
             None => None,
         };
         let silence_input = match audio {
             JobAudio::Silence { .. } => {
                 let index = match &self.burn_in {
-                    Some(BurnIn::File(_)) => 2,
+                    Some(BurnIn::File(_) | BurnIn::VobSub { .. }) => 2,
                     _ => 1,
                 };
                 args.extend(["-f", "lavfi", "-i"].map(OsString::from));
@@ -1465,6 +1498,47 @@ mod tests {
             "-i file:/m/movie.mkv -seek_timestamp 1 -i file:{}",
             subtitles.display()
         )));
+    }
+
+    #[test]
+    fn burns_in_vobsub_files() {
+        let plan = TranscodePlan {
+            burn_in: Some(BurnIn::VobSub {
+                index: "/m/movie.idx".into(),
+                pictures: None,
+                stream: 1,
+            }),
+            ..plan()
+        };
+        let joined = args_in(&plan, "/t", 10).0.join(" ");
+        assert!(
+            joined.contains(
+                "-ss 60 -i file:/m/movie.mkv -f vobsub -noaccurate_seek -seek_timestamp 1 \
+                 -ss 60 -i file:/m/movie.idx -filter_complex"
+            ),
+            "{joined}"
+        );
+        assert!(joined.contains("[1:s:1]scale=w=1920:h=-1[sub]"), "{joined}");
+        let joined = args_in(&plan, "/t", 0).0.join(" ");
+        assert!(
+            joined.contains("-i file:/m/movie.mkv -f vobsub -i file:/m/movie.idx"),
+            "{joined}"
+        );
+
+        let renamed = TranscodePlan {
+            burn_in: Some(BurnIn::VobSub {
+                index: "/m/movie.idx".into(),
+                pictures: Some("/m/movie.SUB".into()),
+                stream: 0,
+            }),
+            ..plan
+        };
+        let joined = late_args(&renamed, 65.0, 2).0.join(" ");
+        assert!(
+            joined.contains("-f vobsub -sub_name file:/m/movie.SUB -noaccurate_seek"),
+            "{joined}"
+        );
+        assert!(joined.contains("-map [video] -map 2:a:0 -sn"), "{joined}");
     }
 
     #[test]

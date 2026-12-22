@@ -18,7 +18,7 @@ use crate::media::speech::AudioTrack;
 use crate::playback::PlaySession;
 use crate::state::AppState;
 use crate::subtitles::sync::{self, Outcome, Timing};
-use crate::subtitles::webvtt::ConvertJob;
+use crate::subtitles::convert::{ConvertJob, TextFormat};
 use crate::subtitles::{SubtitleFormat, SubtitleTrack, TrackSource};
 
 /// Largest offset that can be set by hand, in seconds.
@@ -53,7 +53,7 @@ impl From<&TrackTiming> for TimingView {
 /// time of its file, or of the video for an embedded track.
 async fn track_version(track: &SubtitleTrack, video: &Path) -> Option<String> {
     let path = match &track.source {
-        TrackSource::External(path) => path.as_path(),
+        TrackSource::External { path, .. } => path.as_path(),
         TrackSource::Embedded(_) => video,
     };
     let metadata = tokio::fs::metadata(path).await.ok()?;
@@ -205,14 +205,16 @@ pub async fn sync(
         .iter()
         .filter(|t| t.format == SubtitleFormat::Text)
         .filter_map(|t| match t.source {
-            TrackSource::Embedded(index) => Some(index),
-            TrackSource::External(_) => None,
+            TrackSource::Embedded(index) => Some((index, TextFormat::for_codec(&t.codec))),
+            TrackSource::External { .. } => None,
         })
         .collect();
+    // The cue times are read from WebVTT, also for ASS tracks.
     let job = ConvertJob {
         ffmpeg: ffmpeg.ffmpeg.clone(),
         video: session.file_path.clone(),
         track: track.clone(),
+        format: TextFormat::WebVtt,
         siblings,
     };
 
@@ -221,7 +223,7 @@ pub async fn sync(
     let task_state = state.clone();
     let video = session.file_path.clone();
     let alignment = tokio::spawn(async move {
-        let vtt = task_state.subtitles.webvtt(job).await?;
+        let vtt = task_state.subtitles.text(job).await?;
         let text = tokio::fs::read_to_string(&vtt).await?;
         let cues = sync::dialogue_cues(&text);
         let speech = task_state

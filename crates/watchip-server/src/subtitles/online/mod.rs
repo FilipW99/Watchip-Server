@@ -24,7 +24,7 @@ use crate::db::settings;
 use crate::db::subtitles::{self as store, NewDownload};
 use crate::media::language;
 use crate::state::AppState;
-use crate::subtitles::webvtt::decode_text;
+use crate::subtitles::convert::decode_text;
 use crate::util::now;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

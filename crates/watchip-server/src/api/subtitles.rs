@@ -183,7 +183,7 @@ pub async fn download(
         .map_err(|err| anyhow::anyhow!("finding subtitles: {err}"))?;
     let track_id = tracks
         .iter()
-        .find(|t| t.source == TrackSource::External(saved.clone()))
+        .find(|t| matches!(&t.source, TrackSource::External { path, .. } if *path == saved))
         .map(|t| t.id.clone());
     session.set_subtitles(tracks);
     let mut subtitles = subtitle_views(&session);

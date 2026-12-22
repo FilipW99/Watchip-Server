@@ -12,9 +12,12 @@ still missing (see [Roadmap](#roadmap)).
 
 ## What works today
 
-- **Libraries** of movies or shows, scanned from one or more folders, with
-  periodic rescans. New, changed and deleted files are picked up; a folder that
-  goes missing (an unplugged drive) doesn't wipe the library.
+- **Libraries** of movies or shows, scanned from one or more folders. The
+  folders are watched, so new, changed and deleted files show up seconds
+  after they've finished copying, and only what changed is scanned; folders
+  on network shares are checked every minute instead (see
+  [How new files are found](#how-new-files-are-found)). A folder that goes
+  missing (an unplugged drive) doesn't wipe the library.
 - **Media info** for every file via `ffprobe`: container, codecs, resolution,
   HDR, audio and subtitle tracks.
 - **Metadata and artwork from TMDB**: titles, overviews, genres, ratings,
@@ -38,13 +41,16 @@ still missing (see [Roadmap](#roadmap)).
   and HDR to SDR conversion run on the NVIDIA card as well, so 4K HDR plays
   even on a slow server processor.
 - **Subtitles**, embedded or in files next to the video. Text subtitles (SRT,
-  ASS/SSA, WebVTT, MP4 timed text) are converted to WebVTT and drawn by the
-  client, so they never force a transcode; files in older encodings such as
-  Windows-1252 are converted to UTF-8. Image subtitles (Blu-ray PGS, DVD and
-  DVB) are burned into the video while transcoding. Watchip remembers the
-  subtitle language each user last picked and turns it on by itself, except
-  when the audio is already in that language; forced subtitles are always
-  shown.
+  ASS/SSA, WebVTT, MP4 timed text) are drawn by the client, so they never
+  force a transcode; files in older encodings such as Windows-1252 are
+  converted to UTF-8. ASS/SSA keep their styling: colours, outlines,
+  shadows and boxes, positions, rotation, fades, moves and karaoke. Their
+  fonts are used when the device has them (fonts embedded in the file
+  aren't), and vector drawings are left out. Image subtitles (Blu-ray PGS,
+  DVD and DVB, and VobSub `.idx`/`.sub` files) are burned into the video
+  while transcoding. Watchip remembers the subtitle language each user last
+  picked and turns it on by itself, except when the audio is already in
+  that language; forced subtitles are always shown.
 - **Subtitles from the internet**: search OpenSubtitles.com and SubDL from
   the player (results made for your exact file come first), or have Watchip
   download missing subtitles in your languages by itself after every scan.
@@ -58,6 +64,10 @@ still missing (see [Roadmap](#roadmap)).
   whether you're still watching instead of playing on. Each user can turn
   autoplay off under **Settings → Playback**; the next episode is then
   offered but only starts when chosen.
+- **Casting**: the player's cast button plays the video on a Chromecast or
+  Google TV, which Watchip finds on its network and controls itself, so it
+  works from any browser and the TV app. In Safari it also offers AirPlay
+  to an Apple TV. See [Casting](#casting).
 - **Accounts**: an admin created on first run, plus additional users. Watch
   progress, watched state, resume and *next episode* are per user.
 - **Updates**: Watchip tells admins when a new release is out. Release
@@ -83,6 +93,10 @@ runs on x86_64 and arm64 (Raspberry Pi 4/5, most NAS boxes). See
 for folders under `/media` in Settings. The ffmpeg in the image is under the
 GPL v3; [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says where to get
 its source.
+
+Docker's default network hides Chromecasts from the container. To cast to
+them, run it with `--network host` instead of `-p 8460:8460`, or add them by
+address under Settings (see [Casting](#casting)).
 
 With an NVIDIA graphics card, install the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/),
@@ -134,6 +148,37 @@ SubDL key there, or set `WATCHIP_SUBDL_API_KEY`.
 
 To reach Watchip from a TV or phone, use your computer's address on the
 local network, e.g. `http://192.168.1.20:8460`.
+
+### How new files are found
+
+Watchip watches library folders for changes, so a new episode shows up a
+few seconds after it has finished copying, and only the folders that
+changed are scanned. Every library is also scanned in full when Watchip
+starts, for whatever changed while it was off, and every 12 hours, to catch
+anything watching missed.
+
+Network shares are the exception. Linux, macOS and Windows only report
+changes made through the computer itself, so a file copied to a NAS from
+another computer raises no event on the Watchip server. Watchip recognises
+folders on NFS and SMB shares and on mounts such as rclone and sshfs, as
+well as folders shared into Docker Desktop or WSL, and checks those for
+changes every minute instead. It compares each folder's modification time,
+one small request per folder, and only lists the folders that changed.
+**Settings → Libraries** shows how each folder is watched. A video
+overwritten in place under the same name on a share doesn't change its
+folder's time; the 12-hourly scan picks it up. To check every folder this
+way, for example a mergerfs pool whose disks get files written to directly,
+set `poll_all = true`.
+
+On Linux, every watched folder takes one inotify watch, and the number of
+watches is limited per user. The limit is shared with other programs
+watching the same media, such as Plex or Jellyfin, also across Docker
+containers. If it runs out, Watchip checks that library folder every minute
+instead and says so in Settings. To raise the limit, run
+`sudo sysctl fs.inotify.max_user_watches=524288` on the host (and add
+`fs.inotify.max_user_watches=524288` to `/etc/sysctl.conf` to keep it).
+
+The settings for all this are under `[scanner]` in `watchip.toml`.
 
 ### Updating
 
@@ -215,7 +260,9 @@ Shows/
 Subtitle files are found when they're named after the video, optionally
 with a language and `forced`, `sdh` or `default`:
 `Blade Runner (1982).en.srt`, `Blade Runner (1982).sv.forced.srt`,
-`Blade Runner (1982).English.SDH.ass`. They can also be in a `Subs` folder
+`Blade Runner (1982).English.SDH.ass`. For VobSub, name the `.idx` file
+this way and keep its `.sub` file next to it; each language in it becomes
+a track. They can also be in a `Subs` folder
 next to the video, and a folder holding a single video takes any subtitle
 file in it (`English.srt`, `Subs/2_English.srt`).
 
@@ -224,6 +271,37 @@ Scene-style names (`The.Matrix.1999.1080p.BluRay.x264.mkv`,
 `Featurettes`, `Trailers` and files ending in `-trailer` or `-sample` are
 skipped. To force a match, put the TMDB id in the folder name:
 `Dune (2021) {tmdb-438631}`.
+
+### Casting
+
+The cast button in the player appears when there is somewhere to cast to:
+
+- **Chromecasts and Google TVs.** Watchip finds them on its network (mDNS)
+  and controls them itself with Google's Cast protocol, through the
+  Default Media Receiver every Chromecast has. The browser only talks to
+  Watchip, so casting works from any browser over plain http, from phones
+  and from the TV app, and the video keeps playing when the page is
+  closed. While casting, the player is a remote for the TV, and watch
+  progress is saved as the TV plays. Chromecasts show text subtitles
+  themselves; image subtitles (PGS, VobSub) are burned into the video.
+  Files a Chromecast can't play (HEVC, DTS sound, 4K on older models) are
+  converted like for any other client.
+- **Apple TV, from Safari** on a Mac, iPhone or iPad, with AirPlay. Safari
+  hands the stream's address to the Apple TV, so Watchip switches to H.264
+  first if needed. Subtitles drawn by the web client don't reach the Apple
+  TV yet.
+
+Either way the TV loads the video from Watchip itself, so it needs an
+address it can reach. Chromecasts get the address you opened Watchip at,
+or Watchip's own network address when that is `localhost`; set
+`server_url` under `[cast]` in `watchip.toml` to choose another. AirPlay
+doesn't work from a page opened at `localhost`.
+
+Watchip only finds Chromecasts on its own network. In Docker that takes
+host networking (`--network host`, or `network_mode: host` in Compose).
+Otherwise, or for a Chromecast on another subnet, add it by its IP address
+under **Settings → Casting**. `enabled = false` under `[cast]` turns
+Chromecast support off.
 
 ## Development
 
@@ -251,12 +329,12 @@ crates/watchip-server/      The server (binary: watchip)
   migrations/               SQLite schema, embedded in the binary
   src/api/                  HTTP handlers (/api/...)
   src/db/                   Database queries
-  src/library/              Folder scanning and file-name parsing
+  src/library/              Folder scanning and watching, file-name parsing
   src/media/                Finding ffmpeg, ffprobe; NVIDIA (CUDA) support
   src/metadata/             TMDB client and image cache
   src/playback/             Direct play vs. transcode decision, HLS transcoder
   src/subtitles/            Finding subtitle tracks, WebVTT conversion, PGS,
-                            online search and automatic downloads
+                            VobSub, online search and automatic downloads
   src/update/               Update checks, signature checks, self-install
   tests/                    End-to-end API, transcoding and subtitle tests
 web/                        Web client (Preact + TypeScript + Vite)
@@ -305,12 +383,31 @@ web/                        Web client (Preact + TypeScript + Vite)
    show. Text tracks come from `/api/play/{session}/subtitles/{id}.vtt`,
    converted by ffmpeg the first time and cached under
    `<data dir>/cache/subtitles` (an embedded track means reading the whole
-   video file once, so all its text tracks are converted together). The
-   client draws the cues itself, so they look the same everywhere. Choosing
-   an image track starts a transcode with the subtitles laid over the video.
+   video file once, so all its text tracks are converted together). ASS and
+   SSA tracks come unchanged from `{id}.ass` instead (fonts embedded in the
+   file are left out), and `web/src/components/AssSubtitles.tsx` lays them
+   out the way libass does, as HTML over the video. The client draws the
+   cues itself, so they look the same everywhere. Choosing an image track
+   starts a transcode with the subtitles laid over the video.
 
 Stream URLs contain a random session id rather than the user's token, so
 `<video>` elements and native HLS players (Safari, TVs) can load them.
+
+### How casting works
+
+`crates/watchip-server/src/cast/` speaks the Cast v2 protocol: TLS to port
+8009 (Chromecasts use self-signed certificates), length-prefixed protobuf
+messages carrying JSON, and a heartbeat every 5 seconds. Casting starts an
+ordinary playback session for what every Chromecast plays (MP4 or WebM
+with H.264 or VP8 up to 1080p, AAC, MP3, Opus, Vorbis or FLAC sound; HLS
+in MPEG-TS with H.264 and AAC), then launches the Default Media Receiver
+(app `CC1AD845`) and loads the stream URL into it, with text subtitles as
+WebVTT side tracks. A task per cast follows the device's media status: it
+saves watch progress every 10 seconds, marks the video watched at the end,
+notices when the cast is stopped or replaced on the TV, and loads an
+encoded stream if the device fails on the original file. The web client
+polls `GET /api/cast/devices/{id}` once a second while casting. AirPlay
+needs nothing from the server: Safari's `<video>` element does it.
 
 ### The LG webOS app (planned)
 
@@ -359,9 +456,11 @@ including as a hosted service, you must offer them its source code.
 
 ## Roadmap
 
-- More subtitle formats: VobSub files (`.idx`/`.sub`), and ASS styling and
-  positioning (only the text is shown today)
 - Copying HEVC video into the stream as well (needs fragmented MP4 HLS
   segments), and copying video from MPEG-TS and AVI files
-- LG webOS packaging
-- Filesystem watching instead of periodic scans
+- Apps for TVs and phones, in this order:
+  - LG webOS, then Samsung TVs (Tizen), both packaging the web client
+  - Android, one app for phones and Google TV / Android TV (most Fire TV
+    devices can use it too)
+  - Apple, one Swift app for iPhone, iPad and Apple TV
+  - Roku, if people ask for it

@@ -9,11 +9,17 @@
 //                    button at the top left leaves straight away)
 //   Media keys       play, pause, stop, rewind, fast-forward
 //   Subtitle key, C  choose subtitles
+//
+// Casting: the cast button plays the video on a Chromecast (through the
+// server) or, in Safari, with AirPlay. While a Chromecast plays it, the
+// player shows that and its controls drive the Chromecast.
 
 import type Hls from 'hls.js';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 
 import {
+  type CastDevices,
+  type CastStatus,
   type ItemDetail,
   type PlayOptions,
   type PlayResponse,
@@ -25,7 +31,22 @@ import {
   serverPath,
   stopPlaybackBeacon,
 } from '../api';
+import { type AssScript, looksLikeAss, parseAss } from '../ass';
 import { detectCapabilities, usesNativeHls } from '../capabilities';
+import { AssSubtitles } from '../components/AssSubtitles';
+import {
+  AIRPLAY_CAPABILITIES,
+  type CastTarget,
+  airPlayCompatible,
+  airPlaySupported,
+  castEnded,
+  castTarget,
+  isAirPlaying,
+  serverOrigin,
+  setCastTarget,
+  showAirPlayPicker,
+} from '../cast';
+import { CastDialog, CastScreen } from '../components/Cast';
 import { OnlineSubtitlesDialog } from '../components/OnlineSubtitles';
 import { useUpNext } from '../components/UpNext';
 import { Button, Dialog, Icon, Spinner } from '../components/ui';
@@ -49,6 +70,7 @@ const SEEK_STEP = 10;
 const PROGRESS_EVERY_MS = 10000;
 const SUBTITLE_RETRIES = 3;
 const NOTICE_MS = 5000;
+const CAST_POLL_MS = 1000;
 /** Subtitle timing steps in seconds, and how long after the last press the
     timing is saved. */
 const TIMING_STEP = 0.1;
@@ -58,6 +80,10 @@ const TIMING_SAVE_MS = 800;
 interface Source {
   play: PlayResponse;
   start: number;
+  /** Load it paused (after casting ends, say). */
+  paused?: boolean;
+  /** Playing on a Chromecast instead of here. */
+  remote?: CastTarget;
 }
 
 export function PlayerPage({ id, start }: { id: number; start: number | null }) {
@@ -74,14 +100,16 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const [pendingSeek, setPendingSeek] = useState<number | null>(null);
   const [audioDialog, setAudioDialog] = useState(false);
   const [subtitleDialog, setSubtitleDialog] = useState(false);
-  const [timingDialog, setTimingDialog] = useState(false);
   const [onlineDialog, setOnlineDialog] = useState(false);
+  const [timingDialog, setTimingDialog] = useState(false);
   // The file's subtitle tracks; grows when subtitles are downloaded.
   const [tracks, setTracks] = useState<SubtitleTrack[]>([]);
   // The subtitle track shown; text tracks are drawn here, image tracks are
   // burned into the video by the server.
   const [subtitleId, setSubtitleId] = useState<string | null>(null);
   const [cueIndex, setCueIndex] = useState<CueIndex | null>(null);
+  // An ASS/SSA track, drawn with its own styling and positions instead.
+  const [assScript, setAssScript] = useState<AssScript | null>(null);
   const [activeCues, setActiveCues] = useState<Cue[]>([]);
   const [subtitleNotice, setSubtitleNotice] = useState<string | null>(null);
   const subtitleRef = useRef<string | null>(null);
@@ -106,33 +134,116 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   // from a broadcast, say); positions, progress and subtitles count from
   // the file's start, as on the server.
   const timelineStart = useRef(0);
-
   // The position in the video, from its start.
   const position = (video: HTMLVideoElement) => Math.max(0, video.currentTime - timelineStart.current);
   const seekVideo = (video: HTMLVideoElement, to: number) => {
     video.currentTime = to + timelineStart.current;
   };
+  // Casting.
+  const [castDialog, setCastDialog] = useState(false);
+  const [castDevices, setCastDevices] = useState<CastDevices | null>(null);
+  const [castStatus, setCastStatus] = useState<CastStatus | null>(null);
+  const [airPlayAvailable, setAirPlayAvailable] = useState(false);
+  const [airPlaying, setAirPlaying] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const airPlayingRef = useRef(false);
+  // The Chromecast's position, as last reported.
+  const remoteTime = useRef(0);
+  // The session whose end was handled, so it's handled once.
+  const castEndHandled = useRef<string | null>(null);
+  // Casts being started. Meanwhile the device's status still describes
+  // what it played before, which ends when the new one starts.
+  const castStarting = useRef(0);
+  const remote = source && source.remote ? source.remote : null;
+  // Whether the Chromecast plays, for timers; null when not casting.
+  const castPlaying = useRef<boolean | null>(null);
 
   // ----- starting playback -----
 
-  const startSession = async (startAt: number, options: PlayOptions = {}) => {
+  const startSession = async (startAt: number, options: PlayOptions = {}, paused = false) => {
     setError(null);
     setBuffering(true);
     try {
       const play = await api.play(id, {
-        capabilities: detectCapabilities(),
+        // While AirPlaying, the Apple TV fetches the stream itself.
+        capabilities: airPlayingRef.current ? AIRPLAY_CAPABILITIES : detectCapabilities(),
         ...options,
         force_transcode: triedTranscode.current || options.force_transcode,
       });
-      setSource({ play, start: startAt });
+      setSource({ play, start: startAt, paused });
     } catch (err) {
       setError((err as Error).message);
     }
   };
 
+  // Plays the item on a Chromecast; the local video stops once it does.
+  const castTo = async (target: CastTarget, startAt: number, options: PlayOptions = {}) => {
+    setError(null);
+    setBuffering(true);
+    showNotice(`Connecting to ${target.name}…`, 30000);
+    castStarting.current += 1;
+    try {
+      const status = await api.castPlay(target.id, {
+        item_id: id,
+        start_secs: startAt,
+        origin: serverOrigin(),
+        ...options,
+      });
+      castStarting.current -= 1;
+      setNotice(null);
+      setCastTarget(target);
+      castEndHandled.current = null;
+      remoteTime.current = status.position_secs;
+      setCastStatus(status);
+      setTime(status.position_secs);
+      setSource({ play: status.play, start: startAt, remote: target });
+    } catch (err) {
+      castStarting.current -= 1;
+      setBuffering(false);
+      showNotice(`Couldn't play on ${target.name}: ${(err as Error).message}`);
+      throw err;
+    }
+  };
+
+  const noticeTimer = useRef<number | undefined>(undefined);
+  function showNotice(text: string, ms = NOTICE_MS * 2) {
+    window.clearTimeout(noticeTimer.current);
+    setNotice(text);
+    noticeTimer.current = window.setTimeout(() => setNotice(null), ms);
+  }
+  useEffect(() => () => window.clearTimeout(noticeTimer.current), []);
+
   useEffect(() => {
     api.item(id).then(setItem).catch(() => undefined);
-    startSession(start ?? 0);
+    api.castDevices().then(setCastDevices).catch(() => undefined);
+    const target = castTarget();
+    if (!target) {
+      startSession(start ?? 0);
+      return;
+    }
+    // While casting, what's played goes to the same device (unless it's
+    // playing there already), until it's stopped there.
+    api
+      .castStatus(target.id)
+      .then((status) => {
+        if (status && status.item_id === id && !castEnded(status.state)) {
+          remoteTime.current = status.position_secs;
+          setCastStatus(status);
+          setTime(status.position_secs);
+          setSource({ play: status.play, start: status.position_secs, remote: target });
+          return;
+        }
+        if (status && (status.state === 'stopped' || status.state === 'interrupted')) {
+          setCastTarget(null);
+          startSession(start ?? 0);
+          return;
+        }
+        return castTo(target, start ?? 0);
+      })
+      .catch(() => {
+        setCastTarget(null);
+        startSession(start ?? 0);
+      });
   }, [id]);
 
   // The server copied the video or audio into the stream and the browser
@@ -151,7 +262,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   // Attach the source to the <video> element.
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !source) return;
+    if (!video || !source || source.remote) return;
     const url = serverPath(source.play.url);
     let cancelled = false;
     let hls: Hls | null = null;
@@ -159,6 +270,12 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     timelineStart.current = 0;
 
     const begin = () => {
+      if (source.paused) {
+        setBuffering(false);
+        setPaused(true);
+        showOverlay(false);
+        return;
+      }
       video.play().catch(() => {
         // Autoplay was blocked; wait for the user to press play.
         setPaused(true);
@@ -250,17 +367,27 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     timingRef.current = (subtitleId && timings[subtitleId]) || null;
   }, [timings, subtitleId]);
 
-  // The time in the subtitles that is showing now.
-  const subtitleTime = (video: HTMLVideoElement) => {
-    const timing = timingRef.current;
+  // The file's stored picture size: ASS text keeps its shape in it (wider
+  // on anamorphic video), and some scripts size outlines by it.
+  const pictureSize = useMemo(() => {
+    const file = source && source.play.file;
+    return file && file.width && file.height ? { width: file.width, height: file.height } : null;
+  }, [source]);
+
+  // Where subtitles are in their own timeline: the position in the video,
+  // moved by the track's timing when it has one.
+  const subtitleTime = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return 0;
     const at = position(video);
+    const timing = timingRef.current;
     return timing ? (at - timing.offset) / timing.speed : at;
-  };
+  }, []);
 
   // A subtitle file shown for the first time is synced to the speech by
   // the server, which leaves it alone when it already matches.
   useEffect(() => {
-    if (!source || !subtitleId || autoSynced.current.has(subtitleId)) return;
+    if (!source || source.remote || !subtitleId || autoSynced.current.has(subtitleId)) return;
     const track = tracks.find((t) => t.id === subtitleId);
     if (!track || track.format !== 'text' || !track.external || timings[track.id]) return;
     autoSynced.current.add(track.id);
@@ -287,6 +414,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   // Load the cues of the chosen text track.
   useEffect(() => {
     setCueIndex(null);
+    setAssScript(null);
     setSubtitleNotice(null);
     const track = subtitleId ? tracks.find((t) => t.id === subtitleId) : undefined;
     if (!track || track.format !== 'text' || !track.url) return;
@@ -308,7 +436,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           if (cancelled) return;
           window.clearTimeout(noticeTimer);
           setSubtitleNotice(null);
-          setCueIndex(new CueIndex(parseVtt(text)));
+          const script = looksLikeAss(text) ? parseAss(text) : null;
+          if (script) setAssScript(script);
+          else setCueIndex(new CueIndex(parseVtt(text)));
         })
         .catch(() => {
           if (cancelled) return;
@@ -338,7 +468,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     let frame = 0;
     let shown: Cue[] = [];
     const tick = () => {
-      const now = cueIndex.at(subtitleTime(video));
+      const now = cueIndex.at(subtitleTime());
       if (now.length !== shown.length || now.some((cue, i) => cue !== shown[i])) {
         shown = now;
         setActiveCues(now);
@@ -347,11 +477,12 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     };
     tick();
     return () => window.cancelAnimationFrame(frame);
-  }, [cueIndex]);
+  }, [cueIndex, subtitleTime]);
 
-  // Stop the server-side session when switching sources or leaving.
+  // Stop the server-side session when switching sources or leaving. A
+  // cast keeps playing: the server ends its session.
   useEffect(() => {
-    if (!source) return;
+    if (!source || source.remote) return;
     const sessionId = source.play.session_id;
     return () => stopPlaybackBeacon(sessionId);
   }, [source]);
@@ -360,7 +491,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
   const report = (force = false) => {
     const video = videoRef.current;
-    if (!video || !source) return;
+    // The server saves a cast's progress itself.
+    if (!video || !source || source.remote) return;
     const at = position(video);
     if (!force && Math.abs(at - lastReported.current) < 1) return;
     lastReported.current = at;
@@ -385,7 +517,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    // While casting, the Chromecast's status drives these.
+    if (!video || (source && source.remote)) return;
     const onTime = () => setTime(position(video));
     const onDuration = () => {
       if (isFinite(video.duration)) setDuration(video.duration - timelineStart.current);
@@ -442,15 +575,160 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     };
   }, [source]);
 
+  // ----- casting -----
+
+  // Follow the Chromecast: position, state, and how it ends.
+  const onCastStatus = (target: CastTarget, status: CastStatus | null) => {
+    if (!source || !source.remote) return;
+    if (!status || status.item_id !== id) {
+      endCast(`Something else is playing on ${target.name}`);
+      return;
+    }
+    setCastStatus(status);
+    if (status.play.session_id !== source.play.session_id) {
+      // The server loaded it again (other subtitles, or an encoded stream).
+      setSource({ ...source, play: status.play });
+    }
+    if (pendingSeekRef.current === null) {
+      remoteTime.current = status.position_secs;
+      setTime(status.position_secs);
+    }
+    if (status.duration_secs) setDuration(status.duration_secs);
+    setPaused(status.state === 'paused');
+    setBuffering(status.state === 'loading' || status.state === 'buffering');
+    if (!castEnded(status.state) || castEndHandled.current === status.play.session_id) return;
+    castEndHandled.current = status.play.session_id;
+    if (status.state === 'finished') {
+      if (!upNext.ended()) {
+        setCastTarget(null);
+        goBack();
+      }
+    } else {
+      endCast(status.message || `Playback on ${target.name} stopped`, status.position_secs);
+    }
+  };
+  const castHandler = useRef(onCastStatus);
+  castHandler.current = onCastStatus;
+
+  useEffect(() => {
+    if (!source || !source.remote) {
+      setCastStatus(null);
+      return;
+    }
+    const target = source.remote;
+    let cancelled = false;
+    const poll = () =>
+      api
+        .castStatus(target.id)
+        .then((status) => {
+          if (!cancelled && !castStarting.current) castHandler.current(target, status);
+        })
+        .catch(() => undefined);
+    const timer = window.setInterval(poll, CAST_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [source]);
+
+  // The cast ended elsewhere: carry on here, paused.
+  function endCast(message: string, position = remoteTime.current) {
+    setCastTarget(null);
+    showNotice(message);
+    startSession(position, playOptions(), true);
+  }
+
+  // The current audio and subtitle choice, for a new session.
+  function playOptions(): PlayOptions {
+    return {
+      file_id: source ? source.play.file.id : undefined,
+      audio_stream: source && source.play.selected_audio !== null ? source.play.selected_audio : undefined,
+      subtitle: subtitleRef.current || 'none',
+    };
+  }
+
+  const openCast = () => {
+    api.castDevices().then(setCastDevices).catch(() => undefined);
+    const chromecasts = castDevices && castDevices.enabled ? castDevices.devices.length : 0;
+    const video = videoRef.current;
+    if (!chromecasts && !remote && airPlayAvailable && video) {
+      showAirPlayPicker(video);
+      return;
+    }
+    showOverlay(false);
+    setCastDialog(true);
+  };
+
+  const castToDevice = (deviceId: string, name: string) => {
+    setCastDialog(false);
+    if (remote && remote.id === deviceId) return;
+    const video = videoRef.current;
+    const at = remote ? remoteTime.current : video ? position(video) : 0;
+    castTo({ id: deviceId, name }, at, playOptions()).catch(() => undefined);
+  };
+
+  const playHere = () => {
+    setCastDialog(false);
+    if (!remote) return;
+    const target = remote;
+    setCastTarget(null);
+    api
+      .castControl(target.id, 'stop')
+      .then((status) => startSession(status.position_secs, playOptions()))
+      .catch(() => startSession(remoteTime.current, playOptions()));
+  };
+
+  const airPlay = () => {
+    setCastDialog(false);
+    const video = videoRef.current;
+    if (video) showAirPlayPicker(video);
+  };
+
+  // AirPlay hands the stream's address to the Apple TV, which plays fewer
+  // formats than Safari on a Mac: switch to one it plays when needed.
+  const latestSource = useRef(source);
+  latestSource.current = source;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !airPlaySupported()) return;
+    const onAvailability = (event: Event) => {
+      setAirPlayAvailable((event as Event & { availability?: string }).availability === 'available');
+    };
+    const onWireless = () => {
+      const wireless = isAirPlaying(video);
+      airPlayingRef.current = wireless;
+      setAirPlaying(wireless);
+      const current = latestSource.current;
+      if (wireless && current && !current.remote && !airPlayCompatible(current.play)) {
+        startSession(position(video) || current.start, {
+          audio_stream: current.play.selected_audio === null ? undefined : current.play.selected_audio,
+          subtitle: subtitleRef.current || 'none',
+        });
+      }
+    };
+    video.addEventListener('webkitplaybacktargetavailabilitychanged', onAvailability);
+    video.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', onWireless);
+    return () => {
+      video.removeEventListener('webkitplaybacktargetavailabilitychanged', onAvailability);
+      video.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', onWireless);
+    };
+  }, []);
+
   // ----- controls -----
 
   const totalDuration = duration || source?.play.duration_secs || 0;
 
+  // Playing here, or on the Chromecast.
+  castPlaying.current = remote ? !paused : null;
+  const isPlaying = () => {
+    const video = videoRef.current;
+    return castPlaying.current !== null ? castPlaying.current : !!video && !video.paused;
+  };
+
   function scheduleHide() {
     window.clearTimeout(hideTimer.current);
     hideTimer.current = window.setTimeout(() => {
-      const video = videoRef.current;
-      if (video && !video.paused) setOverlay(false);
+      if (isPlaying()) setOverlay(false);
     }, HIDE_AFTER_MS);
   }
 
@@ -460,26 +738,61 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     else window.clearTimeout(hideTimer.current);
   }
 
+  const castCommand = (command: Promise<CastStatus>) => {
+    command.then((status) => remote && castHandler.current(remote, status)).catch((err: Error) => showNotice(err.message));
+  };
+
+  const playNow = () => {
+    if (remote) {
+      setPaused(false);
+      castCommand(api.castControl(remote.id, 'play'));
+    } else {
+      videoRef.current?.play().catch(() => undefined);
+    }
+  };
+
+  const pauseNow = () => {
+    if (remote) {
+      setPaused(true);
+      castCommand(api.castControl(remote.id, 'pause'));
+    } else {
+      videoRef.current?.pause();
+    }
+  };
+
   const togglePlay = () => {
     const video = videoRef.current;
     if (!video) return;
-    if (video.paused) video.play().catch(() => undefined);
+    if (remote) {
+      if (paused) playNow();
+      else pauseNow();
+    } else if (video.paused) video.play().catch(() => undefined);
     else video.pause();
     showOverlay();
+  };
+
+  const seekTo = (target: number) => {
+    if (remote) {
+      remoteTime.current = target;
+      castCommand(api.castSeek(remote.id, target));
+      return;
+    }
+    const video = videoRef.current;
+    if (video) seekVideo(video, target);
   };
 
   // Repeated presses add up; the seek happens once the presses stop.
   const seekBy = (delta: number) => {
     const video = videoRef.current;
     if (!video) return;
-    const base = pendingSeekRef.current ?? position(video);
+    const base = pendingSeekRef.current ?? (remote ? remoteTime.current : position(video));
     const target = Math.max(0, Math.min(totalDuration > 0 ? totalDuration - 1 : Infinity, base + delta));
     pendingSeekRef.current = target;
     setPendingSeek(target);
     showOverlay();
     window.clearTimeout(seekTimer.current);
     seekTimer.current = window.setTimeout(() => {
-      seekVideo(video, target);
+      seekTo(target);
       setTime(target);
       pendingSeekRef.current = null;
       setPendingSeek(null);
@@ -492,7 +805,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   };
 
   // Back first hides the controls, then leaves.
-  const dialogOpen = audioDialog || subtitleDialog || onlineDialog || timingDialog;
+  const dialogOpen = audioDialog || subtitleDialog || onlineDialog || castDialog || timingDialog;
 
   // The next episode, offered near the end and started when this one ends.
   const upNext = useUpNext({
@@ -508,8 +821,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
   // Hide the controls again after a choice that didn't restart playback.
   useEffect(() => {
-    const video = videoRef.current;
-    if (!dialogOpen && video && !video.paused) scheduleHide();
+    if (!dialogOpen && isPlaying()) scheduleHide();
   }, [dialogOpen]);
   useEffect(() => {
     return pushBackHandler(() => {
@@ -538,11 +850,11 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       switch (code) {
         case KEY.PLAY:
           consume();
-          videoRef.current?.play().catch(() => undefined);
+          playNow();
           return;
         case KEY.PAUSE:
           consume();
-          videoRef.current?.pause();
+          pauseNow();
           return;
         case KEY.PLAY_PAUSE:
         case KEY.SPACE:
@@ -590,7 +902,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           return;
         }
       }
-      showOverlay(!(videoRef.current?.paused ?? true));
+      showOverlay(isPlaying());
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
@@ -607,14 +919,30 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
   const switchAudio = (index: number) => {
     setAudioDialog(false);
+    if (remote) {
+      castTo(remote, remoteTime.current, { ...playOptions(), audio_stream: index }).catch(() => undefined);
+      return;
+    }
     const video = videoRef.current;
     startSession(video ? position(video) : 0, { audio_stream: index, subtitle: subtitleRef.current || 'none' });
+  };
+
+  // The Chromecast shows the subtitles itself; the server switches them.
+  const castSubtitle = (track: SubtitleTrack | null) => {
+    if (!remote) return;
+    subtitleRef.current = track ? track.id : null;
+    setSubtitleId(subtitleRef.current);
+    castCommand(api.castSubtitle(remote.id, track ? track.id : 'none'));
   };
 
   const chooseSubtitle = (track: SubtitleTrack | null) => {
     setSubtitleDialog(false);
     if (!source) return;
     api.setPreferences({ subtitle_language: preferenceFor(track) }).catch(() => undefined);
+    if (remote) {
+      castSubtitle(track);
+      return;
+    }
     const current = tracks.find((t) => t.id === subtitleRef.current);
     const burnedIn = current && current.format === 'image';
     if (burnedIn || (track && track.format === 'image')) {
@@ -646,6 +974,10 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     autoSynced.current.delete(downloaded);
     if (track) {
       api.setPreferences({ subtitle_language: preferenceFor(track) }).catch(() => undefined);
+      if (remote) {
+        castSubtitle(track);
+        return;
+      }
       subtitleRef.current = track.id;
       setSubtitleId(track.id);
     }
@@ -655,15 +987,11 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
   const saveTiming = (trackId: string, timing: SubtitleTiming) => {
     if (!source) return;
+    const sessionId = source.play.session_id;
     window.clearTimeout(timingSaveTimer.current);
     timingSaveTimer.current = window.setTimeout(() => {
       api
-        .setSubtitleTiming(id, {
-          session_id: source.play.session_id,
-          track: trackId,
-          offset: timing.offset,
-          speed: timing.speed,
-        })
+        .setSubtitleTiming(id, { session_id: sessionId, track: trackId, offset: timing.offset, speed: timing.speed })
         .catch(() => undefined);
     }, TIMING_SAVE_MS);
   };
@@ -731,8 +1059,23 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         if ((e.target as HTMLElement).tagName === 'VIDEO') togglePlay();
       }}
     >
-      <video ref={videoRef} class="player-video" playsInline preload="auto" />
-      {(activeCues.length > 0 || subtitleNotice || timingNotice) && !error && (
+      <video ref={videoRef} class="player-video" playsInline preload="auto" {...{ 'x-webkit-airplay': 'allow' }} />
+      {assScript && videoRef.current && !error && !remote && (
+        <AssSubtitles
+          script={assScript}
+          video={videoRef.current}
+          clock={subtitleTime}
+          storage={pictureSize}
+        />
+      )}
+      {remote && <CastScreen name={remote.name} state={castStatus ? castStatus.state : 'loading'} item={item} />}
+      {airPlaying && !remote && <CastScreen name="AirPlay" state={paused ? 'paused' : null} item={item} />}
+      {notice && (
+        <div class="player-notice" role="status">
+          <span>{notice}</span>
+        </div>
+      )}
+      {(activeCues.length > 0 || subtitleNotice || timingNotice) && !error && !remote && (
         <div class="player-subs" aria-hidden="true">
           {(subtitleNotice || timingNotice) && <div class="player-subs-notice">{subtitleNotice || timingNotice}</div>}
           {activeCues.map((cue, i) => (
@@ -806,8 +1149,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
               onClick={(e) => {
                 const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                 const ratio = ((e as MouseEvent).clientX - rect.left) / rect.width;
-                const video = videoRef.current;
-                if (video && totalDuration) seekVideo(video, ratio * totalDuration);
+                if (totalDuration) seekTo(ratio * totalDuration);
               }}
             >
               <div class="progress-track">
@@ -844,6 +1186,16 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
                   {Icon.subtitles}
                 </button>
               )}
+              {source && ((castDevices && castDevices.enabled && castDevices.devices.length > 0) || airPlayAvailable || remote) && (
+                <button
+                  class={`icon-btn focusable${remote || airPlaying ? ' icon-btn-on' : ''}`}
+                  aria-label={remote ? `Playing on ${remote.name}` : 'Play on another screen'}
+                  title="Cast"
+                  onClick={openCast}
+                >
+                  {Icon.cast}
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -876,11 +1228,15 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
             setSubtitleDialog(false);
             setOnlineDialog(true);
           }}
-          onTiming={() => {
-            setSubtitleDialog(false);
-            setSyncState({ busy: false, message: null });
-            setTimingDialog(true);
-          }}
+          onTiming={
+            remote
+              ? undefined
+              : () => {
+                  setSubtitleDialog(false);
+                  setSyncState({ busy: false, message: null });
+                  setTimingDialog(true);
+                }
+          }
           onClose={() => setSubtitleDialog(false)}
         />
       )}
@@ -892,6 +1248,17 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           onSync={syncSubtitles}
           onReset={resetSubtitleTiming}
           onClose={() => setTimingDialog(false)}
+        />
+      )}
+      {castDialog && (
+        <CastDialog
+          devices={castDevices}
+          casting={remote ? remote.id : null}
+          airPlay={airPlayAvailable}
+          onLocal={playHere}
+          onDevice={castToDevice}
+          onAirPlay={airPlay}
+          onClose={() => setCastDialog(false)}
         />
       )}
       {onlineDialog && source && (
@@ -931,7 +1298,8 @@ function SubtitlePicker({
   online: boolean;
   onChoose: (track: SubtitleTrack | null) => void;
   onSearchOnline: () => void;
-  onTiming: () => void;
+  /** Opens the timing of the shown text track; not offered while casting. */
+  onTiming?: () => void;
   onClose: () => void;
 }) {
   const none = tracks.length === 0;
@@ -959,7 +1327,7 @@ function SubtitlePicker({
             {subtitleLabel(track)}
           </button>
         ))}
-        {shown && shown.format === 'text' && (
+        {onTiming && shown && shown.format === 'text' && (
           <button class="option focusable option-action" onClick={onTiming}>
             Timing…
           </button>

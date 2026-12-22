@@ -3,8 +3,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 
 import {
+  type CastDevices,
+  type FolderWatch,
   type FsListing,
   type Library,
+  type ManualCastDevice,
   type LibraryKind,
   type ReleaseInfo,
   type UpdateSettings,
@@ -32,6 +35,7 @@ export function SettingsPage({ user, onSignOut, onLibrariesChanged, onUpdateStat
       {user.is_admin && <MetadataSection />}
       {user.is_admin && <SubtitlesSection />}
       {user.is_admin && <UsersSection self={user} />}
+      {user.is_admin && <CastingSection />}
       <PlaybackSection />
       <AccountSection user={user} onSignOut={onSignOut} />
       {user.is_admin && <UpdatesSection onStatus={onUpdateStatus} />}
@@ -78,6 +82,7 @@ function LibrariesSection({ onChanged }: { onChanged: () => void }) {
             <span class="muted">
               {library.kind === 'movies' ? 'Movies' : 'Shows'} · {library.paths.join(', ')}
             </span>
+            {watchNote(library) && <span class="muted">{watchNote(library)}</span>}
             {library.task && (
               <span class="status-pill">{library.task.phase === 'scanning' ? 'Scanning files…' : 'Fetching metadata…'}</span>
             )}
@@ -109,6 +114,37 @@ function LibrariesSection({ onChanged }: { onChanged: () => void }) {
       )}
     </section>
   );
+}
+
+function every(seconds: number): string {
+  if (seconds % 60 === 0) return seconds === 60 ? 'every minute' : `every ${seconds / 60} minutes`;
+  return `every ${seconds} seconds`;
+}
+
+/** How a folder's changes are found, or why they aren't. */
+function folderNote(folder: FolderWatch): string {
+  if (!folder.available) return 'not available';
+  const polled = folder.poll_seconds ? `checked for changes ${every(folder.poll_seconds)}` : '';
+  if (folder.problem) {
+    return `can't be watched (${folder.problem}); ${polled ? `${polled} instead` : 'new files show up at the next scan'}`;
+  }
+  if (folder.remote && polled) {
+    return `network share${folder.filesystem ? ` (${folder.filesystem})` : ''}, ${polled}`;
+  }
+  if (folder.events) return polled ? `watched for changes and ${polled}` : 'watched for changes';
+  return polled || 'not watched; new files show up at the next scan';
+}
+
+/** One line on how new files are found, for the library list. */
+function watchNote(library: Library): string | null {
+  const folders = library.watch || [];
+  if (!folders.length) return null;
+  if (folders.every((f) => f.available && f.events && !f.problem && !f.poll_seconds)) {
+    return 'Watched for changes: new files show up within seconds';
+  }
+  const notes = folders.map((f) => folderNote(f));
+  if (folders.length === 1) return notes[0].charAt(0).toUpperCase() + notes[0].slice(1);
+  return folders.map((f, i) => `${f.path}: ${notes[i]}`).join(' · ');
 }
 
 function LibraryDialog({ library, onClose, onSaved }: { library: Library | null; onClose: () => void; onSaved: () => void }) {
@@ -536,6 +572,143 @@ function UsersSection({ self }: { self: User }) {
       )}
     </section>
   );
+}
+
+// ----- casting -----
+
+function CastingSection() {
+  const settings = useAsync(() => api.settings(), []);
+  const found = useAsync(() => api.castDevices(), []);
+  const [adding, setAdding] = useState(false);
+  const [address, setAddress] = useState('');
+  const [name, setName] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  if (!settings.data || !found.data) return null;
+  const cast = settings.data.cast;
+  const devices = found.data;
+
+  const save = async (list: ManualCastDevice[]) => {
+    setError(null);
+    try {
+      await api.updateSettings({ cast_devices: list });
+      settings.reload();
+      found.reload();
+      return true;
+    } catch (err) {
+      setError((err as Error).message);
+      return false;
+    }
+  };
+
+  const add = async (e: Event) => {
+    e.preventDefault();
+    const device: ManualCastDevice = { address: address.trim() };
+    if (name.trim()) device.name = name.trim();
+    if (await save(cast.devices.concat([device]))) {
+      setAdding(false);
+      setAddress('');
+      setName('');
+    }
+  };
+
+  if (!cast.enabled) {
+    return (
+      <section class="settings-section">
+        <h2>Casting</h2>
+        <p class="muted">Casting is turned off in Watchip's configuration file (enabled = false under [cast]).</p>
+      </section>
+    );
+  }
+
+  const discovered = devices.devices.filter((device) => !device.manual);
+  const note = discoveryNote(devices, discovered.length);
+  return (
+    <section class="settings-section">
+      <h2>Casting</h2>
+      <p class="muted">
+        The player's cast button plays videos on Chromecasts and Google TVs. Watchip finds them on its network and
+        controls them itself, so it works from any browser and the TV app. In Safari, the same button offers AirPlay
+        to an Apple TV.
+      </p>
+      <p class="muted">
+        {cast.server_url
+          ? `Chromecasts load videos from ${cast.server_url}, as the configuration file says.`
+          : "Chromecasts load videos from the address you opened Watchip at (or, for localhost, this computer's " +
+            'network address). To choose one, set server_url under [cast] in the configuration file.'}
+      </p>
+
+      <h3>Found on the network</h3>
+      {discovered.map((device) => (
+        <div class="setting-row" key={device.id}>
+          <div class="setting-text">
+            <strong>{device.name}</strong>
+            <span class="muted">{device.model ? `${device.model}, ${device.address}` : device.address}</span>
+          </div>
+        </div>
+      ))}
+      {note && <p class="muted">{note}</p>}
+
+      <h3>Added by address</h3>
+      {cast.devices.map((device, index) => (
+        <div class="setting-row" key={device.address}>
+          <div class="setting-text">
+            <strong>{device.name || device.address}</strong>
+            {device.name && <span class="muted">{device.address}</span>}
+          </div>
+          <div class="setting-actions">
+            <Button danger onClick={() => save(cast.devices.filter((_, i) => i !== index))}>
+              Remove
+            </Button>
+          </div>
+        </div>
+      ))}
+      {!cast.devices.length && (
+        <p class="muted">
+          Add a Chromecast Watchip can't find by itself, by its IP address (see Settings, Network in the Google Home
+          app).
+        </p>
+      )}
+      {error && !adding && <p class="form-error">{error}</p>}
+      <Button onClick={() => setAdding(true)}>Add Chromecast</Button>
+      {adding && (
+        <Dialog title="Add Chromecast" onClose={() => setAdding(false)}>
+          <form class="form" onSubmit={add}>
+            <TextField
+              label="IP address (or host name)"
+              value={address}
+              onInput={setAddress}
+              autofocus
+              autocomplete="off"
+            />
+            <TextField label="Name (optional)" value={name} onInput={setName} autocomplete="off" />
+            {error && <p class="form-error">{error}</p>}
+            <div class="dialog-actions">
+              <Button type="submit" primary>
+                Add
+              </Button>
+              <Button onClick={() => setAdding(false)}>Cancel</Button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </section>
+  );
+}
+
+function discoveryNote(devices: CastDevices, count: number): string {
+  if (devices.discovery === 'failed') {
+    return `Watchip couldn't look for Chromecasts: ${devices.discovery_error || 'unknown error'}.`;
+  }
+  if (devices.discovery === 'off') return 'Watchip is not looking for Chromecasts.';
+  if (count) return '';
+  if (devices.docker) {
+    return (
+      'None found. Watchip runs in Docker, where it only sees Chromecasts if the container uses host networking ' +
+      '(network_mode: host). Or add them by address below.'
+    );
+  }
+  return 'None found yet. Chromecasts answer within a few seconds when they are on the same network as Watchip.';
 }
 
 // ----- playback (per user) -----
