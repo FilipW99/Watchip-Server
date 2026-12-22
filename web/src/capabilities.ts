@@ -42,14 +42,18 @@ export function detectCapabilities(): Capabilities {
 
   // What the server may copy into HLS instead of encoding. hls.js (the
   // light build) reads H.264 and AAC from MPEG-TS segments and hands them to
-  // Media Source; Safari and TVs play HLS themselves and take the same.
+  // Media Source; the server puts HEVC into fragmented MP4 segments, which
+  // hls.js passes on as they are, so HEVC works where Media Source plays it.
+  // Safari and TVs play HLS themselves and take the same.
   const hlsVideo: string[] = [];
   const hlsAudio: string[] = [];
   if (usesNativeHls()) {
     if (videoCodecs.indexOf('h264') >= 0) hlsVideo.push('h264');
+    if (videoCodecs.indexOf('hevc') >= 0) hlsVideo.push('hevc');
     if (audioCodecs.indexOf('aac') >= 0) hlsAudio.push('aac');
   } else {
     if (mediaSource('video/mp4; codecs="avc1.640028"')) hlsVideo.push('h264');
+    if (mediaSource('video/mp4; codecs="hvc1.1.6.L120.90"')) hlsVideo.push('hevc');
     if (mediaSource('audio/mp4; codecs="mp4a.40.2"')) hlsAudio.push('aac');
   }
 

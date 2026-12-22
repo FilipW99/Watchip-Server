@@ -8,6 +8,27 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Direct stream for more files: video from MPEG-TS recordings and AVI
+  files is copied into the stream too, and HEVC video is copied for
+  clients that play HEVC (Safari, TVs, and browsers whose Media Source
+  takes it), in fragmented MP4 segments. Files without a keyframe index
+  (MPEG-TS, AVI, MKV written as a live stream) are read through once in the
+  background while nobody is watching, and the keyframes are kept in the
+  database; turn that off with `scan_keyframes = false` under
+  `[transcode]`. AVI video with B-frames is still encoded, since AVI stores
+  no presentation times.
+
+### Fixed
+
+- Direct stream of files whose timestamps don't start at zero (cut from a
+  broadcast or a stream): the stream counted from zero instead of the
+  file's start time, so subtitles could be off by that much, and after a
+  seek the converted audio started that much late, so playback stalled.
+
+## [0.3.0] - 2026-12-22
+
+### Added
+
 - ASS/SSA subtitles keep their styling. The player draws them itself, laid
   out the way libass (mpv, VLC) does: fonts, sizes, colours, outlines,
   shadows and boxes, alignment, margins and positions, rotation, fades,
@@ -151,6 +172,7 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.3.0
 [0.2.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.2.0
 [0.1.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.1.0

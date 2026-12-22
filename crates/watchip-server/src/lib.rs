@@ -71,6 +71,7 @@ pub async fn serve(config: Config) -> anyhow::Result<Outcome> {
         state.config.transcode.idle_timeout_secs,
     );
     media::cuda::spawn_warm_up(state.ffmpeg.as_ref(), &state.paths.transcodes);
+    playback::keyframes::spawn_background(&state);
     library::watch::spawn(&state);
     library::spawn_periodic_scans(&state);
     subtitles::convert::spawn_cleanup(state.subtitles.clone());

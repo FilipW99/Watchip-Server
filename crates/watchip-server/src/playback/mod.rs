@@ -7,6 +7,7 @@
 
 pub mod decision;
 pub mod hls;
+pub mod keyframes;
 
 use std::collections::HashMap;
 use std::path::PathBuf;

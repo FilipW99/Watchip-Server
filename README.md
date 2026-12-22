@@ -33,7 +33,8 @@ still missing (see [Roadmap](#roadmap)).
   the audio (an H.264 MKV with DTS or AC-3 sound in a browser, say): the
   video is copied into an HLS stream unchanged and only the audio is
   converted, so it costs almost no processor time and keeps the original
-  picture quality. Works for MKV, WebM, MP4 and MOV files, with seeking
+  picture quality. Works for H.264 video, and HEVC on clients that play it
+  (Safari, TVs), in MKV, WebM, MP4, MOV, MPEG-TS and AVI files, with seeking
   anywhere.
 - **On-the-fly transcoding** to H.264/AAC HLS with ffmpeg for everything else,
   including instant seeking anywhere in the file. Uses VideoToolbox on macOS;
@@ -363,18 +364,31 @@ web/                        Web client (Preact + TypeScript + Vite)
    If ffmpeg fails there before its first segment, or encodes nothing for
    10 seconds, the session continues on the processor.
    When the client can play the video codec inside HLS (H.264 for the web
-   client) and only the container or audio is the problem, the video is
-   copied instead of encoded. Copied video can only be cut at its own
-   keyframes, so the server first reads where they are from the file's
-   index (Matroska Cues, or the MP4 sample tables; this takes a fraction of a
-   second) and makes each segment run from one keyframe to the first one at
-   least 6 seconds later. ffmpeg then copies the video and cuts at exactly
-   those times, and restarts after a seek begin at the segment's keyframe,
-   so the pieces fit together. Files without an index (MPEG-TS, AVI, MKV
-   files written as a live stream) or with keyframes more than 30 seconds
-   apart are encoded as before, and the web client asks for an encoded
-   stream if the browser fails on a copied one. Set `remux = false` under
-   `[transcode]` to always encode.
+   client, and HEVC where the browser or TV plays it) and only the
+   container or audio is the problem, the video is copied instead of
+   encoded. Copied video can only be cut at its own keyframes, so the server
+   first reads where they are from the file's index (Matroska Cues, or the
+   MP4 sample tables; this takes a fraction of a second) and makes each
+   segment run from one keyframe to the first one at least 6 seconds later.
+   ffmpeg then copies the video and cuts at exactly those times, and
+   restarts after a seek begin at the segment's keyframe, so the pieces fit
+   together. Files without an index (MPEG-TS, AVI, MKV files written as a
+   live stream) are read through with ffprobe instead, a few seconds per
+   gigabyte. The server does that in the background while nobody is
+   watching and keeps the result; a file played before it has been read
+   waits up to 4 seconds for it, and is encoded that time if it takes
+   longer. Seeking in such a file can't land exactly on a keyframe, so a
+   restart begins up to 2 seconds of video early and drops that stretch,
+   which keeps the audio from starting late. AVI files store no
+   presentation times and ffmpeg makes them up, which only works for video
+   without B-frames; other AVI video is encoded. H.264 goes into MPEG-TS
+   segments. HEVC goes into fragmented MP4 segments, since hls.js and Apple
+   players only take HEVC that way; their shared header is served once as
+   `init.mp4`. Files with keyframes more than 30 seconds apart are encoded
+   as before, and the web client asks for an encoded stream if the browser
+   fails on a copied one. Set `remux = false` under `[transcode]` to always
+   encode, or `scan_keyframes = false` to only read files in full when
+   they're played.
    ffmpeg writes nothing until the audio track's first frame arrives, so
    for a track that starts late (some files have none for the first
    minute) the server looks up where it starts when playback begins. Up to
@@ -466,8 +480,6 @@ including as a hosted service, you must offer them its source code.
 
 ## Roadmap
 
-- Copying HEVC video into the stream as well (needs fragmented MP4 HLS
-  segments), and copying video from MPEG-TS and AVI files
 - Apps for TVs and phones, in this order:
   - LG webOS, then Samsung TVs (Tizen), both packaging the web client
   - Android, one app for phones and Google TV / Android TV (most Fire TV

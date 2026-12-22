@@ -185,8 +185,10 @@ pub async fn first_packet_secs(
     Ok(first_packet_from(&parsed))
 }
 
-/// The file's start time, which ffmpeg subtracts from the times it writes
-/// (without `-copyts`).
+/// Where the file's timestamps start, in seconds: ffmpeg's start time for
+/// the whole file, which it subtracts when converting (so that an encoded
+/// stream and extracted subtitles start at zero). Usually 0, but files cut
+/// from a broadcast or a stream can start anywhere.
 pub async fn start_secs(ffprobe: &Path, file: &Path) -> anyhow::Result<f64> {
     let mut command = background_command(ffprobe);
     command
