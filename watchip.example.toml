@@ -39,9 +39,15 @@ video_encoder = "auto"
 hardware_decoding = "auto"
 # When the client plays the video but not the file's container (MKV in most
 # browsers) or its audio, copy the video into the stream unchanged and only
-# convert the audio. Needs a keyframe index in the file (MKV, WebM, MP4 and
-# MOV have one). Set to false to always re-encode instead.
+# convert the audio. H.264 and HEVC (for clients that play HEVC) from MKV,
+# WebM, MP4, MOV, MPEG-TS and AVI. Set to false to always re-encode instead.
 remux = true
+# MPEG-TS and AVI files have no keyframe index, so they are read through
+# once to find their keyframes (a few seconds per gigabyte) and the result
+# is kept. With true that happens in the background while nobody is
+# watching; with false only when a file is played, and that playback is
+# encoded if reading takes more than 4 seconds.
+scan_keyframes = true
 x264_preset = "veryfast"
 x264_crf = 21
 max_width = 1920

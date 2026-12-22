@@ -112,7 +112,7 @@ pub struct MediaFile {
     pub added_at: i64,
 }
 
-const FILE_COLUMNS: &str = "id, item_id, library_id, path, size, mtime, container, duration_secs, \
+pub(crate) const FILE_COLUMNS: &str = "id, item_id, library_id, path, size, mtime, container, duration_secs, \
     bitrate, video_codec, video_profile, pix_fmt, width, height, audio_codec, audio_channels, \
     streams, probe_error, probed_at, added_at";
 

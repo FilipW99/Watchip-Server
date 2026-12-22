@@ -10,6 +10,7 @@ use crate::config::{Config, Paths};
 use crate::library::LibraryTasks;
 use crate::media::ffmpeg::FfmpegInfo;
 use crate::playback::PlaybackManager;
+use crate::playback::keyframes::KeyframeScans;
 use crate::shutdown::Shutdown;
 use crate::subtitles::online::OnlineState;
 use crate::subtitles::webvtt::SubtitleCache;
@@ -26,6 +27,7 @@ pub struct AppInner {
     pub ffmpeg: Option<FfmpegInfo>,
     pub tasks: LibraryTasks,
     pub playback: Arc<PlaybackManager>,
+    pub keyframe_scans: KeyframeScans,
     pub subtitles: Arc<SubtitleCache>,
     pub online: OnlineState,
     pub updater: Arc<Updater>,
@@ -62,6 +64,7 @@ impl AppState {
             ffmpeg,
             tasks: LibraryTasks::default(),
             playback,
+            keyframe_scans: KeyframeScans::default(),
             subtitles,
             online: OnlineState::default(),
             updater,

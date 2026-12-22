@@ -86,6 +86,10 @@ pub struct TranscodeConfig {
     /// Copy video the client can play into the stream as it is, when only
     /// the container or the audio needs converting.
     pub remux: bool,
+    /// Read files without a seek index (MPEG-TS, AVI) through in the
+    /// background, while nobody is watching, to find their keyframes, so
+    /// that their video can be copied from the first playback on.
+    pub scan_keyframes: bool,
     /// x264 speed preset when using libx264.
     pub x264_preset: String,
     /// x264 constant rate factor when using libx264 (lower is better quality).
@@ -114,6 +118,7 @@ impl Default for TranscodeConfig {
             video_encoder: "auto".to_string(),
             hardware_decoding: HardwareDecoding::Auto,
             remux: true,
+            scan_keyframes: true,
             x264_preset: "veryfast".to_string(),
             x264_crf: 21,
             max_width: 1920,

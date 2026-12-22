@@ -6,6 +6,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Direct stream for more files: video from MPEG-TS recordings and AVI
+  files is copied into the stream too, and HEVC video is copied for
+  clients that play HEVC (Safari, TVs, and browsers whose Media Source
+  takes it), in fragmented MP4 segments. Files without a keyframe index
+  (MPEG-TS, AVI, MKV written as a live stream) are read through once in the
+  background while nobody is watching, and the keyframes are kept in the
+  database; turn that off with `scan_keyframes = false` under
+  `[transcode]`. AVI video with B-frames is still encoded, since AVI stores
+  no presentation times.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added
