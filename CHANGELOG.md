@@ -22,6 +22,16 @@ follow [Semantic Versioning](https://semver.org/).
   link to its source, and the licence of the Fraunhofer FDK AAC library
   that comes with it. GitHub releases name that ffmpeg version and attach
   its source. See `THIRD-PARTY-NOTICES.md`.
+- Player: a Back button at the top left of the controls.
+
+### Changed
+
+- Player: the forward button jumps 10 seconds instead of 30, like the back
+  button, and both show the number. The remote's rewind and fast-forward
+  keys still jump 30 seconds.
+- Player: the Subtitles button is always there. For a video without
+  subtitles it says so and offers *Search online*; when no subtitle site is
+  set up, it says where to add a SubDL key.
 
 ## [0.1.0] - 2026-12-22
 

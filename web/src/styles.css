@@ -980,6 +980,8 @@ p {
   pointer-events: auto;
 }
 .player-top {
+  display: flex;
+  align-items: flex-start;
   padding: 2.5rem var(--page-x) 4rem;
   background: linear-gradient(to bottom, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0));
 }
@@ -1192,4 +1194,28 @@ p {
   .card-wide {
     width: 14rem;
   }
+}
+
+/* Player: Back button beside the title, seconds on the seek buttons, and
+   notes in the subtitle picker. */
+.player-back {
+  flex-shrink: 0;
+  margin: 0 1.2rem 0 0;
+}
+.player-heading {
+  min-width: 0;
+  padding-top: 0.3rem;
+}
+.icon-seconds {
+  fill: currentColor;
+  font-family: inherit;
+  font-size: 7px;
+  font-weight: 700;
+  text-anchor: middle;
+}
+.subtitle-picker-note {
+  margin: 0 0 1rem;
+}
+.option-list + .subtitle-picker-note {
+  margin: 0.6rem 0 0;
 }

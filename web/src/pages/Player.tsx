@@ -5,7 +5,8 @@
 //   Left / Right     seek 10 s back / forward (when the controls are hidden
 //                    or the progress bar is focused)
 //   Up / Down        show the controls
-//   Back             hide the controls, then leave the player
+//   Back             hide the controls, then leave the player (the Back
+//                    button at the top left leaves straight away)
 //   Media keys       play, pause, stop, rewind, fast-forward
 //   Subtitle key, C  choose subtitles
 
@@ -472,7 +473,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         case KEY.SUBTITLES:
         case KEY.C:
           consume();
-          if (source && (tracks.length || source.play.online_subtitles)) {
+          if (source) {
             showOverlay(false);
             setSubtitleDialog(true);
           }
@@ -606,11 +607,16 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       {!error && (
         <div class="player-overlay" data-nav-scope={overlay ? '' : undefined}>
           <div class="player-top">
-            <div class="player-title">{title}</div>
-            {subtitle && <div class="player-subtitle">{subtitle}</div>}
-            {source && source.play.method === 'hls' && (
-              <div class="player-badge">{source.play.copy_video ? 'Direct stream' : 'Transcoding'}</div>
-            )}
+            <button class="icon-btn player-back focusable" aria-label="Back" title="Back" onClick={stop}>
+              {Icon.arrowBack}
+            </button>
+            <div class="player-heading">
+              <div class="player-title">{title}</div>
+              {subtitle && <div class="player-subtitle">{subtitle}</div>}
+              {source && source.play.method === 'hls' && (
+                <div class="player-badge">{source.play.copy_video ? 'Direct stream' : 'Transcoding'}</div>
+              )}
+            </div>
           </div>
           <div class="player-controls">
             <div
@@ -651,18 +657,19 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
               <button class="icon-btn icon-btn-large focusable" data-autofocus aria-label={paused ? 'Play' : 'Pause'} onClick={togglePlay}>
                 {paused ? Icon.play : Icon.pause}
               </button>
-              <button class="icon-btn focusable" aria-label="Forward 30 seconds" onClick={() => seekBy(SEEK_STEP * 3)}>
-                {Icon.fwd30}
+              <button class="icon-btn focusable" aria-label="Forward 10 seconds" onClick={() => seekBy(SEEK_STEP)}>
+                {Icon.fwd10}
               </button>
               {source && source.play.audio_streams.length > 1 && (
                 <button class="icon-btn focusable" aria-label="Audio track" onClick={() => setAudioDialog(true)}>
                   {Icon.audio}
                 </button>
               )}
-              {source && (tracks.length > 0 || source.play.online_subtitles) && (
+              {source && (
                 <button
                   class={`icon-btn focusable${subtitleId ? ' icon-btn-on' : ''}`}
                   aria-label="Subtitles"
+                  title="Subtitles"
                   onClick={() => setSubtitleDialog(true)}
                 >
                   {Icon.subtitles}
@@ -691,38 +698,17 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         </Dialog>
       )}
       {subtitleDialog && source && (
-        <Dialog title="Subtitles" onClose={() => setSubtitleDialog(false)}>
-          <div class="option-list">
-            <button
-              class={`option focusable${subtitleId === null ? ' active' : ''}`}
-              data-autofocus={subtitleId === null ? '' : undefined}
-              onClick={() => chooseSubtitle(null)}
-            >
-              Off
-            </button>
-            {tracks.map((track) => (
-              <button
-                key={track.id}
-                class={`option focusable${track.id === subtitleId ? ' active' : ''}`}
-                data-autofocus={track.id === subtitleId ? '' : undefined}
-                onClick={() => chooseSubtitle(track)}
-              >
-                {subtitleLabel(track)}
-              </button>
-            ))}
-            {source.play.online_subtitles && (
-              <button
-                class="option focusable option-action"
-                onClick={() => {
-                  setSubtitleDialog(false);
-                  setOnlineDialog(true);
-                }}
-              >
-                Search online…
-              </button>
-            )}
-          </div>
-        </Dialog>
+        <SubtitlePicker
+          tracks={tracks}
+          selected={subtitleId}
+          online={source.play.online_subtitles}
+          onChoose={chooseSubtitle}
+          onSearchOnline={() => {
+            setSubtitleDialog(false);
+            setOnlineDialog(true);
+          }}
+          onClose={() => setSubtitleDialog(false)}
+        />
       )}
       {onlineDialog && source && (
         <OnlineSubtitlesDialog
@@ -734,5 +720,68 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         />
       )}
     </div>
+  );
+}
+
+/** The file's subtitle tracks, and a way to find more online. */
+function SubtitlePicker({
+  tracks,
+  selected,
+  online,
+  onChoose,
+  onSearchOnline,
+  onClose,
+}: {
+  tracks: SubtitleTrack[];
+  selected: string | null;
+  online: boolean;
+  onChoose: (track: SubtitleTrack | null) => void;
+  onSearchOnline: () => void;
+  onClose: () => void;
+}) {
+  const none = tracks.length === 0;
+  return (
+    <Dialog title="Subtitles" onClose={onClose}>
+      {none && <p class="muted subtitle-picker-note">This video has no subtitles.</p>}
+      <div class="option-list">
+        {!none && (
+          <button
+            class={`option focusable${selected === null ? ' active' : ''}`}
+            data-autofocus={selected === null ? '' : undefined}
+            onClick={() => onChoose(null)}
+          >
+            Off
+          </button>
+        )}
+        {tracks.map((track) => (
+          <button
+            key={track.id}
+            class={`option focusable${track.id === selected ? ' active' : ''}`}
+            data-autofocus={track.id === selected ? '' : undefined}
+            onClick={() => onChoose(track)}
+          >
+            {subtitleLabel(track)}
+          </button>
+        ))}
+        {online && (
+          <button class="option focusable option-action" data-autofocus={none ? '' : undefined} onClick={onSearchOnline}>
+            Search online…
+          </button>
+        )}
+      </div>
+      {!online && (
+        <p class="muted subtitle-picker-note">
+          {none ? 'To find subtitles online, an admin' : 'To find more subtitles online, an admin'} can add a SubDL
+          key under Settings, Subtitles.
+        </p>
+      )}
+      {none && !online && (
+        <div class="dialog-actions">
+          <Button autofocus onClick={onClose}>
+            Close
+          </Button>
+        </div>
+      )}
+    </Dialog>
   );
 }
