@@ -644,25 +644,32 @@ export const api = {
     request<unknown>('PUT', `/api/users/${id}/password`, { password, current_password: currentPassword }),
 };
 
-/** Sends a progress report that survives the page closing. */
-export function sendProgressBeacon(id: number, position: number, duration: number | null) {
-  if (!token) return;
+/**
+ * Sends a request that should arrive even if the page is closing. Chromium
+ * before 81 (the engine in 2020 and 2021 LG and Samsung TVs) refuses
+ * keepalive requests that need a CORS preflight, as these do (a token, a
+ * DELETE), so then it goes again as an ordinary request: that still arrives
+ * when the player is left within the app.
+ */
+function beacon(path: string, init: RequestInit) {
+  const send = (keepalive: boolean) => fetch(serverPath(path), { ...init, keepalive });
   try {
-    fetch(serverPath(`/api/items/${id}/progress`), {
-      method: 'POST',
-      keepalive: true,
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ position_secs: position, duration_secs: duration }),
-    }).catch(() => undefined);
+    send(true).catch(() => send(false).catch(() => undefined));
   } catch {
     // Best effort.
   }
 }
 
+/** Sends a progress report that survives the page closing. */
+export function sendProgressBeacon(id: number, position: number, duration: number | null) {
+  if (!token) return;
+  beacon(`/api/items/${id}/progress`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ position_secs: position, duration_secs: duration }),
+  });
+}
+
 export function stopPlaybackBeacon(sessionId: string) {
-  try {
-    fetch(serverPath(`/api/play/${sessionId}`), { method: 'DELETE', keepalive: true }).catch(() => undefined);
-  } catch {
-    // Best effort.
-  }
+  beacon(`/api/play/${sessionId}`, { method: 'DELETE' });
 }

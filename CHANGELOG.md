@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The web client, and so the LG and Samsung apps, works on 2020 TVs (LG
+  webOS 5, Samsung Tizen 5.5). Their browser engine lacks a function the
+  client's UI library uses to redraw, so nothing changed after the first
+  screen. The build now also checks for such functions.
+- On those TVs, leaving the player now saves the exact position and ends
+  the stream on the server. Their engine refused both requests, so up to
+  10 seconds of progress were lost, and a video being converted kept
+  converting until the server gave up on it.
+
 ## [0.4.0] - 2026-12-22
 
 This version changes the database (keyframe index, subtitle timings), and

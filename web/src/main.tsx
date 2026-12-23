@@ -1,3 +1,5 @@
+import './polyfills';
+
 import { render } from 'preact';
 
 import { App } from './app';

@@ -28,6 +28,9 @@ that doubles as the future LG webOS TV app. See README.md for the overview.
   `Object.fromEntries`, `replaceAll`, `Promise.allSettled`, `structuredClone`)
   and CSS (`gap` on flexbox, `aspect-ratio`, `inset`, `clamp()`, `:is()`,
   `:focus-visible`). Use margins and padding-ratio boxes instead.
+  `scripts/check-compat.mjs` (run by `npm run build`) looks for these
+  built-ins by name, in dependencies too; one a dependency needs goes in
+  `src/polyfills.ts` (Preact 11 needs `queueMicrotask`).
 - **TV navigation**: every interactive element needs the `focusable` class
   and must be reachable with arrow keys. Rows use `data-nav-group`, dialogs
   and overlays `data-nav-scope`. Back is handled via `pushBackHandler`.

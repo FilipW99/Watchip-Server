@@ -363,7 +363,7 @@ cd web && npm run dev
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test
-cd web && npm run build   # type check, build, Chromium 68 syntax check
+cd web && npm run build   # type check, build, Chromium 68 check
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines and how releases are
