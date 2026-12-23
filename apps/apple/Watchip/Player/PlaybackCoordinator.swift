@@ -384,7 +384,7 @@ final class PlaybackCoordinator: NSObject {
 
     /// Saves the position every 10 seconds, and at once when `force`.
     func report(force: Bool = false) {
-        guard let play, !closed, presented, !awaitingStart else { return }
+        guard play != nil, !closed, presented, !awaitingStart else { return }
         let now = position
         guard now > 0 || force else { return }
         if !force && (abs(now - lastReported) < 1 || Date().timeIntervalSince(lastReportTime) < 10) { return }

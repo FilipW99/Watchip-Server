@@ -54,6 +54,10 @@ struct RootView: View {
             }
         }
         .task { await app.start() }
+        // watchip://item/12 and watchip://play/12, from the Top Shelf.
+        .onOpenURL { url in
+            Task { await app.openLink(url) }
+        }
     }
 }
 

@@ -32,6 +32,8 @@ final class AppModel {
     private(set) var contentVersion = 0
     /// The player, while one is open.
     private(set) var playback: PlaybackCoordinator?
+    /// An item a link asked to open or play; the signed-in screen takes it.
+    var pendingLink: AppLink?
 
     @ObservationIgnored private let tokens: TokenStore
     @ObservationIgnored private let defaults: UserDefaults
@@ -136,6 +138,7 @@ final class AppModel {
         playback?.close()
         try? await session.client.logout()
         tokens.setToken(nil, for: session.server.id)
+        clearTopShelf()
         var server = session.server
         server.user = nil
         list.update(server)
@@ -144,6 +147,9 @@ final class AppModel {
     }
 
     func remove(_ server: SavedServer) {
+        if TopShelfSnapshot.load(from: UserDefaults(suiteName: TopShelfSnapshot.appGroup))?.serverID == server.id {
+            clearTopShelf()
+        }
         tokens.setToken(nil, for: server.id)
         list.remove(server.id)
         list.save(to: defaults)
@@ -177,6 +183,7 @@ final class AppModel {
     func playbackEnded() {
         playback = nil
         contentVersion += 1
+        refreshTopShelf()
     }
 
     func contentChanged() {

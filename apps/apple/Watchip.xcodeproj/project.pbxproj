@@ -8,16 +8,48 @@
 
 /* Begin PBXBuildFile section */
 		A1B2C3D4E5F6000000001009 /* WatchipKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F600000000100B /* WatchipKit */; };
+		A1B2C3D4E5F6000000002006 /* WatchipKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F6000000002007 /* WatchipKit */; };
+		A1B2C3D4E5F6000000002008 /* WatchipTopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000002000 /* WatchipTopShelf.appex */; platformFilter = tvos; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A1B2C3D4E5F600000000200B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1B2C3D4E5F6000000001000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1B2C3D4E5F6000000002002;
+			remoteInfo = WatchipTopShelf;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A1B2C3D4E5F6000000002009 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A1B2C3D4E5F6000000002008 /* WatchipTopShelf.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A1B2C3D4E5F6000000001003 /* Watchip.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Watchip.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3D4E5F6000000002000 /* WatchipTopShelf.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WatchipTopShelf.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A1B2C3D4E5F6000000001004 /* Watchip */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Watchip;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F6000000002001 /* WatchipTopShelf */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = WatchipTopShelf;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -31,6 +63,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1B2C3D4E5F6000000002004 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D4E5F6000000002006 /* WatchipKit in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -38,6 +78,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000001004 /* Watchip */,
+				A1B2C3D4E5F6000000002001 /* WatchipTopShelf */,
 				A1B2C3D4E5F6000000001002 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -46,6 +87,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6000000001003 /* Watchip.app */,
+				A1B2C3D4E5F6000000002000 /* WatchipTopShelf.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -60,10 +102,12 @@
 				A1B2C3D4E5F6000000001006 /* Sources */,
 				A1B2C3D4E5F6000000001007 /* Frameworks */,
 				A1B2C3D4E5F6000000001008 /* Resources */,
+				A1B2C3D4E5F6000000002009 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A1B2C3D4E5F600000000200A /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A1B2C3D4E5F6000000001004 /* Watchip */,
@@ -76,6 +120,29 @@
 			productReference = A1B2C3D4E5F6000000001003 /* Watchip.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A1B2C3D4E5F6000000002002 /* WatchipTopShelf */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1B2C3D4E5F600000000200C /* Build configuration list for PBXNativeTarget "WatchipTopShelf" */;
+			buildPhases = (
+				A1B2C3D4E5F6000000002003 /* Sources */,
+				A1B2C3D4E5F6000000002004 /* Frameworks */,
+				A1B2C3D4E5F6000000002005 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A1B2C3D4E5F6000000002001 /* WatchipTopShelf */,
+			);
+			name = WatchipTopShelf;
+			packageProductDependencies = (
+				A1B2C3D4E5F6000000002007 /* WatchipKit */,
+			);
+			productName = WatchipTopShelf;
+			productReference = A1B2C3D4E5F6000000002000 /* WatchipTopShelf.appex */;
+			productType = "com.apple.product-type.tv-app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -87,6 +154,9 @@
 				LastUpgradeCheck = 2600;
 				TargetAttributes = {
 					A1B2C3D4E5F6000000001005 = {
+						CreatedOnToolsVersion = 26.0;
+					};
+					A1B2C3D4E5F6000000002002 = {
 						CreatedOnToolsVersion = 26.0;
 					};
 				};
@@ -109,12 +179,20 @@
 			projectRoot = "";
 			targets = (
 				A1B2C3D4E5F6000000001005 /* Watchip */,
+				A1B2C3D4E5F6000000002002 /* WatchipTopShelf */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A1B2C3D4E5F6000000001008 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E5F6000000002005 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -131,7 +209,23 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1B2C3D4E5F6000000002003 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A1B2C3D4E5F600000000200A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = tvos;
+			target = A1B2C3D4E5F6000000002002 /* WatchipTopShelf */;
+			targetProxy = A1B2C3D4E5F600000000200B /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A1B2C3D4E5F600000000100D /* Debug */ = {
@@ -260,6 +354,8 @@
 				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=appletvos*]" = "App Icon & Top Shelf Image";
 				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=appletvsimulator*]" = "App Icon & Top Shelf Image";
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=appletvos*]" = "Watchip-tvOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=appletvsimulator*]" = "Watchip-tvOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
@@ -301,6 +397,8 @@
 				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=appletvos*]" = "App Icon & Top Shelf Image";
 				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=appletvsimulator*]" = "App Icon & Top Shelf Image";
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				"CODE_SIGN_ENTITLEMENTS[sdk=appletvos*]" = "Watchip-tvOS.entitlements";
+				"CODE_SIGN_ENTITLEMENTS[sdk=appletvsimulator*]" = "Watchip-tvOS.entitlements";
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = "";
@@ -335,6 +433,64 @@
 			};
 			name = Release;
 		};
+		A1B2C3D4E5F600000000200D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = WatchipTopShelf.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "WatchipTopShelf-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Watchip;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.filipw99.watchip.TopShelf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Debug;
+		};
+		A1B2C3D4E5F600000000200E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = WatchipTopShelf.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "WatchipTopShelf-Info.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = Watchip;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.filipw99.watchip.TopShelf;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = appletvos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "appletvos appletvsimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 3;
+				TVOS_DEPLOYMENT_TARGET = 17.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -356,6 +512,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A1B2C3D4E5F600000000200C /* Build configuration list for PBXNativeTarget "WatchipTopShelf" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4E5F600000000200D /* Debug */,
+				A1B2C3D4E5F600000000200E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -367,6 +532,10 @@
 
 /* Begin XCSwiftPackageProductDependency section */
 		A1B2C3D4E5F600000000100B /* WatchipKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = WatchipKit;
+		};
+		A1B2C3D4E5F6000000002007 /* WatchipKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = WatchipKit;
 		};

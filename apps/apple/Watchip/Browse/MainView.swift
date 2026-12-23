@@ -3,28 +3,68 @@ import WatchipKit
 
 /// The signed-in app: Home, Libraries, Search and Settings.
 struct MainView: View {
+    enum Tab: Hashable {
+        case home, libraries, search, settings
+    }
+
+    @Environment(AppModel.self) private var app
     let session: Session
+    @State private var tab = Tab.home
+    @State private var homePath = NavigationPath()
 
     var body: some View {
-        TabView {
-            BrowseStack { HomeView() }
+        TabView(selection: $tab) {
+            BrowseStack(path: $homePath) { HomeView() }
                 .tabItem { Label("Home", systemImage: "house") }
+                .tag(Tab.home)
             BrowseStack { LibrariesView() }
                 .tabItem { Label("Libraries", systemImage: "rectangle.stack") }
+                .tag(Tab.libraries)
             BrowseStack { SearchView() }
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tag(Tab.search)
             NavigationStack { SettingsView(session: session) }
                 .tabItem { Label("Settings", systemImage: "gear") }
+                .tag(Tab.settings)
+        }
+        .onChange(of: app.pendingLink, initial: true) { _, link in
+            guard let link, link.serverID == nil || link.serverID == session.id else { return }
+            app.pendingLink = nil
+            Task { await open(link) }
+        }
+    }
+
+    /// Opens or plays the item a Top Shelf link named, on the Home tab.
+    private func open(_ link: AppLink) async {
+        do {
+            let detail = try await session.client.item(link.itemID)
+            // Shows and seasons play the episode to continue with.
+            let target = detail.item.kind.isPlayable ? detail.item : detail.onDeck
+            if link.action == .play, let target {
+                app.play(target, from: Format.resumePosition(of: target) ?? 0)
+            } else {
+                tab = .home
+                homePath = NavigationPath([detail.item])
+            }
+        } catch {
+            app.handle(error)
         }
     }
 }
 
 /// A navigation stack that opens items and libraries.
 struct BrowseStack<Root: View>: View {
+    var path: Binding<NavigationPath>?
     @ViewBuilder var root: () -> Root
+    @State private var ownPath = NavigationPath()
+
+    init(path: Binding<NavigationPath>? = nil, @ViewBuilder root: @escaping () -> Root) {
+        self.path = path
+        self.root = root
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: path ?? $ownPath) {
             root()
                 .navigationDestination(for: Item.self) { item in
                     ItemDetailView(item: item)
@@ -78,8 +118,10 @@ struct HomeView: View {
 
     private func load() async {
         do {
-            home = try await client.home()
+            let home = try await client.home()
+            self.home = home
             error = nil
+            app.updateTopShelf(home)
         } catch {
             if home == nil { self.error = app.handle(error) }
         }
