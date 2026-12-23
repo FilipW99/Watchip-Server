@@ -9,7 +9,7 @@
 /* Begin PBXBuildFile section */
 		A1B2C3D4E5F6000000001009 /* WatchipKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F600000000100B /* WatchipKit */; };
 		A1B2C3D4E5F6000000002006 /* WatchipKit in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D4E5F6000000002007 /* WatchipKit */; };
-		A1B2C3D4E5F6000000002008 /* WatchipTopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000002000 /* WatchipTopShelf.appex */; platformFilter = tvos; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		A1B2C3D4E5F6000000002008 /* WatchipTopShelf.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000002000 /* WatchipTopShelf.appex */; platformFilters = (tvos, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -221,7 +221,9 @@
 /* Begin PBXTargetDependency section */
 		A1B2C3D4E5F600000000200A /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			platformFilter = tvos;
+			platformFilters = (
+				tvos,
+			);
 			target = A1B2C3D4E5F6000000002002 /* WatchipTopShelf */;
 			targetProxy = A1B2C3D4E5F600000000200B /* PBXContainerItemProxy */;
 		};
