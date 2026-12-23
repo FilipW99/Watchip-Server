@@ -13,7 +13,7 @@ Public (no token), CORS open to any origin.
   "product": "watchip",
   "id": "0f8c2e4a-9b1d-4c3e-8a57-2d6f1e9b3c40",
   "name": "Watchip",
-  "version": "0.4.0",
+  "version": "1.0.0",
   "api_version": 1,
   "setup_required": false
 }
