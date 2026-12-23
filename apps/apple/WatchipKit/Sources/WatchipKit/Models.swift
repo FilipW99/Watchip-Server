@@ -343,15 +343,39 @@ public enum PlayMethod: String, LenientEnum {
 public struct SubtitleTiming: Decodable, Sendable, Hashable {
     public var offset: Double
     public var speed: Double
+    /// Set in a player rather than found by syncing to the speech.
+    public var manual: Bool
+    /// What syncing to the speech found, once it has run: "synced",
+    /// "in_sync" or "unsure".
+    public var sync: String?
 
-    public init(offset: Double, speed: Double) {
+    public init(offset: Double, speed: Double, manual: Bool = false, sync: String? = nil) {
         self.offset = offset
         self.speed = speed
+        self.manual = manual
+        self.sync = sync
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case offset, speed, manual, sync
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        offset = try c.decodeIfPresent(Double.self, forKey: .offset) ?? 0
+        speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? 1
+        manual = try c.decodeIfPresent(Bool.self, forKey: .manual) ?? false
+        sync = try c.decodeIfPresent(String.self, forKey: .sync)
     }
 
     /// The time a cue was written for, given where playback is.
     public func cueTime(at playerTime: Double) -> Double {
         speed > 0 ? (playerTime - offset) / speed : playerTime
+    }
+
+    /// Whether the cues are shown where the file says.
+    public var isUnchanged: Bool {
+        abs(offset) < 0.0005 && abs(speed - 1) < 1e-6
     }
 }
 

@@ -62,6 +62,7 @@ final class AppModel {
     }
 
     func showServers() {
+        playback?.close()
         screen = .servers
     }
 
@@ -132,6 +133,7 @@ final class AppModel {
 
     func signOut() async {
         guard let session else { return }
+        playback?.close()
         try? await session.client.logout()
         tokens.setToken(nil, for: session.server.id)
         var server = session.server
@@ -164,7 +166,9 @@ final class AppModel {
 
     /// Plays a movie or episode from `position` seconds.
     func play(_ item: Item, from position: Double) {
-        guard let session, playback == nil, item.kind.isPlayable else { return }
+        guard let session, item.kind.isPlayable else { return }
+        // A video still playing in picture in picture gives way.
+        playback?.close()
         let coordinator = PlaybackCoordinator(app: self, client: session.client, item: item, position: position)
         playback = coordinator
         coordinator.present()
