@@ -39,6 +39,11 @@ object Icons {
         "M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM4 12h4v2H4v-2zm10 6H4v-2h10v2z" +
             "m6 0h-4v-2h4v2zm0-4H10v-2h10v2z",
     )
+    val PictureInPicture = icon(
+        "PictureInPicture",
+        "M19 11h-8v6h8v-6zm4 8V4.98C23 3.88 22.1 3 21 3H3c-1.1 0-2 .88-2 1.98V19c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2z" +
+            "m-2 .02H3V4.97h18v14.05z",
+    )
     val Audio = icon(
         "Audio",
         "M12 3v9.28c-.47-.17-.97-.28-1.5-.28C8.01 12 6 14.01 6 16.5S8.01 21 10.5 21c2.31 0 4.2-1.75 4.45-4H15V6h4V3h-7z",

@@ -73,6 +73,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.toAndroidRectF
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -85,6 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.core.graphics.toRect
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -120,7 +124,7 @@ private object Unattended {
     var count = 0
 }
 
-private enum class Menu { Audio, Subtitles }
+private enum class Menu { Audio, Subtitles, Timing, Online }
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -134,7 +138,10 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
         onDispose { playback.release() }
     }
     FullScreen(layout.tv)
+    // Closing the picture-in-picture window stops the activity too.
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { playback.player.pause() }
+    val pip = rememberPictureInPicture(playback)
+    val inPip = pip?.active == true
 
     var controls by remember { mutableStateOf(true) }
     var menu by remember { mutableStateOf<Menu?>(null) }
@@ -196,9 +203,17 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
             controls = false
         }
     }
-    LaunchedEffect(controls, upNextShown, stillWatching) {
+    LaunchedEffect(inPip) {
+        if (inPip) {
+            controls = false
+            menu = null
+        }
+    }
+    LaunchedEffect(controls, upNextShown, stillWatching, menu) {
         runCatching {
             when {
+                // Menus and the timing panel focus their own first button.
+                menu != null || inPip -> Unit
                 controls -> playFocus.requestFocus()
                 upNextShown || stillWatching -> cardFocus.requestFocus()
                 else -> rootFocus.requestFocus()
@@ -284,17 +299,24 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
             },
             update = { view -> view.player = playback.player },
             onRelease = { view -> view.player = null },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned { coordinates ->
+                    pip?.videoBounds = coordinates.boundsInWindow().toAndroidRectF().toRect()
+                },
         )
 
         val cues = playback.cues?.at(playback.cueTime(position)).orEmpty()
-        SubtitleOverlay(cues, raised = controls, notice = playback.notice)
+        SubtitleOverlay(cues, raised = controls, notice = playback.notice.takeIf { !inPip }, small = inPip)
 
         if (playback.buffering && playback.error == null) {
-            CircularProgressIndicator(Modifier.align(Alignment.Center).size(56.dp), color = Palette.Accent)
+            CircularProgressIndicator(
+                Modifier.align(Alignment.Center).size(if (inPip) 24.dp else 56.dp),
+                color = Palette.Accent,
+            )
         }
 
-        AnimatedVisibility(controls && playback.error == null, enter = fadeIn(), exit = fadeOut()) {
+        AnimatedVisibility(controls && !inPip && playback.error == null, enter = fadeIn(), exit = fadeOut()) {
             Controls(
                 playback = playback,
                 position = position,
@@ -304,11 +326,12 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
                 onBack = { navigator.back() },
                 onMenu = { menu = it },
                 onNext = { playNext(automatic = false) },
+                onPip = pip?.let { { it.enter(playback) } },
                 onTouch = { touched++ },
             )
         }
 
-        if (playback.error == null && !controls && next != null && (upNextShown || stillWatching)) {
+        if (playback.error == null && !controls && !inPip && menu == null && next != null && (upNextShown || stillWatching)) {
             UpNextCard(
                 next = next,
                 api = api,
@@ -329,13 +352,15 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(message, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    PrimaryButton("Try again", { playback.retry() }, modifier = Modifier.focusRequester(playFocus))
-                    SecondaryButton("Back", { navigator.back() })
+                if (!inPip) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        PrimaryButton("Try again", { playback.retry() }, modifier = Modifier.focusRequester(playFocus))
+                        SecondaryButton("Back", { navigator.back() })
+                    }
                 }
             }
-            LaunchedEffect(message) { runCatching { playFocus.requestFocus() } }
+            LaunchedEffect(message, inPip) { runCatching { playFocus.requestFocus() } }
         }
 
         when (menu) {
@@ -349,16 +374,37 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
                 },
                 onDismiss = { menu = null },
             )
-            Menu.Subtitles -> TrackMenu(
-                title = "Subtitles",
-                options = listOf("none" to "Off") + playback.subtitles.map { it.id to subtitleLabel(it) },
-                selected = playback.subtitleId ?: "none",
-                onChoose = { key ->
-                    menu = null
-                    playback.chooseSubtitle(playback.subtitles.find { it.id == key })
-                },
-                onDismiss = { menu = null },
-            )
+            Menu.Subtitles -> {
+                val none = playback.subtitles.isEmpty()
+                TrackMenu(
+                    title = "Subtitles",
+                    options = if (none) emptyList() else listOf("none" to "Off") + playback.subtitles.map { it.id to subtitleLabel(it) },
+                    selected = playback.subtitleId ?: "none",
+                    onChoose = { key ->
+                        menu = null
+                        playback.chooseSubtitle(playback.subtitles.find { it.id == key })
+                    },
+                    onDismiss = { menu = null },
+                    actions = listOfNotNull(
+                        ("timing" to "Timing\u2026").takeIf { playback.timedTrack != null },
+                        ("online" to "Search online\u2026").takeIf { playback.canSearchOnline },
+                    ),
+                    onAction = { key -> menu = if (key == "timing") Menu.Timing else Menu.Online },
+                    note = listOfNotNull(
+                        "This video has no subtitles.".takeIf { none },
+                        "To find subtitles online, an admin can add a SubDL key under Settings, Subtitles."
+                            .takeIf { !playback.canSearchOnline },
+                    ).joinToString(" ").ifEmpty { null },
+                )
+            }
+            Menu.Timing -> {
+                if (playback.timedTrack == null) {
+                    LaunchedEffect(Unit) { menu = null }
+                } else {
+                    SubtitleTimingPanel(playback, onClose = { menu = null }, modifier = Modifier.align(Alignment.TopCenter))
+                }
+            }
+            Menu.Online -> OnlineSubtitlesDialog(api, playback, onClose = { menu = null })
             null -> Unit
         }
     }
@@ -374,6 +420,8 @@ private fun Controls(
     onBack: () -> Unit,
     onMenu: (Menu) -> Unit,
     onNext: () -> Unit,
+    /** Null where the device has no picture in picture. */
+    onPip: (() -> Unit)?,
     onTouch: () -> Unit,
 ) {
     val layout = LocalLayout.current
@@ -434,6 +482,7 @@ private fun Controls(
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
                     if (playback.audioStreams.size > 1) RoundIconButton(Icons.Audio, "Audio", { onMenu(Menu.Audio) })
                     RoundIconButton(Icons.Subtitles, "Subtitles", { onMenu(Menu.Subtitles) })
+                    if (onPip != null) RoundIconButton(Icons.PictureInPicture, "Picture in picture", onPip)
                 }
             }
         }
@@ -495,9 +544,10 @@ private fun SeekBar(position: Double, duration: Double?, onSeek: (Double) -> Uni
 
 /** Text subtitles, drawn over the video in white with a dark outline. */
 @Composable
-private fun SubtitleOverlay(cues: List<Cue>, raised: Boolean, notice: String?) {
+private fun SubtitleOverlay(cues: List<Cue>, raised: Boolean, notice: String?, small: Boolean) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val size = (maxHeight.value * 0.048f).coerceIn(16f, 40f).sp
+        // The picture-in-picture window is only a couple of hundred dp tall.
+        val size = (maxHeight.value * 0.048f).coerceIn(if (small) 9f else 16f, 40f).sp
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -574,8 +624,14 @@ private fun TrackMenu(
     selected: String?,
     onChoose: (String) -> Unit,
     onDismiss: () -> Unit,
+    /** Rows after the tracks that open something, such as "Timing…". */
+    actions: List<Pair<String, String>> = emptyList(),
+    onAction: (String) -> Unit = {},
+    note: String? = null,
 ) {
     val first = remember { FocusRequester() }
+    // The remote starts on the chosen track, or the first action when there are none.
+    val focusAction = options.none { it.first == selected }
     Dialog(onDismissRequest = onDismiss) {
         Column(
             Modifier
@@ -606,6 +662,23 @@ private fun TrackMenu(
                         Text(label, style = MaterialTheme.typography.bodyLarge)
                     }
                 }
+                items(actions, key = { "action:" + it.first }) { (key, label) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .then(if (focusAction && key == actions.first().first) Modifier.focusRequester(first) else Modifier)
+                            .focusRing(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onAction(key) }
+                            .padding(start = 52.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodyLarge, color = Palette.Accent)
+                    }
+                }
+            }
+            if (note != null) {
+                Text(note, style = MutedText, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
             }
         }
     }
@@ -639,7 +712,7 @@ private fun FullScreen(tv: Boolean) {
     }
 }
 
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null

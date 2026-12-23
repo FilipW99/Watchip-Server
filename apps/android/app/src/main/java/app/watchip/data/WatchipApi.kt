@@ -5,6 +5,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.serializer
 import okhttp3.Call
 import okhttp3.Callback
@@ -129,6 +130,29 @@ class WatchipApi(
 
     suspend fun syncSubtitles(itemId: Long, request: SubtitleSyncRequest): SubtitleSyncResult =
         send("POST", "/api/items/$itemId/subtitles/sync", encode(request))
+
+    /** Moves a text track's subtitles; kept on the server for everyone who plays the file. */
+    suspend fun setSubtitleTiming(itemId: Long, update: SubtitleTimingUpdate): SubtitleTiming =
+        send("PUT", "/api/items/$itemId/subtitles/timing", encode(update))
+
+    /** Searches the subtitle sites the server is set up with; [language] null for its first suggestion. */
+    suspend fun searchSubtitles(itemId: Long, language: String?, fileId: Long?): OnlineSubtitleSearch {
+        val query = listOfNotNull(
+            language?.let { "language=${URLEncoder.encode(it, "UTF-8")}" },
+            fileId?.let { "file_id=$it" },
+        ).joinToString("&")
+        return get("/api/items/$itemId/subtitles/online" + if (query.isEmpty()) "" else "?$query")
+    }
+
+    /** Downloads a search result next to the video and adds it to the playback session. */
+    suspend fun downloadSubtitle(itemId: Long, candidate: OnlineSubtitle, fileId: Long?, sessionId: String?): SubtitleDownload {
+        val body = buildJsonObject {
+            put("candidate", candidate.json)
+            fileId?.let { put("file_id", it) }
+            sessionId?.let { put("session_id", it) }
+        }
+        return send("POST", "/api/items/$itemId/subtitles/online", body.toString())
+    }
 
     /** A text subtitle track as WebVTT, and whether the server is still reading it (202). */
     suspend fun subtitleText(url: HttpUrl): Pair<String, Boolean> {

@@ -146,9 +146,9 @@ fun TopBar(title: String, onSearch: (() -> Unit)? = null, onSettings: (() -> Uni
 }
 
 @Composable
-fun Chip(text: String, selected: Boolean = false, onClick: () -> Unit) {
+fun Chip(text: String, modifier: Modifier = Modifier, selected: Boolean = false, onClick: () -> Unit) {
     Box(
-        Modifier
+        modifier
             .focusRing(RoundedCornerShape(50))
             .clip(RoundedCornerShape(50))
             .background(if (selected) Palette.Accent else Palette.Raised)

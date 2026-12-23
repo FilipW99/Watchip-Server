@@ -7,6 +7,11 @@ package app.watchip.data
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 val ApiJson = Json {
     ignoreUnknownKeys = true
@@ -264,6 +269,58 @@ data class SubtitleSyncRequest(
 data class SubtitleSyncResult(
     val timing: SubtitleTiming? = null,
     val result: String,
+)
+
+/** Timing set by hand in the player: a cue for time t is shown at speed * t + offset. */
+@Serializable
+data class SubtitleTimingUpdate(
+    @SerialName("session_id") val sessionId: String,
+    val track: String,
+    val offset: Double,
+    val speed: Double? = null,
+)
+
+/** Subtitles found online for a file (`GET /api/items/{id}/subtitles/online`). */
+@Serializable
+data class OnlineSubtitleSearch(
+    /** The language searched, ISO 639-2/B. */
+    val language: String,
+    /** Languages to offer first. */
+    val languages: List<String> = emptyList(),
+    val providers: List<SubtitleProvider> = emptyList(),
+    /** Best first; kept as sent, since a download sends one back unchanged. */
+    val results: List<JsonObject> = emptyList(),
+    /** Subtitle sites that failed, with why. */
+    val errors: List<String> = emptyList(),
+) {
+    val candidates: List<OnlineSubtitle> get() = results.map(::OnlineSubtitle)
+}
+
+@Serializable
+data class SubtitleProvider(val key: String, val name: String = key)
+
+/** One search result. */
+class OnlineSubtitle(val json: JsonObject) {
+    private fun text(key: String) = json[key]?.let { runCatching { it.jsonPrimitive.contentOrNull }.getOrNull() }
+    private fun flag(key: String) = json[key]?.let { runCatching { it.jsonPrimitive.booleanOrNull }.getOrNull() } == true
+
+    val provider: String get() = text("provider").orEmpty()
+    val id: String get() = text("id").orEmpty()
+    val release: String? get() = text("release")
+    /** Made for this exact file, so it should be in sync. */
+    val hashMatch: Boolean get() = flag("hash_match")
+    val hearingImpaired: Boolean get() = flag("hearing_impaired")
+    /** Only translates the parts in another language. */
+    val forced: Boolean get() = flag("forced")
+    val machineTranslated: Boolean get() = flag("machine_translated")
+    val downloads: Long? get() = json["downloads"]?.let { runCatching { it.jsonPrimitive.longOrNull }.getOrNull() }
+}
+
+/** What a download added to the playback session. */
+@Serializable
+data class SubtitleDownload(
+    @SerialName("track_id") val trackId: String? = null,
+    val subtitles: List<SubtitleTrack>? = null,
 )
 
 @Serializable
