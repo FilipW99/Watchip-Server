@@ -1,0 +1,62 @@
+name: Apple app
+
+# Builds the iPhone/iPad/Apple TV app in apps/apple. Separate from the
+# server's CI and releases, and only runs when the app changes.
+
+on:
+  push:
+    branches: [main]
+    paths: ['apps/apple/**', '.github/workflows/apple.yml']
+  pull_request:
+    paths: ['apps/apple/**', '.github/workflows/apple.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kit:
+    name: WatchipKit tests (Linux)
+    runs-on: ubuntu-latest
+    container: swift:6.2-noble
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test --package-path apps/apple/WatchipKit
+
+  build:
+    name: Build (${{ matrix.platform }})
+    # An Intel Mac: GitHub is short of Apple-silicon Macs, and jobs waiting
+    # for one are cancelled after 15 minutes without running.
+    runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [iOS, tvOS]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Xcode
+        run: xcodebuild -version
+      - name: Test WatchipKit on macOS
+        if: matrix.platform == 'iOS'
+        run: swift test --package-path apps/apple/WatchipKit
+      - name: Build for the ${{ matrix.platform }} simulator
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project apps/apple/Watchip.xcodeproj \
+            -scheme Watchip \
+            -destination 'generic/platform=${{ matrix.platform }} Simulator' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
+      # Surface compile errors as annotations on the commit or PR.
+      - name: Annotate errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -E '(error|fatal error): ' build.log | sort -u | head -40 | while IFS= read -r line; do
+            echo "::error title=Xcode (${{ matrix.platform }})::$line"
+          done
