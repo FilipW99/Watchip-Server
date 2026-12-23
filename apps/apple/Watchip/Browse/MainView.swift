@@ -3,28 +3,57 @@ import WatchipKit
 
 /// The signed-in app: Home, Libraries, Search and Settings.
 struct MainView: View {
+    enum Tab: Hashable {
+        case home, libraries, search, settings
+    }
+
+    @Environment(AppModel.self) private var app
     let session: Session
+    @State private var tab = Tab.home
+    @State private var homePath = NavigationPath()
 
     var body: some View {
-        TabView {
-            BrowseStack { HomeView() }
+        TabView(selection: $tab) {
+            BrowseStack(path: $homePath) { HomeView() }
                 .tabItem { Label("Home", systemImage: "house") }
+                .tag(Tab.home)
             BrowseStack { LibrariesView() }
                 .tabItem { Label("Libraries", systemImage: "rectangle.stack") }
+                .tag(Tab.libraries)
             BrowseStack { SearchView() }
                 .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                .tag(Tab.search)
             NavigationStack { SettingsView(session: session) }
                 .tabItem { Label("Settings", systemImage: "gear") }
+                .tag(Tab.settings)
+        }
+        .onChange(of: app.pendingLink, initial: true) { _, link in
+            guard let link, link.serverID == nil || link.serverID == session.id else { return }
+            app.pendingLink = nil
+            Task { await app.follow(link) }
+        }
+        .onChange(of: app.linkedItem) { _, item in
+            guard let item else { return }
+            app.linkedItem = nil
+            tab = .home
+            homePath = NavigationPath([item])
         }
     }
 }
 
 /// A navigation stack that opens items and libraries.
 struct BrowseStack<Root: View>: View {
+    var path: Binding<NavigationPath>?
     @ViewBuilder var root: () -> Root
+    @State private var ownPath = NavigationPath()
+
+    init(path: Binding<NavigationPath>? = nil, @ViewBuilder root: @escaping () -> Root) {
+        self.path = path
+        self.root = root
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: path ?? $ownPath) {
             root()
                 .navigationDestination(for: Item.self) { item in
                     ItemDetailView(item: item)
@@ -78,8 +107,10 @@ struct HomeView: View {
 
     private func load() async {
         do {
-            home = try await client.home()
+            let home = try await client.home()
+            self.home = home
             error = nil
+            app.updateTopShelf(home)
         } catch {
             if home == nil { self.error = app.handle(error) }
         }

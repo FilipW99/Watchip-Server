@@ -199,9 +199,9 @@ public final class WatchipClient: Sendable {
         return try decode(T.self, from: data)
     }
 
-    func call<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B) async throws -> T {
+    func call<T: Decodable, B: Encodable>(_ method: String, _ path: String, body: B, timeout: TimeInterval? = nil) async throws -> T {
         let encoded = try Self.encoder.encode(body)
-        let (data, _) = try await send(makeRequest(method, path, body: encoded))
+        let (data, _) = try await send(makeRequest(method, path, body: encoded, timeout: timeout))
         return try decode(T.self, from: data)
     }
 

@@ -8,17 +8,20 @@ audio), so the server converts less.
 ## Layout
 
 ```text
-Watchip.xcodeproj    One target for all three devices (Xcode 26 or later)
-Watchip-Info.plist   Network permissions (see below)
+Watchip.xcodeproj    One app target for all three devices (Xcode 26 or
+                     later), plus the Apple TV's Top Shelf extension
+Watchip-Info.plist   Network permissions (see below), the watchip:// links
 Watchip/             The app: SwiftUI screens and the player
   App/               Start-up, which server is open, who is signed in
   Connect/           Choosing a server and signing in
   Browse/            Home, libraries, search, item pages
-  Player/            AVPlayerViewController, progress, subtitles
+  Player/            AVPlayerViewController, progress, subtitles, Up next
   Settings/
+WatchipTopShelf/     The Top Shelf extension (Apple TV only)
 WatchipKit/          Everything that doesn't draw, as a Swift package:
                      the API client, checking and finding servers, saved
-                     servers, WebVTT subtitles, what the device plays
+                     servers, WebVTT subtitles, what the device plays,
+                     what the Top Shelf shows
 ```
 
 How apps find servers, check addresses and sign in is shared with the other
@@ -30,7 +33,11 @@ Open `Watchip.xcodeproj` in Xcode, pick the *Watchip* scheme and an iPhone,
 iPad or Apple TV simulator, and run. To run it on your own device, choose
 your team under *Signing & Capabilities* (a free Apple ID works, but the app
 then stops opening after 7 days) and, if Xcode says the bundle identifier is
-taken, change it to something of your own.
+taken, change it to something of your own. On Apple TV, change the App
+Group under *Signing & Capabilities* of both the *Watchip* and
+*WatchipTopShelf* targets to one of your own as well (and in
+`TopShelfSnapshot.appGroup`), or remove it there: the app then runs without
+a Top Shelf.
 
 From the command line:
 
@@ -68,9 +75,40 @@ subtitles (PGS, VobSub) are burned in by the server. On Apple TV the
 *Subtitles* and *Audio* menus are in the player's info bar; on iPhone and
 iPad a *Subtitles & audio* button appears with the player's controls.
 
-Progress is saved every 10 seconds, on pause and on leaving, and the next
-episode starts by itself (unless turned off in the web client's
-*Settings → Playback*), up to three in a row without a button press.
+Like the web client, the *Subtitles* menu has:
+
+- **Timing…** for the subtitle shown: show it 0.1 or 1 second earlier or
+  later, *Sync to the speech* (the server lines it up with the audio), or
+  *Reset*. Changes are saved on the server for that subtitle, for every
+  device. A downloaded subtitle is synced to the speech by itself the first
+  time it is shown.
+- **Find online…**: searches the subtitle sites the server is set up for
+  (OpenSubtitles, SubDL) in a chosen language, best matches for the file
+  first, and downloads the one picked.
+
+Progress is saved every 10 seconds, on pause and on leaving. In the last 30
+seconds of an episode (5% of short ones) an *Up next* card shows the next
+episode with a countdown; it starts by itself at the end (unless turned off
+in the web client's *Settings → Playback*), up to three in a row without a
+button press, then asks *Still watching?*. On Apple TV the card's buttons
+are in the player's info bar; on iPhone and iPad they are on the card.
+
+Picture in picture works on iPhone, iPad and Apple TV: swipe home or use
+the player's button, and the video keeps playing in a corner while you
+browse. Subtitles drawn by the app don't show in the small window.
+
+## Top Shelf
+
+On Apple TV, with Watchip in the top row of the Home Screen, the Top Shelf
+shows *Continue watching* and what was recently added to the first two
+libraries. Picking an item opens its page; the play button plays it (or,
+for a show, the episode to continue with).
+
+The extension can't sign in, so the app saves what to show (item names,
+progress and picture addresses, which need no sign-in) in an App Group
+shared with the extension whenever Home loads or a video ends, and clears
+it on signing out. Items open the app with `watchip://item/<id>` and
+`watchip://play/<id>` links that also name the server.
 
 ## Network permissions
 
@@ -83,8 +121,5 @@ episode starts by itself (unless turned off in the web client's
 
 ## Not done yet
 
-- Picture in picture (off for now), and an *Up next* card before the end.
-- Subtitle timing changes and online subtitle search, which the web client
-  has.
 - Downloads for offline viewing.
-- A Top Shelf extension on Apple TV.
+- Subtitles in picture in picture.

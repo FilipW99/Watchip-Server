@@ -83,7 +83,7 @@ import Testing
         #expect(play.audioStreams.map(\.index) == [1, 2])
         #expect(play.audioStreams[0].isDefault)
         #expect(play.subtitles[0].webVTTPath == "/api/play/s1/subtitles/3.vtt")
-        #expect(play.subtitles[0].timing == SubtitleTiming(offset: 0.5, speed: 1))
+        #expect(play.subtitles[0].timing == SubtitleTiming(offset: 0.5, speed: 1, sync: "synced"))
         #expect(play.subtitles[1].webVTTPath == nil)
         #expect(Format.subtitleLabel(play.subtitles[0], number: 1) == "English (SDH)")
         #expect(Format.subtitleLabel(play.subtitles[1], number: 2) == "Swedish (Forced, PGS)")

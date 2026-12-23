@@ -32,6 +32,11 @@ final class AppModel {
     private(set) var contentVersion = 0
     /// The player, while one is open.
     private(set) var playback: PlaybackCoordinator?
+    /// A link that came while starting up or switching servers; the
+    /// signed-in screen follows it once it's open.
+    var pendingLink: AppLink?
+    /// An item a link asked to open; the signed-in screen shows it on Home.
+    var linkedItem: Item?
 
     @ObservationIgnored private let tokens: TokenStore
     @ObservationIgnored private let defaults: UserDefaults
@@ -62,6 +67,7 @@ final class AppModel {
     }
 
     func showServers() {
+        playback?.close()
         screen = .servers
     }
 
@@ -132,8 +138,10 @@ final class AppModel {
 
     func signOut() async {
         guard let session else { return }
+        playback?.close()
         try? await session.client.logout()
         tokens.setToken(nil, for: session.server.id)
+        clearTopShelf()
         var server = session.server
         server.user = nil
         list.update(server)
@@ -142,6 +150,9 @@ final class AppModel {
     }
 
     func remove(_ server: SavedServer) {
+        if TopShelfSnapshot.load(from: UserDefaults(suiteName: TopShelfSnapshot.appGroup))?.serverID == server.id {
+            clearTopShelf()
+        }
         tokens.setToken(nil, for: server.id)
         list.remove(server.id)
         list.save(to: defaults)
@@ -164,15 +175,25 @@ final class AppModel {
 
     /// Plays a movie or episode from `position` seconds.
     func play(_ item: Item, from position: Double) {
-        guard let session, playback == nil, item.kind.isPlayable else { return }
+        guard let session, item.kind.isPlayable else { return }
         let coordinator = PlaybackCoordinator(app: self, client: session.client, item: item, position: position)
+        let previous = playback
         playback = coordinator
-        coordinator.present()
+        if let previous {
+            // A video still playing (in picture in picture, or when the Top
+            // Shelf starts another) gives way first.
+            previous.close { coordinator.present() }
+        } else {
+            coordinator.present()
+        }
     }
 
-    func playbackEnded() {
-        playback = nil
+    func playbackEnded(_ coordinator: PlaybackCoordinator) {
+        if playback === coordinator {
+            playback = nil
+        }
         contentVersion += 1
+        refreshTopShelf()
     }
 
     func contentChanged() {

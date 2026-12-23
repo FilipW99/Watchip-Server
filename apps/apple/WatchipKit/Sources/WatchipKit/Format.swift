@@ -55,9 +55,60 @@ public enum Format {
     /// "English", "Swedish", or the code when the system doesn't know it.
     public static func language(_ code: String?) -> String? {
         guard let code, !code.isEmpty, code != "und" else { return nil }
-        return Locale(identifier: "en").localizedString(forLanguageCode: code)
-            ?? Locale.current.localizedString(forLanguageCode: code)
+        return languageNames[code]
+            ?? languageAliases[code]
+            ?? Locale(identifier: "en").localizedString(forLanguageCode: code)
             ?? code
+    }
+
+    /// Languages to search subtitles in, by name: the server's ISO 639-2/B
+    /// codes, as in the web client.
+    public static let subtitleLanguages: [String] = languageNames.keys.sorted {
+        languageNames[$0]! < languageNames[$1]!
+    }
+
+    /// ISO 639-2/B codes (the server's) and their English names.
+    static let languageNames: [String: String] = [
+        "eng": "English", "swe": "Swedish", "nor": "Norwegian", "dan": "Danish", "fin": "Finnish",
+        "ice": "Icelandic", "ger": "German", "fre": "French", "spa": "Spanish", "ita": "Italian",
+        "por": "Portuguese", "dut": "Dutch", "pol": "Polish", "cze": "Czech", "slo": "Slovak",
+        "slv": "Slovenian", "hrv": "Croatian", "srp": "Serbian", "bos": "Bosnian", "hun": "Hungarian",
+        "rum": "Romanian", "bul": "Bulgarian", "gre": "Greek", "tur": "Turkish", "rus": "Russian",
+        "ukr": "Ukrainian", "est": "Estonian", "lav": "Latvian", "lit": "Lithuanian", "ara": "Arabic",
+        "heb": "Hebrew", "per": "Persian", "hin": "Hindi", "tha": "Thai", "vie": "Vietnamese",
+        "ind": "Indonesian", "may": "Malay", "chi": "Chinese", "jpn": "Japanese", "kor": "Korean",
+        "cat": "Catalan", "baq": "Basque", "glg": "Galician", "gle": "Irish", "wel": "Welsh",
+        "alb": "Albanian", "mac": "Macedonian", "tam": "Tamil", "tel": "Telugu", "ben": "Bengali",
+        "urd": "Urdu", "tgl": "Tagalog", "lat": "Latin",
+    ]
+
+    /// ISO 639-2/T spellings (used by MP4 files) of the codes above.
+    static let languageAliases: [String: String] = [
+        "deu": "German", "fra": "French", "nld": "Dutch", "zho": "Chinese", "ces": "Czech",
+        "slk": "Slovak", "ron": "Romanian", "ell": "Greek", "fas": "Persian", "isl": "Icelandic",
+        "msa": "Malay", "eus": "Basque", "cym": "Welsh", "sqi": "Albanian", "mkd": "Macedonian",
+        "nob": "Norwegian", "nno": "Norwegian",
+    ]
+
+    /// "Shown 1.5 seconds later", "Shown matched to the video's frame rate
+    /// and 0.3 seconds earlier", or "As in the subtitle file".
+    public static func timing(_ timing: SubtitleTiming?) -> String {
+        guard let timing, !timing.isUnchanged else { return "As in the subtitle file" }
+        var parts: [String] = []
+        if abs(timing.speed - 1) >= 1e-6 { parts.append("matched to the video's frame rate") }
+        if abs(timing.offset) >= 0.05 {
+            parts.append("\(seconds(timing.offset)) \(timing.offset > 0 ? "later" : "earlier")")
+        }
+        guard !parts.isEmpty else { return "As in the subtitle file" }
+        return "Shown " + parts.joined(separator: " and ")
+    }
+
+    /// "0.3 seconds", "1 second".
+    /// "1 second", "0.1 seconds", "2.5 seconds".
+    public static func seconds(_ value: Double) -> String {
+        let rounded = (abs(value) * 10).rounded() / 10
+        let text = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
+        return "\(text) \(rounded == 1 ? "second" : "seconds")"
     }
 
     /// "English (SDH)", "Swedish · Forced", "Track 3".

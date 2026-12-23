@@ -16,6 +16,18 @@
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Watchip looks for your Watchip server on your home network and plays videos from it.</string>
+	<!-- watchip://item/12 and watchip://play/12, opened from the Top Shelf. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.github.filipw99.watchip</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>watchip</string>
+			</array>
+		</dict>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>
