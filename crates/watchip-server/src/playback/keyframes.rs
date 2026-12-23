@@ -198,7 +198,7 @@ async fn scan(state: &AppState, file: &MediaFile, stream_index: i64) -> Outcome 
 }
 
 /// Whether someone is watching, or a library scan is running.
-fn busy(state: &AppState) -> bool {
+pub(crate) fn busy(state: &AppState) -> bool {
     let recent = now() - IDLE_SECS;
     state.playback.list().iter().any(|s| s.last_access > recent) || !state.tasks.all().is_empty()
 }

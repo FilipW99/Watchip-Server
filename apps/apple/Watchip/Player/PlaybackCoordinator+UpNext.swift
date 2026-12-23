@@ -3,15 +3,16 @@ import UIKit
 import WatchipKit
 
 /// "Up next": near the end of an episode the player offers the next one,
-/// and starts it by itself when the episode ends (unless the user turned
-/// autoplay off in Settings → Playback). After three episodes in a row
-/// without anyone touching the player, it asks instead, so a sleeping
-/// viewer doesn't play through a whole season. Like the web client.
+/// and starts it by itself (unless the user turned autoplay off in
+/// Settings → Playback). When the server found where the end credits
+/// start, the card appears then and the next episode starts a few seconds
+/// after it does; "Watch credits" hides the card and lets them play, and
+/// the next episode starts when they end. Otherwise the card appears in the
+/// last half minute and the next episode starts when this one ends. After
+/// three episodes in a row without anyone touching the player, it asks
+/// instead, so a sleeping viewer doesn't play through a whole season. Like
+/// the web client.
 extension PlaybackCoordinator {
-    /// The card appears this many seconds before the end...
-    static let upNextLead: Double = 30
-    /// ...or in the last 5% of short videos, so it never covers much of them.
-    static let upNextShare: Double = 0.05
     /// Episodes started by autoplay in a row before asking "Still watching?".
     static let unattendedLimit = 3
 
@@ -41,25 +42,41 @@ extension PlaybackCoordinator {
         #endif
     }
 
-    /// Called on every tick: shows, updates or hides the card.
+    /// Called on every tick: shows, updates or hides the card, or else the
+    /// Skip intro button.
     func updateUpNext() {
-        let next = detail?.nextEpisode
-        let duration = duration ?? 0
-        let lead = duration > 0 ? min(Self.upNextLead, duration * Self.upNextShare) : 0
-        let remaining = max(0, duration - position)
-        let nearEnd = lead > 0 && remaining <= lead
-        // Seeking back out of the last seconds undoes Cancel.
-        if !nearEnd && !upNextWaiting { upNextCancelled = false }
+        let now = position
+        let schedule = UpNextSchedule(duration: duration ?? 0, markers: play?.markers ?? [])
+        let nearEnd = schedule.nearEnd(at: now)
+        // Seeking back out of the last seconds (or the credits) undoes
+        // Cancel and Watch credits.
+        if !nearEnd && !upNextWaiting {
+            upNextCancelled = false
+            watchingCredits = false
+            creditsCountdownFrom = nil
+        }
 
-        guard let next, play != nil, !closed, !pictureInPicture, !upNextCancelled, nearEnd || upNextWaiting else {
+        guard let next = detail?.nextEpisode, play != nil, !closed, !pictureInPicture, !upNextCancelled,
+              upNextWaiting || (nearEnd && !watchingCredits) else {
             hideUpNext()
+            updateSkip(at: now)
             return
         }
+        let credits = schedule.credits
+        if credits != nil && creditsCountdownFrom == nil { creditsCountdownFrom = now }
+        let playAt = schedule.playAt(countdownFrom: creditsCountdownFrom)
         let stillWatching = autoplayNext && autoplayed >= Self.unattendedLimit
         let countingDown = autoplayNext && !stillWatching && !upNextWaiting
+        // With the credits found, the countdown ends before the episode
+        // does (at the very end, the end of the video starts the next one).
+        if countingDown && credits != nil && now >= playAt && playAt < schedule.duration {
+            ended()
+            return
+        }
+
         let label: String
         if countingDown {
-            let seconds = Int(remaining.rounded(.up))
+            let seconds = Int(max(0, playAt - now).rounded(.up))
             label = "Next episode in \(seconds) \(seconds == 1 ? "second" : "seconds")"
         } else if stillWatching && upNextWaiting {
             label = "Still watching?"
@@ -68,7 +85,14 @@ extension PlaybackCoordinator {
         }
         let title = [Format.episodeCode(next), next.title].compactMap { $0 }.joined(separator: " · ")
         let playTitle = countingDown ? "Play now" : "Play"
-        let otherTitle = upNextWaiting ? "Back" : (countingDown ? "Cancel" : "Hide")
+        let otherTitle: String
+        if upNextWaiting {
+            otherTitle = "Back"
+        } else if credits != nil {
+            otherTitle = "Watch credits"
+        } else {
+            otherTitle = countingDown ? "Cancel" : "Hide"
+        }
         upNextCard.update(label: label, title: title, playTitle: playTitle, otherTitle: otherTitle)
         loadUpNextImage(for: next)
         if upNextCard.isHidden {
@@ -77,7 +101,19 @@ extension PlaybackCoordinator {
             UIView.animate(withDuration: 0.25) { self.upNextCard.alpha = 1 }
         }
         #if os(tvOS)
-        setContextualActions(playTitle: playTitle, otherTitle: otherTitle)
+        // tvOS focuses the button in the corner, the last one: make that
+        // Play now, as in the web client.
+        let otherImage = switch otherTitle {
+        case "Back": "chevron.backward"
+        case "Watch credits": "text.below.photo"
+        default: "xmark"
+        }
+        setContextualActions([
+            ContextualAction(title: otherTitle, image: otherImage) { [weak self] in self?.upNextOtherPressed() },
+            ContextualAction(title: playTitle, image: "play.fill") { [weak self] in self?.playNextNow() },
+        ])
+        #else
+        showSkipButton(nil)
         #endif
     }
 
@@ -85,34 +121,7 @@ extension PlaybackCoordinator {
         if !upNextCard.isHidden {
             upNextCard.isHidden = true
         }
-        #if os(tvOS)
-        setContextualActions(playTitle: nil, otherTitle: nil)
-        #endif
     }
-
-    #if os(tvOS)
-    /// The card's buttons on Apple TV. Only replaced when they change, so
-    /// the focus stays put.
-    private func setContextualActions(playTitle: String?, otherTitle: String?) {
-        let key = [playTitle, otherTitle].compactMap { $0 }.joined(separator: "|")
-        guard key != contextualActionsKey else { return }
-        contextualActionsKey = key
-        guard let playTitle, let otherTitle else {
-            controller.contextualActions = []
-            return
-        }
-        // tvOS focuses the button in the corner, the last one: make that
-        // Play now, as in the web client.
-        controller.contextualActions = [
-            UIAction(title: otherTitle, image: UIImage(systemName: otherTitle == "Back" ? "chevron.backward" : "xmark")) { [weak self] _ in
-                self?.upNextOtherPressed()
-            },
-            UIAction(title: playTitle, image: UIImage(systemName: "play.fill")) { [weak self] _ in
-                self?.playNextNow()
-            },
-        ]
-    }
-    #endif
 
     private func loadUpNextImage(for next: Item) {
         guard upNextImageFor != next.id else { return }
@@ -134,8 +143,13 @@ extension PlaybackCoordinator {
     }
 
     private func upNextOtherPressed() {
+        // Someone pressed a button: the count of unattended episodes starts over.
+        autoplayed = 0
         if upNextWaiting {
             close()
+        } else if UpNextSchedule(duration: duration ?? 0, markers: play?.markers ?? []).credits != nil {
+            watchingCredits = true
+            updateUpNext()
         } else {
             upNextCancelled = true
             updateUpNext()

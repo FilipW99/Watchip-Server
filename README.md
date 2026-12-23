@@ -81,14 +81,28 @@ still missing (see [Roadmap](#roadmap)).
   match at all (made for another cut). In the player, *Subtitles → Timing…*
   moves them earlier or later by hand, or syncs any track on request; the
   timing is saved with the file for everyone.
-- **Up next and autoplay**: in the last 30 seconds of an episode the player
-  shows the next one (the next in the season, then the following season;
-  specials lead only to other specials) and starts it when the episode
-  ends. *Play now* skips the end credits, *Cancel* or Back keeps watching.
-  After three episodes in a row without a button press, Watchip asks
-  whether you're still watching instead of playing on. Each user can turn
-  autoplay off under **Settings → Playback**; the next episode is then
-  offered but only starts when chosen.
+- **Up next and autoplay**: when an episode's end credits start, the
+  player shows the next one (the next in the season, then the following
+  season; specials lead only to other specials) and starts it 10 seconds
+  later. *Watch credits* (or Back) lets the credits play, and the next
+  episode starts when they end. Where Watchip doesn't know where the
+  credits start, the card shows in the last 30 seconds and the next episode
+  starts when the episode ends. After three episodes in a row without a
+  button press, Watchip asks whether you're still watching instead of
+  playing on. Each user can turn autoplay off under **Settings →
+  Playback**; the next episode is then offered but only starts when chosen.
+- **Skip intro**: Watchip finds where each episode's opening titles and end
+  credits are by itself, in the background while nobody is watching. It
+  goes by chapter names (*Opening*, *Intro*, *Ending*, *Credits* and the
+  like) when the file has them, then by music the episodes of a season
+  share (the theme tune, an end song that comes back), and for end credits
+  with a different song each time, by the picture (light text on black).
+  The player shows *Skip intro* during the intro, and *Skip credits* for
+  credits with more of the episode after them; on a TV the button has the
+  remote, so OK skips. An episode counts as watched once its end credits
+  start. Nothing needs to be set up or marked by hand;
+  `detect_intros_and_credits = false` under `[scanner]` turns it off. See
+  [How intros and credits are found](#how-intros-and-credits-are-found).
 - **Casting**: the player's cast button plays the video on a Chromecast or
   Google TV, which Watchip finds on its network and controls itself, so it
   works from any browser and the TV app. In Safari it also offers AirPlay
@@ -475,6 +489,40 @@ web/                        Web client (Preact + TypeScript + Vite)
 
 Stream URLs contain a random session id rather than the user's token, so
 `<video>` elements and native HLS players (Safari, TVs) can load them.
+
+### How intros and credits are found
+
+The play response lists `markers`: the intro and the end credits, each
+with `start_secs`, `end_secs`, `at_end` (credits that run to the end of the
+video, where the clients show *Up next*) and `source`. They are stored per
+file (`media_markers`) by a background job (`src/markers/`) that runs like
+the keyframe scans: a few minutes after start-up and then every 10
+minutes, only while no stream has been used for 5 minutes and no library
+scan runs. It looks at each episode once, and again when the episodes next
+to it change. For each episode it tries, in order:
+
+1. Chapters (ffprobe): the first chapter named like an intro (*Opening*,
+   *Intro*, *OP*, *Opening credits* ...) and the last named like credits
+   (*Ending*, *ED*, *Credits*, *End credits* ...), in several languages.
+2. Shared audio: the first quarter (at most 10 minutes) and the last
+   quarter (at most 8 minutes) of the audio are decoded by ffmpeg at 5.5
+   kHz and turned into a fingerprint, a 32-bit hash every eighth of a
+   second from the energy in 33 bands between 300 and 2000 Hz
+   (`src/media/fingerprint.rs`, after Haitsma and Kalker). Each region is
+   compared with the same region of up to four neighbouring episodes of the
+   show, same season first; a stretch of 15 seconds or more that two
+   episodes share is a candidate, and the one most neighbours agree on
+   wins (an intro is at most 150 seconds long). Fingerprints are cached
+   under `<data dir>/cache/markers` and removed after 90 days unused.
+3. The picture, for end credits not found by their music: the keyframes of
+   the last 8 minutes are decoded small and grey, and a run of frames that
+   are mostly black with light, text-like rows, reaching to within a
+   minute of the end, is taken as the credits; its start is then found to
+   a quarter of a second (`src/media/credits.rs`).
+
+Without either, the clients fall back to the last 30 seconds.
+`examples/markers_check.rs` prints what each method finds for a few files,
+for trying it on real episodes.
 
 ### How casting works
 

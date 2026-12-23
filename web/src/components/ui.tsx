@@ -123,6 +123,11 @@ export function TextField(props: {
 }
 
 export const Icon = {
+  skip: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M5 6v12l8.5-6zM13.5 6v12l8.5-6z" fill="currentColor" />
+    </svg>
+  ),
   play: (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M8 5v14l11-7z" fill="currentColor" />

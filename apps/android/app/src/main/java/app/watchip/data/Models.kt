@@ -253,8 +253,27 @@ data class PlayResponse(
     val subtitles: List<SubtitleTrack> = emptyList(),
     val subtitle: String? = null,
     @SerialName("online_subtitles") val onlineSubtitles: Boolean = false,
+    /** The intro and end credits, where the server has found them. */
+    val markers: List<Marker> = emptyList(),
 ) {
     val isHls: Boolean get() = method == "hls"
+}
+
+/** An intro or the end credits, in seconds from the start of the video. */
+@Serializable
+data class Marker(
+    /** intro or credits. */
+    val kind: String,
+    @SerialName("start_secs") val startSecs: Double,
+    @SerialName("end_secs") val endSecs: Double,
+    /**
+     * Credits that run to the end of the video (give or take a logo): the
+     * next episode is offered from their start. Other credits get a Skip button.
+     */
+    @SerialName("at_end") val atEnd: Boolean = false,
+) {
+    val isIntro: Boolean get() = kind == "intro"
+    val leadsToNext: Boolean get() = kind == "credits" && atEnd
 }
 
 @Serializable

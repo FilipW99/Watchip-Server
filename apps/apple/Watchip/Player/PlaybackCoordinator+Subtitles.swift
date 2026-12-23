@@ -381,9 +381,9 @@ extension PlaybackCoordinator: UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        // Taps on the button or the Up next card are theirs.
+        // Taps on the buttons or the Up next card are theirs.
         guard let view = touch.view else { return true }
-        return !view.isDescendant(of: menuButton) && !view.isDescendant(of: upNextCard)
+        return ![menuButton, skipButton, upNextCard].contains { view.isDescendant(of: $0) }
     }
 }
 #endif

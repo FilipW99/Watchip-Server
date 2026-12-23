@@ -86,6 +86,11 @@ settle_seconds = 5
 # Without watching, set this lower (60, say).
 interval_minutes = 720
 probe_concurrency = 4
+# Find the intros and end credits of episodes, in the background while
+# nobody is watching: from chapter names, from the music a show's episodes
+# share, and from the picture (credits in light letters on black). Players
+# then offer Skip intro, and show the next episode when the credits start.
+detect_intros_and_credits = true
 
 [subtitles]
 # Subtitles can be searched for and downloaded from OpenSubtitles.com and

@@ -13,13 +13,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use anyhow::{Context, bail};
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, BufReader};
 
-use super::{background_command, ffmpeg_file_arg};
+use super::{background_command, ffmpeg_file_arg, file_key, remove_unused, touch};
 
 /// Samples a second the detector works at.
 const SAMPLE_RATE: u32 = earshot::SAMPLE_RATE as u32;
@@ -179,21 +178,7 @@ impl SpeechCache {
 
     /// Deletes results nobody has used for a long time.
     pub async fn clean(&self) {
-        let Ok(mut entries) = tokio::fs::read_dir(&self.dir).await else {
-            return;
-        };
-        let now = SystemTime::now();
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let age = entry
-                .metadata()
-                .await
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|modified| now.duration_since(modified).ok());
-            if age.is_some_and(|age| age > KEEP_UNUSED) {
-                let _ = tokio::fs::remove_file(entry.path()).await;
-            }
-        }
+        remove_unused(&self.dir, KEEP_UNUSED).await;
     }
 }
 
@@ -333,33 +318,6 @@ async fn read_window(
         );
     }
     Ok(scores)
-}
-
-/// Identifies a version of a file: a hash of its path, its size and its
-/// modification time.
-async fn file_key(path: &Path) -> anyhow::Result<String> {
-    let metadata = tokio::fs::metadata(path)
-        .await
-        .with_context(|| format!("reading {}", path.display()))?;
-    let mtime = metadata
-        .modified()
-        .ok()
-        .and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_secs());
-    let digest = Sha256::digest(path.to_string_lossy().as_bytes());
-    Ok(format!(
-        "{}-{}-{mtime}",
-        hex::encode(&digest[..8]),
-        metadata.len()
-    ))
-}
-
-/// Marks a cached file as recently used, so cleaning keeps it.
-fn touch(path: &Path) {
-    let _ = std::fs::File::options()
-        .write(true)
-        .open(path)
-        .and_then(|file| file.set_modified(SystemTime::now()));
 }
 
 #[cfg(test)]

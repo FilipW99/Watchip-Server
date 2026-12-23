@@ -6,6 +6,27 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+This version adds tables to the database, and older versions can't open it
+afterwards. Release downloads copy it to `backups/` before updating; with
+Docker or a build from source, copy `watchip.db` (and `watchip.db-wal`)
+from the data folder first.
+
+### Added
+
+- Skip intro, and *Up next* when the end credits start. Watchip finds the
+  opening titles and end credits of episodes by itself, in the background
+  while nobody is watching: from chapter names, from music the episodes of
+  a season share, and from the picture for credits with a different song
+  every time (light text on black). The web client, the LG and Samsung
+  apps, the Android app and the Apple app then show *Skip intro* (and *Skip
+  credits* for credits with more of the episode after them), and show the
+  next episode as soon as the end credits start, starting it 10 seconds
+  later. *Watch credits* (or Back) lets the credits play; the next episode
+  then starts when they end. Episodes count as watched once their end
+  credits start. Episodes where nothing is found keep the card in the last
+  30 seconds. `detect_intros_and_credits = false` under `[scanner]` turns
+  it off. The play response has a new `markers` list.
+
 ### Fixed
 
 - The web client, and so the LG and Samsung apps, works on 2020 TVs (LG

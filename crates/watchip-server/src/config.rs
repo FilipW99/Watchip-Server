@@ -166,6 +166,11 @@ pub struct ScannerConfig {
     pub interval_minutes: u64,
     /// How many files are probed with ffprobe at the same time.
     pub probe_concurrency: usize,
+    /// Find the intros and end credits of episodes in the background, while
+    /// nobody is watching: by chapter names, by the music a show's episodes
+    /// share, and by the picture. Players then offer to skip the intro and
+    /// show the next episode when the credits start.
+    pub detect_intros_and_credits: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -280,6 +285,7 @@ impl Default for ScannerConfig {
             settle_seconds: 5,
             interval_minutes: 12 * 60,
             probe_concurrency: 4,
+            detect_intros_and_credits: true,
         }
     }
 }
@@ -302,6 +308,9 @@ pub struct Paths {
     pub subtitle_cache: PathBuf,
     /// Where speech was found in videos, for syncing subtitles.
     pub speech_cache: PathBuf,
+    /// Audio fingerprints and picture checks of episodes, for finding their
+    /// intros and end credits.
+    pub markers_cache: PathBuf,
     /// The NVIDIA driver's compiler cache for CUDA filters.
     pub cuda_cache: PathBuf,
     /// Downloaded subtitles for videos in read-only folders.
@@ -328,6 +337,7 @@ impl Paths {
             image_cache: data_dir.join("cache").join("images"),
             subtitle_cache: data_dir.join("cache").join("subtitles"),
             speech_cache: data_dir.join("cache").join("speech"),
+            markers_cache: data_dir.join("cache").join("markers"),
             cuda_cache: data_dir.join("cache").join("cuda"),
             downloaded_subtitles: data_dir.join("subtitles"),
             transcodes,

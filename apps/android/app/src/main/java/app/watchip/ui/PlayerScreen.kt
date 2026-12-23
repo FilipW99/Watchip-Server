@@ -99,6 +99,7 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.watchip.AppState
 import app.watchip.data.Item
+import app.watchip.data.Marker
 import app.watchip.data.StreamInfo
 import app.watchip.data.SubtitleTrack
 import app.watchip.data.WatchipApi
@@ -115,6 +116,12 @@ private const val SEEK_SECS = 10.0
 /** The up-next card appears this many seconds before the end, or in the last 5% of short videos. */
 private const val UP_NEXT_SECS = 30.0
 private const val UP_NEXT_SHARE = 0.05
+
+/** With the end credits found, the next episode starts this long after the card appears. */
+private const val CREDITS_COUNTDOWN_SECS = 10.0
+
+/** The Skip intro button goes once this little of the intro is left. */
+private const val SKIP_HIDE_BEFORE_END_SECS = 1.0
 
 /** Episodes started by autoplay in a row before asking "Still watching?". */
 private const val UNATTENDED_LIMIT = 3
@@ -149,10 +156,18 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
     var position by remember { mutableDoubleStateOf(0.0) }
     var autoplay by remember { mutableStateOf(true) }
     var upNextCancelled by remember { mutableStateOf(false) }
+    // "Watch credits": the card stays hidden until the episode ends.
+    var watchingCredits by remember { mutableStateOf(false) }
+    // Where the countdown at the credits started: where the card appeared,
+    // which is later than the start of the credits after a jump into them.
+    var countdownFrom by remember { mutableStateOf<Double?>(null) }
     var stillWatching by remember { mutableStateOf(false) }
+    // A marker skipped stays hidden while the seek takes effect.
+    var skipped by remember { mutableStateOf<Marker?>(null) }
     val rootFocus = remember { FocusRequester() }
     val playFocus = remember { FocusRequester() }
     val cardFocus = remember { FocusRequester() }
+    val skipFocus = remember { FocusRequester() }
 
     LaunchedEffect(api) { autoplay = runCatching { api.preferences().autoplayNext }.getOrDefault(true) }
     LaunchedEffect(playback) {
@@ -170,17 +185,64 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
 
     val duration = playback.duration()
     val next: Item? = playback.detail?.nextEpisode
+    val markers = playback.source?.markers.orEmpty()
+    // With the end credits found, the card appears when they start and the
+    // next episode starts a few seconds after it does; otherwise in the last
+    // half minute, and the next episode starts at the end.
+    val credits = markers.firstOrNull { it.leadsToNext }?.takeIf { duration != null && it.startSecs < duration - 1 }
     val upNextWindow = duration?.let { minOf(UP_NEXT_SECS, it * UP_NEXT_SHARE) } ?: 0.0
+    val nearEnd = duration != null &&
+        (if (credits != null) position >= credits.startSecs else duration - position <= upNextWindow)
     val upNextShown = next != null && duration != null && playback.error == null && !upNextCancelled &&
-        (playback.ended || duration - position <= upNextWindow)
+        (playback.ended || (nearEnd && !watchingCredits))
+    val playAt = if (credits != null && duration != null) {
+        minOf(duration, maxOf(credits.startSecs, countdownFrom ?: position) + CREDITS_COUNTDOWN_SECS)
+    } else {
+        null
+    }
+    val countingDown = credits != null && autoplay && !stillWatching && !playback.ended
+    val skippable = markers.firstOrNull {
+        !it.leadsToNext && position >= it.startSecs && position < it.endSecs - SKIP_HIDE_BEFORE_END_SECS
+    }
+    val skipShown = skippable != null && skippable != skipped && playback.error == null && !inPip && menu == null &&
+        !upNextShown && !stillWatching
 
     fun playNext(automatic: Boolean) {
         val episode = next ?: return
         if (automatic) Unattended.count++ else Unattended.count = 0
         val resume = episode.watch?.takeIf { it.inProgress }?.positionSecs ?: 0.0
         upNextCancelled = false
+        watchingCredits = false
+        countdownFrom = null
         stillWatching = false
         playback.load(episode.id, resume)
+    }
+
+    // Seeking back out of the last seconds (or the credits) undoes Cancel.
+    LaunchedEffect(nearEnd) {
+        if (!nearEnd && !playback.ended) {
+            upNextCancelled = false
+            watchingCredits = false
+            countdownFrom = null
+        }
+    }
+    LaunchedEffect(skippable) { if (skippable == null) skipped = null }
+
+    // The countdown at the credits: the next episode starts before this one
+    // ends (at the very end, the end of the video starts it).
+    val cardOnScreen = upNextShown && !controls && !inPip && menu == null
+    LaunchedEffect(cardOnScreen) {
+        if (cardOnScreen && credits != null && countdownFrom == null) countdownFrom = position
+    }
+    LaunchedEffect(cardOnScreen, countingDown, playAt != null && position >= playAt) {
+        if (!cardOnScreen || !countingDown || playAt == null || position < playAt || playAt >= (duration ?: 0.0)) {
+            return@LaunchedEffect
+        }
+        if (Unattended.count >= UNATTENDED_LIMIT - 1) {
+            stillWatching = true
+        } else {
+            playNext(automatic = true)
+        }
     }
 
     // The end: the next episode, the card asking, or back to where the user came from.
@@ -209,13 +271,14 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
             menu = null
         }
     }
-    LaunchedEffect(controls, upNextShown, stillWatching, menu) {
+    LaunchedEffect(controls, upNextShown, stillWatching, menu, skipShown) {
         runCatching {
             when {
                 // Menus and the timing panel focus their own first button.
                 menu != null || inPip -> Unit
                 controls -> playFocus.requestFocus()
                 upNextShown || stillWatching -> cardFocus.requestFocus()
+                skipShown -> skipFocus.requestFocus()
                 else -> rootFocus.requestFocus()
             }
         }
@@ -224,6 +287,7 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
     BackHandler {
         when {
             menu != null -> menu = null
+            upNextShown && !playback.ended && credits != null -> watchingCredits = true
             upNextShown && !playback.ended -> upNextCancelled = true
             controls && layout.tv -> controls = false
             else -> navigator.back()
@@ -254,6 +318,13 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
                 ) {
                     return false
                 }
+                val ok = event.nativeKeyEvent.keyCode in setOf(
+                    AndroidKeyEvent.KEYCODE_DPAD_CENTER,
+                    AndroidKeyEvent.KEYCODE_ENTER,
+                    AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
+                )
+                // OK presses the Skip intro button, which has the focus.
+                if (skipShown && ok) return false
                 when (event.nativeKeyEvent.keyCode) {
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
                     AndroidKeyEvent.KEYCODE_SPACE,
@@ -332,17 +403,46 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
         }
 
         if (playback.error == null && !controls && !inPip && menu == null && next != null && (upNextShown || stillWatching)) {
+            val secondsLeft = playAt?.let { kotlin.math.ceil(it - position).toInt().coerceAtLeast(0) }
             UpNextCard(
                 next = next,
                 api = api,
-                stillWatching = stillWatching,
-                ended = playback.ended,
+                label = when {
+                    stillWatching -> "Are you still watching?"
+                    countingDown && secondsLeft != null -> "Next episode in $secondsLeft ${if (secondsLeft == 1) "second" else "seconds"}"
+                    else -> "Up next"
+                },
+                playLabel = if (stillWatching) "Keep watching" else "Play now",
+                cancelLabel = when {
+                    playback.ended || stillWatching -> "Stop"
+                    credits != null -> "Watch credits"
+                    else -> "Cancel"
+                },
                 focus = cardFocus,
                 onPlay = { playNext(automatic = false) },
                 onCancel = {
-                    if (playback.ended || stillWatching) navigator.back() else upNextCancelled = true
+                    when {
+                        playback.ended || stillWatching -> navigator.back()
+                        credits != null -> watchingCredits = true
+                        else -> upNextCancelled = true
+                    }
                 },
                 modifier = Modifier.align(Alignment.BottomEnd),
+            )
+        }
+
+        if (skipShown) {
+            SecondaryButton(
+                if (skippable.isIntro) "Skip intro" else "Skip credits",
+                {
+                    skipped = skippable
+                    playback.seekTo(skippable.endSecs)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(horizontal = layout.pageX, vertical = layout.pageY + if (controls) 140.dp else 24.dp)
+                    .focusRequester(skipFocus),
+                icon = Icons.Forward,
             )
         }
 
@@ -590,8 +690,9 @@ private fun SubtitleOverlay(cues: List<Cue>, raised: Boolean, notice: String?, s
 private fun UpNextCard(
     next: Item,
     api: WatchipApi,
-    stillWatching: Boolean,
-    ended: Boolean,
+    label: String,
+    playLabel: String,
+    cancelLabel: String,
     focus: FocusRequester,
     onPlay: () -> Unit,
     onCancel: () -> Unit,
@@ -606,13 +707,13 @@ private fun UpNextCard(
             .background(Palette.Raised.copy(alpha = 0.95f))
             .padding(16.dp),
     ) {
-        Text(if (stillWatching) "Are you still watching?" else "Up next", style = MaterialTheme.typography.titleSmall, color = Palette.Accent)
+        Text(label, style = MaterialTheme.typography.titleSmall, color = Palette.Accent)
         Spacer(Modifier.height(8.dp))
         WideCard(next, api, onPlay, width = null)
         Spacer(Modifier.height(12.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PrimaryButton(if (stillWatching) "Keep watching" else "Play now", onPlay, modifier = Modifier.focusRequester(focus))
-            SecondaryButton(if (ended || stillWatching) "Stop" else "Cancel", onCancel)
+            PrimaryButton(playLabel, onPlay, modifier = Modifier.focusRequester(focus))
+            SecondaryButton(cancelLabel, onCancel)
         }
     }
 }

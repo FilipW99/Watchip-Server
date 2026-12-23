@@ -335,8 +335,16 @@ pub async fn progress(
         return Err(ApiError::bad_request("invalid position"));
     }
     let duration = body.duration_secs.filter(|d| d.is_finite() && *d > 0.0);
-    let state_row =
-        watch::report_progress(&state.db, auth.user.id, id, body.position_secs, duration).await?;
+    let watched_from = crate::markers::watched_from(&state, id).await?;
+    let state_row = watch::report_progress(
+        &state.db,
+        auth.user.id,
+        id,
+        body.position_secs,
+        duration,
+        watched_from,
+    )
+    .await?;
     Ok(Json(state_row))
 }
 

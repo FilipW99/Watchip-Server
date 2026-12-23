@@ -51,6 +51,15 @@ final class PlaybackCoordinator: NSObject {
     var upNextWaiting = false
     var upNextImageFor: Int64?
     var contextualActionsKey = ""
+    /// "Watch credits": the card stays hidden until the episode ends.
+    var watchingCredits = false
+    /// Where the countdown at the end credits started: where the card
+    /// appeared, which is later than their start after a jump into them.
+    var creditsCountdownFrom: Double?
+
+    // Skip intro (PlaybackCoordinator+Skip).
+    /// A skipped intro stays without its button while the seek takes effect.
+    var skippedMarker: Marker?
 
     // Picture in picture (PlaybackCoordinator+PictureInPicture).
     var pictureInPicture = false
@@ -74,6 +83,7 @@ final class PlaybackCoordinator: NSObject {
     #if os(iOS)
     let menuButton = UIButton(type: .system)
     var hideMenuButton: Task<Void, Never>?
+    let skipButton = UIButton(type: .system)
     #endif
 
     init(app: AppModel, client: WatchipClient, item: Item, position: Double) {
@@ -107,6 +117,7 @@ final class PlaybackCoordinator: NSObject {
         addUpNextCard()
         #if os(iOS)
         addMenuButton()
+        addSkipButton()
         #endif
         updateMenus()
         observePlayer()
@@ -439,6 +450,9 @@ final class PlaybackCoordinator: NSObject {
         subtitleRequest = nil
         upNextCancelled = false
         upNextWaiting = false
+        watchingCredits = false
+        creditsCountdownFrom = nil
+        skippedMarker = nil
         if let play { stopSession(play.sessionId) }
         play = nil
         showSubtitles(nil)

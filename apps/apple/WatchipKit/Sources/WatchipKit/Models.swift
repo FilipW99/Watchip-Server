@@ -457,10 +457,12 @@ public struct PlayResponse: Decodable, Sendable {
     public var subtitles: [SubtitleTrack]
     /// Id of the subtitle track to show, if any.
     public var subtitle: String?
+    /// The intro and end credits, where the server found them.
+    public var markers: [Marker]
 
     enum CodingKeys: String, CodingKey {
         case sessionId, method, url, durationSecs, resumeSecs, reasons, copyVideo, copyAudio
-        case file, audioStreams, selectedAudio, subtitles, subtitle
+        case file, audioStreams, selectedAudio, subtitles, subtitle, markers
     }
 
     public init(from decoder: Decoder) throws {
@@ -478,6 +480,7 @@ public struct PlayResponse: Decodable, Sendable {
         selectedAudio = try c.decodeIfPresent(Int.self, forKey: .selectedAudio)
         subtitles = try c.decodeIfPresent([SubtitleTrack].self, forKey: .subtitles) ?? []
         subtitle = try c.decodeIfPresent(String.self, forKey: .subtitle)
+        markers = try c.decodeIfPresent([Marker].self, forKey: .markers) ?? []
     }
 
     /// Whether the server converts the video, so a retry can't do better.

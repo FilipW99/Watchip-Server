@@ -18,6 +18,7 @@ use crate::db::items::MediaFile;
 use crate::db::items::{self, ItemKind};
 use crate::db::{users, watch};
 use crate::error::{ApiError, ApiResult};
+use crate::markers::{self, MarkerView};
 use crate::media::ffmpeg::FfmpegInfo;
 use crate::media::language;
 use crate::media::probe::{self, StreamInfo, default_audio_stream};
@@ -78,6 +79,8 @@ pub struct PlayResponse {
     pub subtitle: Option<String>,
     /// Whether subtitles can be searched for online.
     pub online_subtitles: bool,
+    /// The intro and end credits, where they've been found.
+    pub markers: Vec<MarkerView>,
 }
 
 #[derive(Serialize)]
@@ -326,6 +329,7 @@ pub async fn start_session(
         PlayMethod::Hls => format!("/api/play/{}/hls/master.m3u8", session.id),
     };
     let online_subtitles = Sources::load(state).await?.any();
+    let markers = markers::for_file(state, &file).await?;
     let mut subtitles = subtitle_views(&session);
     attach_timings(state, file.id, &session.file_path, &mut subtitles).await?;
     let resume_secs = watch::for_items(&state.db, auth.user.id, &[item_id])
@@ -352,6 +356,7 @@ pub async fn start_session(
         subtitles,
         subtitle,
         online_subtitles,
+        markers,
         file: file_view(file, auth.user.is_admin),
     })
 }

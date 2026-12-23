@@ -627,12 +627,16 @@ async fn save_progress(state: &AppState, cast: &ActiveCast) {
     if position <= 0.0 {
         return;
     }
+    let watched_from = crate::markers::watched_from(state, cast.item_id)
+        .await
+        .unwrap_or_default();
     if let Err(err) = watch::report_progress(
         &state.db,
         cast.user.user.id,
         cast.item_id,
         position,
         duration,
+        watched_from,
     )
     .await
     {
