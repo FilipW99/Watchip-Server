@@ -39,6 +39,15 @@ container) first, with `watchip.db-wal` if it's there.
   (`watchip-webos-<version>.ipk`); `cd web && npm run tv` builds both. See
   `apps/webos/README.md` and `apps/tizen/README.md` for installing them in
   Developer Mode.
+- An Android app for phones, tablets and Google TV / Android TV (Android
+  7.0 and newer), in `apps/android`. It finds servers on the network or
+  takes an address, remembers several servers, signs in with a password or
+  a code, and has home, library, show and search screens. Its own player
+  (Media3 ExoPlayer) plays MKV, MP4, WebM and MPEG-TS with the device's
+  decoders, so many files play without being converted, and passes Dolby
+  and DTS sound to a receiver. Resume, audio and subtitle choice, and the
+  next episode work as in the web client. Not on Google Play yet: CI
+  builds a debug APK for installing by hand.
 - Subtitles are synced to the speech. The first time a subtitle file is
   shown (downloaded, or next to the video), Watchip finds where people
   speak in the video and moves the subtitles to match: a constant delay,
