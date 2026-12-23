@@ -14,17 +14,21 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
 import app.watchip.data.ApiException
 import app.watchip.data.ItemDetail
 import app.watchip.data.PlayRequest
 import app.watchip.data.PlayResponse
 import app.watchip.data.StreamInfo
+import app.watchip.data.SubtitleDownload
 import app.watchip.data.SubtitleSyncRequest
 import app.watchip.data.SubtitleTiming
+import app.watchip.data.SubtitleTimingUpdate
 import app.watchip.data.SubtitleTrack
 import app.watchip.data.WatchipApi
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +75,14 @@ class Playback(
                 .build()
         }
 
+    /**
+     * Lets the system control playback: the play and pause buttons of the
+     * picture-in-picture window, headphones, Bluetooth and Google Assistant.
+     */
+    private val session: MediaSession = MediaSession.Builder(context, player)
+        .setId("watchip-${sessionCount++}")
+        .build()
+
     var itemId: Long = 0
         private set
     var detail by mutableStateOf<ItemDetail?>(null)
@@ -101,11 +113,23 @@ class Playback(
     /** How each text track's cues are moved to match the video. */
     val timings = mutableStateMapOf<String, SubtitleTiming>()
 
+    /** Syncing the shown track to the speech, on request. */
+    var syncing by mutableStateOf(false)
+        private set
+    /** What the last sync found, or why it failed. */
+    var syncMessage by mutableStateOf<String?>(null)
+        private set
+
+    /** Width / height of the picture, once known. */
+    var aspectRatio by mutableStateOf<Float?>(null)
+        private set
+
     private var triedTranscode = false
     private var audioAligned = false
     private var sessionJob: Job? = null
     private var subtitleJob: Job? = null
     private var noticeJob: Job? = null
+    private var timingSaveJob: Job? = null
     private var lastReported = -1.0
     private val autoSynced = mutableSetOf<String>()
 
@@ -329,6 +353,87 @@ class Playback(
         if (!timings.containsKey(id)) timings[id] = timing
     }
 
+    // ----- timing set by hand, and syncing on request -----
+
+    /** The shown track, when it is one the app draws (only those can be moved). */
+    val timedTrack: SubtitleTrack? get() = subtitles.find { it.id == subtitleId }?.takeIf { it.isText }
+
+    /** Moves the shown subtitles [delta] seconds later (negative: earlier). */
+    fun shiftSubtitles(delta: Double) {
+        val id = timedTrack?.id ?: return
+        val current = timings[id] ?: SubtitleTiming()
+        val offset = Math.round((current.offset + delta) * 1000) / 1000.0
+        syncMessage = null
+        setTiming(id, current.copy(offset = offset, manual = true))
+    }
+
+    /** Back to the times in the subtitle file. */
+    fun resetSubtitleTiming() {
+        val id = timedTrack?.id ?: return
+        syncMessage = null
+        setTiming(id, SubtitleTiming(offset = 0.0, speed = 1.0, manual = true, sync = timings[id]?.sync))
+    }
+
+    private fun setTiming(id: String, timing: SubtitleTiming) {
+        timings[id] = timing
+        val sessionId = source?.sessionId ?: return
+        val item = itemId
+        // Saved for everyone once the presses stop, even if the player closes meanwhile.
+        timingSaveJob?.cancel()
+        timingSaveJob = background.launch {
+            delay(TIMING_SAVE_MS)
+            runCatching { api.setSubtitleTiming(item, SubtitleTimingUpdate(sessionId, id, timing.offset, timing.speed)) }
+        }
+    }
+
+    /** Has the server find where people speak and move the shown subtitles to match. */
+    fun syncSubtitles() {
+        if (syncing) return
+        val track = timedTrack ?: return
+        val session = source ?: return
+        timingSaveJob?.cancel()
+        syncing = true
+        syncMessage = "Listening to the audio. This can take a minute."
+        scope.launch {
+            val result = try {
+                api.syncSubtitles(itemId, SubtitleSyncRequest(session.sessionId, track.id, automatic = false, audioStream = audioIndex))
+            } catch (e: ApiException) {
+                syncing = false
+                syncMessage = e.message
+                return@launch
+            }
+            result.timing?.let { timings[track.id] = it }
+            syncing = false
+            syncMessage = when (result.result) {
+                "synced" -> "Synced to the speech: ${describeTiming(result.timing).lowercase()}."
+                "in_sync" -> "These subtitles already match the speech."
+                else -> "These subtitles don't clearly match the speech, so the timing wasn't changed. " +
+                    "They may be for another version of the video."
+            }
+        }
+    }
+
+    fun clearSyncMessage() {
+        if (!syncing) syncMessage = null
+    }
+
+    // ----- subtitles found online -----
+
+    /** Whether the server can search subtitle sites. */
+    val canSearchOnline: Boolean get() = source?.onlineSubtitles == true
+
+    /** A downloaded subtitle joins the list and is shown straight away. */
+    fun addDownloaded(result: SubtitleDownload) {
+        val tracks = result.subtitles ?: return
+        val id = result.trackId ?: return
+        source = source?.copy(subtitles = tracks)
+        // A new download replaces an earlier one with the same name.
+        timings.remove(id)
+        autoSynced.remove(id)
+        tracks.forEach { track -> track.timing?.takeIf { track.id != id }?.let { keepTiming(track.id, it) } }
+        tracks.find { it.id == id }?.let(::chooseSubtitle)
+    }
+
     /** Where to look up cues at video time [at], with the shown track's timing. */
     fun cueTime(at: Double): Double = subtitleId?.let { timings[it] }.cueTime(at)
 
@@ -354,6 +459,7 @@ class Playback(
         report(force = true)
         source?.let { stopSession(it.sessionId) }
         player.removeListener(this)
+        session.release()
         player.release()
     }
 
@@ -399,6 +505,12 @@ class Playback(
         }
     }
 
+    override fun onVideoSizeChanged(videoSize: VideoSize) {
+        if (videoSize.width > 0 && videoSize.height > 0) {
+            aspectRatio = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+        }
+    }
+
     override fun onPlayerError(error: PlaybackException) {
         val current = source
         if (current != null && !triedTranscode && (!current.isHls || current.copyVideo || current.copyAudio)) {
@@ -423,6 +535,9 @@ class Playback(
     companion object {
         const val SEEK_MS = 10_000L
         private const val PROGRESS_EVERY_MS = 10_000L
+        private const val TIMING_SAVE_MS = 800L
+        /** Media session ids must differ while an old player is still being released. */
+        private var sessionCount = 0
         private val PARTIAL_POLL_MS = longArrayOf(1000, 2000, 3000, 5000)
 
         /** The WebVTT version of a text track (ASS tracks are offered as .ass). */

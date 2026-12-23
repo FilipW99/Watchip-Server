@@ -4,9 +4,11 @@
 
 package app.watchip.player
 
+import app.watchip.data.OnlineSubtitle
 import app.watchip.data.SubtitleTiming
 import app.watchip.data.SubtitleTrack
 import java.util.Locale
+import kotlin.math.abs
 
 /** One subtitle: shown from [start] to [end] seconds. */
 data class Cue(val start: Double, val end: Double, val lines: List<StyledLine>)
@@ -108,6 +110,46 @@ class CueIndex(cues: List<Cue>) {
 
 /** A cue written for time t is shown at speed * t + offset: where to look up cues at video time [at]. */
 fun SubtitleTiming?.cueTime(at: Double): Double = if (this == null) at else (at - offset) / speed
+
+/** Whether a timing leaves the subtitles as they are in the file. */
+val SubtitleTiming?.isUnchanged: Boolean
+    get() = this == null || (abs(offset) < 0.0005 && abs(speed - 1) < 1e-6)
+
+/** How a timing moves the subtitles, in words, as the web client says it. */
+fun describeTiming(timing: SubtitleTiming?): String {
+    if (timing.isUnchanged) return "As in the subtitle file"
+    val parts = buildList {
+        if (abs(timing!!.speed - 1) >= 1e-6) add("matched to the video's frame rate")
+        if (abs(timing.offset) >= 0.05) add("${seconds(timing.offset)} ${if (timing.offset > 0) "later" else "earlier"}")
+    }
+    return if (parts.isEmpty()) "As in the subtitle file" else "Shown ${parts.joinToString(" and ")}"
+}
+
+private fun seconds(value: Double): String {
+    val rounded = Math.round(abs(value) * 10) / 10.0
+    val number = if (rounded == Math.floor(rounded)) rounded.toLong().toString() else rounded.toString()
+    return "$number ${if (rounded == 1.0) "second" else "seconds"}"
+}
+
+/** Languages offered under "More languages" when searching online (the web client's list, ISO 639-2/B). */
+val SUBTITLE_LANGUAGES: List<String> = listOf(
+    "eng", "swe", "nor", "dan", "fin", "ice", "ger", "fre", "spa", "ita", "por", "dut", "pol", "cze",
+    "slo", "slv", "hrv", "srp", "bos", "hun", "rum", "bul", "gre", "tur", "rus", "ukr", "est", "lav",
+    "lit", "ara", "heb", "per", "hin", "tha", "vie", "ind", "may", "chi", "jpn", "kor", "cat", "baq",
+    "glg", "gle", "wel", "alb", "mac", "tam", "tel", "ben", "urd", "tgl", "lat",
+)
+
+private val PROVIDER_NAMES = mapOf("opensubtitles" to "OpenSubtitles", "subdl" to "SubDL")
+
+/** "Made for this file · SDH · 12,345 downloads · OpenSubtitles", for a search result. */
+fun OnlineSubtitle.details(): String = listOfNotNull(
+    "Made for this file".takeIf { hashMatch },
+    "SDH".takeIf { hearingImpaired },
+    "Foreign parts only".takeIf { forced },
+    "Machine translated".takeIf { machineTranslated },
+    downloads?.takeIf { it > 0 }?.let { "%,d downloads".format(Locale.getDefault(), it) },
+    PROVIDER_NAMES[provider] ?: provider,
+).joinToString(" · ")
 
 private val CODEC_LABELS = mapOf(
     "subrip" to "SRT",

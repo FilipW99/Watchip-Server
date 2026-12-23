@@ -23,7 +23,9 @@ import org.junit.Test
  * The server needs a movie library with a movie that has an H.264/AAC MKV
  * file with two audio tracks and a text subtitle, and a show library with
  * a show of at least two episodes. It changes that user's watch state and
- * preferences.
+ * preferences. With a subtitle site set up on the server (SubDL can point
+ * at a stand-in with `subdl_api_url` and `subdl_download_url`), it also
+ * downloads a subtitle next to the movie.
  */
 class LiveServerTest {
     private val address = System.getenv("WATCHIP_TEST_SERVER")
@@ -92,7 +94,39 @@ class LiveServerTest {
         assertFalse(partial)
         val cues = WebVtt.parse(vtt)
         assertTrue(vtt, cues.isNotEmpty())
+
+        // Timing set in the player is kept for the file and comes back with the next session.
+        val moved = api.setSubtitleTiming(movie.id, SubtitleTimingUpdate(direct.sessionId, track.id, 1.5))
+        assertEquals(1.5, moved.offset, 1e-9)
+        assertTrue(moved.manual)
         api.stopPlayback(direct.sessionId)
+        val again = api.play(movie.id, PlayRequest(capabilities, subtitle = "none"))
+        assertEquals(1.5, again.subtitles.first { it.id == track.id }.timing?.offset ?: 0.0, 1e-9)
+        api.setSubtitleTiming(movie.id, SubtitleTimingUpdate(again.sessionId, track.id, 0.0, 1.0))
+        // Syncing to the speech answers, even for a video with only tones in it.
+        val sync = runCatching {
+            api.syncSubtitles(movie.id, SubtitleSyncRequest(again.sessionId, track.id, automatic = false))
+        }
+        assertTrue(
+            "$sync",
+            sync.getOrNull()?.result in setOf("synced", "in_sync", "unsure") ||
+                (sync.exceptionOrNull() as? ApiException)?.status == 503,
+        )
+
+        // Subtitles from the subtitle sites, when the server has one set up.
+        if (again.onlineSubtitles) {
+            val found = api.searchSubtitles(movie.id, null, file.id)
+            assertTrue("$found", found.candidates.isNotEmpty())
+            val downloaded = api.downloadSubtitle(movie.id, found.candidates.first(), file.id, again.sessionId)
+            val added = downloaded.subtitles.orEmpty().first { it.id == downloaded.trackId }
+            assertTrue(added.external && added.isText)
+            val (text, _) = api.subtitleText(api.url(Playback.vttPath(added.url!!)))
+            assertTrue(text, WebVtt.parse(text).isNotEmpty())
+        } else {
+            val error = runCatching { api.searchSubtitles(movie.id, null, file.id) }.exceptionOrNull()
+            assertTrue("$error", error is ApiException && error.status == 503)
+        }
+        api.stopPlayback(again.sessionId)
 
         // A second audio track makes it HLS.
         val second = direct.audioStreams[1].index

@@ -45,9 +45,12 @@ container) first, with `watchip.db-wal` if it's there.
   a code, and has home, library, show and search screens. Its own player
   (Media3 ExoPlayer) plays MKV, MP4, WebM and MPEG-TS with the device's
   decoders, so many files play without being converted, and passes Dolby
-  and DTS sound to a receiver. Resume, audio and subtitle choice, and the
-  next episode work as in the web client. Not on Google Play yet: CI
-  builds a debug APK for installing by hand.
+  and DTS sound to a receiver. Resume, audio and subtitle choice, the Up
+  next card, *Subtitles → Timing…* (earlier or later, or synced to the
+  speech) and *Search online…* work as in the web client. On phones and
+  tablets the video goes into a picture-in-picture window from the
+  player's button or when you leave the app while it plays. Not on Google
+  Play yet: CI builds a debug APK for installing by hand.
 - Subtitles are synced to the speech. The first time a subtitle file is
   shown (downloaded, or next to the video), Watchip finds where people
   speak in the video and moves the subtitles to match: a constant delay,

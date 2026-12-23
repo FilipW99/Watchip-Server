@@ -30,6 +30,17 @@ takes it.
   come from the server as WebVTT and are drawn by the app, with the
   server's timing corrections; image subtitles (PGS, DVD) are burned in by
   the server.
+- **Subtitle tools** in the subtitle menu, as in the web client: *Timing…*
+  moves the shown subtitles earlier or later (0.1 s and 1 s steps) while
+  they keep playing, or has the server sync them to the speech; the timing
+  is saved on the server for everyone. *Search online…* searches the
+  subtitle sites the server is set up with (SubDL, OpenSubtitles) and
+  shows the one picked straight away.
+- **Picture in picture** on phones and tablets (Android 8 and newer): the
+  player's button, or leaving the app while a video plays (Home, or
+  switching apps), keeps it playing in a small window with play and pause
+  buttons. Most TVs don't offer picture in picture, so the button isn't
+  shown there.
 - **TV remotes**: everything works with the D-pad, OK and Back. In the
   player, OK plays and pauses, Left and Right seek 10 seconds, and the
   media keys work.
