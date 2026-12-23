@@ -4,9 +4,10 @@
 //! Credits are mostly names in light letters on black. ffmpeg decodes only
 //! the keyframes near the end of the video, scaled down to grey, and each
 //! is judged on its own: black, light text on black, or anything else. The
-//! credits are the last stretch of black and text frames that runs to (or
-//! nearly to) the end. Where that stretch starts is then narrowed down by
-//! decoding every frame between the two keyframes around it, a few a second.
+//! credits are the last long enough stretch of black and text frames that
+//! ends near the end (logos, a preview or a scene can follow them). Where
+//! that stretch starts is then narrowed down by decoding every frame
+//! between the two keyframes around it, a few a second.
 //! Credits over the show's picture aren't found this way, and neither are
 //! ones on another colour; those episodes keep the fixed Up next time.
 
@@ -44,11 +45,11 @@ const TEXT_ROW_EDGES: usize = 6;
 /// ... hold at least this share of all edges.
 const TEXT_ROW_SHARE: f64 = 0.6;
 
-/// The credits end at most this long before the end of the video (a studio
-/// logo or a short preview can follow them)...
-pub const END_SLACK_SECS: f64 = 60.0;
+/// The credits end at most this long before the end of the video (studio
+/// logos, a preview or a scene after the credits can follow them)...
+pub const END_SLACK_SECS: f64 = 120.0;
 /// ... and last at least this long.
-const MIN_SECS: f64 = 20.0;
+const MIN_SECS: f64 = 15.0;
 /// At least this share of their frames show text (not only black).
 const MIN_TEXT_SHARE: f64 = 0.3;
 /// A single frame of something else (a logo between the names) doesn't
@@ -120,13 +121,40 @@ pub fn look(pixels: &[u8], width: usize) -> Look {
     }
 }
 
-/// Where the end credits start among frames sampled over the end of a
-/// video of `duration` seconds, sorted by time: the index of the first
-/// sample of the credits.
-pub fn credits_start(samples: &[Sample], duration: f64) -> Option<usize> {
-    let last = samples
-        .iter()
-        .rposition(|s| s.look.is_credits() && s.time >= duration - END_SLACK_SECS)?;
+/// The end credits among frames sampled over the end of a video of
+/// `duration` seconds, sorted by time: the index of their first sample,
+/// and where they end (the time of the first sample after them, or the
+/// end of the video).
+pub fn credits_run(samples: &[Sample], duration: f64) -> Option<(usize, f64)> {
+    // Stretches of black and text, latest first: a fade to black at the
+    // very end, after the logos that follow the credits, is one of its own.
+    let mut k = samples.len();
+    while k > 0 {
+        k -= 1;
+        if !samples[k].look.is_credits() {
+            continue;
+        }
+        if samples[k].time < duration - END_SLACK_SECS {
+            break;
+        }
+        let last = k;
+        let first = run_start(samples, last);
+        let end = samples.get(last + 1).map_or(duration, |s| s.time);
+        let run = &samples[first..=last];
+        let text = run.iter().filter(|s| s.look == Look::Text).count();
+        let long_enough = end - samples[first].time >= MIN_SECS;
+        let has_text = text >= 2 && text as f64 >= run.len() as f64 * MIN_TEXT_SHARE;
+        if long_enough && has_text {
+            return Some((first, end));
+        }
+        k = first;
+    }
+    None
+}
+
+/// The first sample of the stretch of black and text frames that ends at
+/// `last`.
+fn run_start(samples: &[Sample], last: usize) -> usize {
     let mut first = last;
     let mut k = last;
     while k > 0 {
@@ -143,32 +171,27 @@ pub fn credits_start(samples: &[Sample], duration: f64) -> Option<usize> {
             break;
         }
     }
-    let end = samples.get(last + 1).map_or(duration, |s| s.time);
-    let run = &samples[first..=last];
-    let text = run.iter().filter(|s| s.look == Look::Text).count();
-    let long_enough = end - samples[first].time >= MIN_SECS;
-    let has_text = text >= 2 && text as f64 >= run.len() as f64 * MIN_TEXT_SHARE;
-    (long_enough && has_text).then_some(first)
+    first
 }
 
-/// Finds where the end credits start in the last `length` seconds of
-/// video stream `index` (an ffprobe stream index) of a file of `duration`
-/// seconds, in seconds from the start of the file.
+/// Finds the end credits in the last `length` seconds of video stream
+/// `index` (an ffprobe stream index) of a file of `duration` seconds: where
+/// they start and end, in seconds from the start of the file.
 pub async fn find(
     ffmpeg: &Path,
     video: &Path,
     index: i64,
     duration: f64,
     length: f64,
-) -> anyhow::Result<Option<f64>> {
+) -> anyhow::Result<Option<(f64, f64)>> {
     let from = (duration - length).max(0.0);
     let samples = read(ffmpeg, video, index, from, duration - from, None).await?;
-    let Some(first) = credits_start(&samples, duration) else {
+    let Some((first, end)) = credits_run(&samples, duration) else {
         return Ok(None);
     };
     let start = samples[first].time;
     let Some(before) = first.checked_sub(1).map(|k| samples[k].time) else {
-        return Ok(Some(start));
+        return Ok(Some((start, end)));
     };
     // Every frame between the last keyframe before the credits and their
     // first one: the credits start after the last one that isn't credits.
@@ -186,7 +209,7 @@ pub async fn find(
         .rposition(|s| !s.look.is_credits() && s.time < start)
         .and_then(|k| close.get(k + 1))
         .map_or(start, |s| s.time.min(start));
-    Ok(Some(narrowed))
+    Ok(Some((narrowed, end)))
 }
 
 /// Looks at the frames of `length` seconds of a video stream from `from`:
@@ -384,14 +407,27 @@ mod tests {
             (1036.0, Text),
             (1046.0, Text),
         ]);
-        assert_eq!(credits_start(&found, 1050.0), Some(2));
-        // A studio logo after them.
+        assert_eq!(credits_run(&found, 1050.0), Some((2, 1050.0)));
+        // Studio logos after them, then a fade to black.
         let mut logo = found.clone();
-        logo.push(Sample {
-            time: 1048.0,
+        logo.extend(samples(&[
+            (1048.0, Other),
+            (1056.0, Other),
+            (1064.0, Other),
+            (1068.0, Black),
+            (1069.0, Black),
+        ]));
+        assert_eq!(credits_run(&logo, 1070.0), Some((2, 1048.0)));
+        // A scene after them.
+        let mut scene = found.clone();
+        scene.extend((0..30).map(|i| Sample {
+            time: 1048.0 + 2.0 * i as f64,
             look: Other,
-        });
-        assert_eq!(credits_start(&logo, 1090.0), Some(2));
+        }));
+        assert_eq!(credits_run(&scene, 1110.0), Some((2, 1048.0)));
+        // Short credits.
+        let short = samples(&[(1000.0, Other), (1030.0, Text), (1040.0, Text)]);
+        assert_eq!(credits_run(&short, 1047.0), Some((1, 1047.0)));
     }
 
     #[test]
@@ -403,17 +439,17 @@ mod tests {
             (1030.0, Other),
             (1040.0, Other),
         ]);
-        assert_eq!(credits_start(&scene, 1150.0), None);
+        assert_eq!(credits_run(&scene, 1170.0), None);
         // Too short, or only black.
-        let short = samples(&[(1000.0, Other), (1035.0, Text), (1040.0, Text)]);
-        assert_eq!(credits_start(&short, 1050.0), None);
+        let short = samples(&[(1000.0, Other), (1038.0, Text), (1042.0, Text)]);
+        assert_eq!(credits_run(&short, 1050.0), None);
         let black = samples(&[
             (1000.0, Other),
             (1010.0, Black),
             (1030.0, Black),
             (1045.0, Black),
         ]);
-        assert_eq!(credits_start(&black, 1050.0), None);
+        assert_eq!(credits_run(&black, 1050.0), None);
         // Two frames of something else end the credits.
         let broken = samples(&[
             (1000.0, Text),
@@ -424,7 +460,7 @@ mod tests {
             (1025.0, Text),
             (1035.0, Text),
         ]);
-        assert_eq!(credits_start(&broken, 1040.0), Some(4));
+        assert_eq!(credits_run(&broken, 1040.0), Some((4, 1040.0)));
     }
 
     #[test]

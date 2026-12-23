@@ -19,9 +19,8 @@ from the data folder first.
   a season share, and from the picture for credits with a different song
   every time (light text on black). The web client, the LG and Samsung
   apps, the Android app and the Apple app then show *Skip intro* (and *Skip
-  credits* for credits with more of the episode after them), and show the
-  next episode as soon as the end credits start, starting it 10 seconds
-  later. *Watch credits* (or Back) lets the credits play; the next episode
+  credits* for credits with a scene after them), and show the next episode
+  as soon as the end credits start, starting it 10 seconds later. *Watch credits* (or Back) lets the credits play; the next episode
   then starts when they end. Episodes count as watched once their end
   credits start. Episodes where nothing is found keep the card in the last
   30 seconds. `detect_intros_and_credits = false` under `[scanner]` turns

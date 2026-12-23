@@ -17,7 +17,10 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use anyhow::Context;
-use watchip_server::markers::detect::{self, Span};
+use watchip_server::markers::{
+    self,
+    detect::{self, Span},
+};
 use watchip_server::media::credits::{self, Look, Sample};
 use watchip_server::media::{chapters, fingerprint};
 
@@ -221,11 +224,11 @@ async fn main() -> anyhow::Result<()> {
 
             let (start, _) = detect::credits_region(e.duration);
             let samples = look_at(&e.dir.join(format!("{}.credits.mkv", e.name)), start).await?;
-            let picture = credits::credits_start(&samples, e.duration).map(|k| samples[k].time);
-            println!(
-                "  by picture: credits from {}",
-                picture.map(clock).unwrap_or_else(|| "-".into())
-            );
+            let picture = credits::credits_run(&samples, e.duration).map(|(k, end)| Span {
+                start: samples[k].time,
+                end,
+            });
+            println!("  by picture: credits {}", show(picture));
             if verbose {
                 println!(
                     "    picture from {} (2 s each): {}",
@@ -235,13 +238,8 @@ async fn main() -> anyhow::Result<()> {
             }
 
             let intro = span(chapter_intro).or(intro);
-            let credits = span(chapter_credits)
-                .or(ending)
-                .or(picture.map(|start| Span {
-                    start,
-                    end: e.duration,
-                }));
-            let at_end = credits.is_some_and(|c| e.duration - c.end <= credits::END_SLACK_SECS);
+            let credits = span(chapter_credits).or(ending).or(picture);
+            let at_end = credits.is_some_and(|c| e.duration - c.end <= markers::AT_END_SECS);
             println!(
                 "  picked: intro {}, credits {}{}",
                 show(intro),

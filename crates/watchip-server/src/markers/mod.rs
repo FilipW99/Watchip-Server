@@ -15,9 +15,10 @@
 //! 3. For credits, the picture: light text on black running to the end
 //!    (`media::credits`), for shows with different music in every episode.
 //!
-//! Credits that end at (or within a minute of) the end of the video start
-//! Up next. Ones followed by more of the episode get a Skip credits button
-//! instead, and episodes without either keep the fixed Up next time.
+//! Credits that end at the end of the video, or with no more than logos or
+//! a short preview after them, start Up next. Ones followed by more of the
+//! episode (a scene after the credits) get a Skip credits button instead,
+//! and episodes without either keep the fixed Up next time.
 
 pub mod detect;
 
@@ -46,8 +47,10 @@ const PARTNERS: usize = 4;
 /// Shorter videos aren't looked at.
 const MIN_DURATION_SECS: f64 = 5.0 * 60.0;
 /// Credits ending at most this long before the end of the video lead to
-/// the next episode.
-pub const AT_END_SECS: f64 = credits::END_SLACK_SECS;
+/// the next episode: time for studio logos (House of Cards has 20 s of
+/// them) or a preview of the next episode, but not for a scene after the
+/// credits (Rick and Morty's run 40 s and more).
+pub const AT_END_SECS: f64 = 35.0;
 
 /// The background looks start this long after the server.
 const BACKGROUND_DELAY: Duration = Duration::from_secs(3 * 60);
@@ -63,10 +66,10 @@ pub struct MarkerView {
     pub kind: MarkerKind,
     pub start_secs: f64,
     pub end_secs: f64,
-    /// For credits: whether they run to the end of the video (at most a
-    /// minute of logos or a preview after them), so that the next episode
-    /// can start there. Credits followed by more of the episode get a Skip
-    /// credits button instead.
+    /// For credits: whether they run to the end of the video (with at most
+    /// `AT_END_SECS` of logos or a preview after them), so that the next
+    /// episode can start there. Credits followed by more of the episode get
+    /// a Skip credits button instead.
     pub at_end: bool,
     pub source: MarkerSource,
 }
@@ -161,13 +164,14 @@ impl Cache {
         Ok(fingerprint)
     }
 
-    /// Where the credits start in the picture, if they could be seen.
+    /// Where the credits start and end in the picture, if they could be
+    /// seen.
     async fn picture_credits(
         &self,
         ffmpeg: &FfmpegInfo,
         file: &EpisodeFile,
         video: i64,
-    ) -> anyhow::Result<Option<f64>> {
+    ) -> anyhow::Result<Option<Span>> {
         let path = Path::new(&file.path);
         let duration = file
             .duration_secs
@@ -177,10 +181,19 @@ impl Cache {
         let target = self.dir.join(format!("{key}-{video}-{length:.0}.credits"));
         if let Ok(text) = tokio::fs::read_to_string(&target).await {
             touch(&target);
-            return Ok(text.trim().parse().ok());
+            // "start end", or nothing when there were no credits to see.
+            let mut times = text.split_whitespace().map(str::parse::<f64>);
+            return Ok(match (times.next(), times.next()) {
+                (Some(Ok(start)), Some(Ok(end))) => Some(Span { start, end }),
+                _ => None,
+            });
         }
-        let found = credits::find(&ffmpeg.ffmpeg, path, video, duration, length).await?;
-        let text = found.map(|start| start.to_string()).unwrap_or_default();
+        let found = credits::find(&ffmpeg.ffmpeg, path, video, duration, length)
+            .await?
+            .map(|(start, end)| Span { start, end });
+        let text = found
+            .map(|s| format!("{} {}", s.start, s.end))
+            .unwrap_or_default();
         self.write(&target, text.as_bytes()).await;
         Ok(found)
     }
@@ -319,13 +332,7 @@ async fn find(
         && let Some(video) = streams.iter().find(|s| s.kind == "video")
     {
         match cache.picture_credits(ffmpeg, file, video.index).await {
-            Ok(Some(start)) => {
-                let span = Span {
-                    start,
-                    end: duration,
-                };
-                credits = Some((span, MarkerSource::Video));
-            }
+            Ok(Some(span)) => credits = Some((span, MarkerSource::Video)),
             Ok(None) => {}
             // What the audio gave is kept.
             Err(err) => tracing::warn!("looking at the picture of {}: {err:#}", file.path),

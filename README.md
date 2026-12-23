@@ -98,7 +98,8 @@ still missing (see [Roadmap](#roadmap)).
   share (the theme tune, an end song that comes back), and for end credits
   with a different song each time, by the picture (light text on black).
   The player shows *Skip intro* during the intro, and *Skip credits* for
-  credits with more of the episode after them; on a TV the button has the
+  credits with a scene after them (those episodes keep Up next in the last
+  30 seconds, so the scene isn't skipped); on a TV the button has the
   remote, so OK skips. An episode counts as watched once its end credits
   start. Nothing needs to be set up or marked by hand;
   `detect_intros_and_credits = false` under `[scanner]` turns it off. See
@@ -493,8 +494,10 @@ Stream URLs contain a random session id rather than the user's token, so
 ### How intros and credits are found
 
 The play response lists `markers`: the intro and the end credits, each
-with `start_secs`, `end_secs`, `at_end` (credits that run to the end of the
-video, where the clients show *Up next*) and `source`. They are stored per
+with `start_secs`, `end_secs`, `at_end` and `source`. Credits are `at_end`
+when at most 35 seconds follow them (studio logos, a preview of the next
+episode); the clients show *Up next* when those start. Credits with more
+after them, such as a scene, get *Skip credits* instead. They are stored per
 file (`media_markers`) by a background job (`src/markers/`) that runs like
 the keyframe scans: a few minutes after start-up and then every 10
 minutes, only while no stream has been used for 5 minutes and no library
@@ -515,10 +518,11 @@ to it change. For each episode it tries, in order:
    wins (an intro is at most 150 seconds long). Fingerprints are cached
    under `<data dir>/cache/markers` and removed after 90 days unused.
 3. The picture, for end credits not found by their music: the keyframes of
-   the last 8 minutes are decoded small and grey, and a run of frames that
-   are mostly black with light, text-like rows, reaching to within a
-   minute of the end, is taken as the credits; its start is then found to
-   a quarter of a second (`src/media/credits.rs`).
+   the last 8 minutes are decoded small and grey, and the last run of 15
+   seconds or more of frames that are mostly black with light, text-like
+   rows, ending within two minutes of the end, is taken as the credits;
+   its start is then found to a quarter of a second
+   (`src/media/credits.rs`).
 
 Without either, the clients fall back to the last 30 seconds.
 `examples/markers_check.rs` prints what each method finds for a few files,

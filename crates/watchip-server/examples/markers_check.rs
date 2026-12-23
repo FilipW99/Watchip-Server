@@ -129,8 +129,8 @@ async fn main() -> anyhow::Result<()> {
         println!("{} ({:.1} s)", e.path.display(), e.duration);
         println!("  intro:   {}", show(intro));
         println!("  credits: {}", show(ending));
-        if let Some(start) = picture {
-            println!("  credits in the picture from {start:.1}");
+        if let Some((start, end)) = picture {
+            println!("  credits in the picture: {start:.1} to {end:.1}");
         }
         if chapter_intro.is_some() || chapter_credits.is_some() {
             let span = |p: Option<(f64, f64)>| p.map(|(start, end)| Span { start, end });
