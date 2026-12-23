@@ -1,4 +1,5 @@
 import Foundation
+import os
 import TVServices
 import WatchipKit
 
@@ -6,22 +7,30 @@ import WatchipKit
 /// with Continue watching and recently added items. The app saves them
 /// when Home loads; this extension can't sign in itself.
 final class ContentProvider: TVTopShelfContentProvider {
-    override func loadTopShelfContent() async -> (any TVTopShelfContent)? {
+    /// Read with Console.app or `log stream --predicate 'subsystem == "io.github.filipw99.watchip"'`.
+    private static let log = Logger(subsystem: "io.github.filipw99.watchip", category: "TopShelf")
+
+    // The completion handler form, as Apple suggests: the async one can't
+    // return the content under strict concurrency checking.
+    override func loadTopShelfContent(completionHandler: @escaping ((any TVTopShelfContent)?) -> Void) {
         let defaults = UserDefaults(suiteName: TopShelfSnapshot.appGroup)
         guard let snapshot = TopShelfSnapshot.load(from: defaults), !snapshot.sections.isEmpty else {
-            return nil
+            Self.log.notice("Nothing saved by the app yet")
+            completionHandler(nil)
+            return
         }
         let sections = snapshot.sections.map { section in
             let collection = TVTopShelfItemCollection(items: section.entries.map { entry in
-                item(entry, server: snapshot.serverID)
+                Self.item(entry, server: snapshot.serverID)
             })
             collection.title = section.title
             return collection
         }
-        return TVTopShelfSectionedContent(sections: sections)
+        Self.log.notice("Showing \(sections.count) sections, \(snapshot.sections.reduce(0) { $0 + $1.entries.count }) items")
+        completionHandler(TVTopShelfSectionedContent(sections: sections))
     }
 
-    private func item(_ entry: TopShelfSnapshot.Entry, server: String) -> TVTopShelfSectionedItem {
+    private static func item(_ entry: TopShelfSnapshot.Entry, server: String) -> TVTopShelfSectionedItem {
         let item = TVTopShelfSectionedItem(identifier: String(entry.id))
         item.title = entry.title
         item.imageShape = entry.wide ? .hdtv : .poster

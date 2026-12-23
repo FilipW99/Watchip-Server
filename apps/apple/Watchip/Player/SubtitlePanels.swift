@@ -67,7 +67,7 @@ struct SubtitleTimingPanel: View {
             #endif
             .padding(spacing * 2)
             .frame(maxWidth: 820)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .background(panelBackground, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .padding(.horizontal, 16)
             .padding(.top, 24)
         }
@@ -75,6 +75,13 @@ struct SubtitleTimingPanel: View {
         .onExitCommand(perform: done)
         #endif
     }
+
+    #if os(tvOS)
+    // Material over video is too see-through to read on a TV.
+    private var panelBackground: some ShapeStyle { Color(white: 0.08).opacity(0.94) }
+    #else
+    private var panelBackground: some ShapeStyle { .regularMaterial }
+    #endif
 
     private func step(_ title: String, by delta: Double) -> some View {
         Button(title) { shift(delta) }
@@ -121,6 +128,10 @@ struct OnlineSubtitlesView: View {
                         }
                     }
                     .disabled(downloading != nil)
+                    #if os(tvOS)
+                    // A TV draws the default as one row of segments.
+                    .pickerStyle(.navigationLink)
+                    #endif
                 }
                 if let error {
                     Section {

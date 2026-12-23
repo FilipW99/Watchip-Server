@@ -30,24 +30,13 @@ struct MainView: View {
         .onChange(of: app.pendingLink, initial: true) { _, link in
             guard let link, link.serverID == nil || link.serverID == session.id else { return }
             app.pendingLink = nil
-            Task { await open(link) }
+            Task { await app.follow(link) }
         }
-    }
-
-    /// Opens or plays the item a Top Shelf link named, on the Home tab.
-    private func open(_ link: AppLink) async {
-        do {
-            let detail = try await session.client.item(link.itemID)
-            // Shows and seasons play the episode to continue with.
-            let target = detail.item.kind.isPlayable ? detail.item : detail.onDeck
-            if link.action == .play, let target {
-                app.play(target, from: Format.resumePosition(of: target) ?? 0)
-            } else {
-                tab = .home
-                homePath = NavigationPath([detail.item])
-            }
-        } catch {
-            app.handle(error)
+        .onChange(of: app.linkedItem) { _, item in
+            guard let item else { return }
+            app.linkedItem = nil
+            tab = .home
+            homePath = NavigationPath([item])
         }
     }
 }

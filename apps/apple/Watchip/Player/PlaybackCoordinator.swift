@@ -130,8 +130,13 @@ final class PlaybackCoordinator: NSObject {
 
     /// Ends playback: saves progress, stops the server's session and
     /// takes the player away if it's still showing.
-    func close() {
-        guard !closed else { return }
+    /// Ends playback and closes the player; `then` runs once it is gone,
+    /// to show another one.
+    func close(then next: (() -> Void)? = nil) {
+        guard !closed else {
+            next?()
+            return
+        }
         report(force: true)
         closed = true
         player.pause()
@@ -145,11 +150,15 @@ final class PlaybackCoordinator: NSObject {
         rateObservation = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         if let play { stopSession(play.sessionId) }
-        if controller.presentingViewController != nil {
-            controller.dismiss(animated: true)
+        let dismissing = controller.presentingViewController != nil
+        if dismissing {
+            controller.dismiss(animated: true, completion: next)
         }
         player.replaceCurrentItem(with: nil)
-        app?.playbackEnded()
+        app?.playbackEnded(self)
+        if !dismissing {
+            next?()
+        }
     }
 
     /// Catches the player going away in a way the delegate didn't report.
@@ -172,12 +181,30 @@ final class PlaybackCoordinator: NSObject {
 
     /// Where to present something over the player: the player itself, or
     /// what it already shows.
-    var presenter: UIViewController {
+    /// Shows a panel or alert over the player. On Apple TV the info bar,
+    /// with the menu just used, is AVKit's own presented controller: a
+    /// panel shown on top of it would close with it, so it goes first.
+    func presentOverPlayer(_ shown: UIViewController) {
+        #if os(tvOS)
+        Task { @MainActor [weak self] in
+            // Let the menu finish closing.
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self, !self.closed else { return }
+            if let current = self.controller.presentedViewController {
+                current.dismiss(animated: true) { [weak self] in
+                    self?.controller.present(shown, animated: true)
+                }
+            } else {
+                self.controller.present(shown, animated: true)
+            }
+        }
+        #else
         var top: UIViewController = controller
         while let presented = top.presentedViewController {
             top = presented
         }
-        return top
+        top.present(shown, animated: true)
+        #endif
     }
 
     func fail(_ message: String?) {
@@ -191,7 +218,7 @@ final class PlaybackCoordinator: NSObject {
         alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
             self?.close()
         })
-        presenter.present(alert, animated: true)
+        presentOverPlayer(alert)
     }
 
     // MARK: Starting streams

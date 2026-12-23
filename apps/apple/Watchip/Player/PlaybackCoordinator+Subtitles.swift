@@ -215,7 +215,7 @@ extension PlaybackCoordinator {
         let hosting = UIHostingController(rootView: panel)
         hosting.modalPresentationStyle = .overFullScreen
         hosting.view.backgroundColor = .clear
-        presenter.present(hosting, animated: true)
+        presentOverPlayer(hosting)
     }
 
     // MARK: Online
@@ -236,7 +236,7 @@ extension PlaybackCoordinator {
         #else
         hosting.modalPresentationStyle = .pageSheet
         #endif
-        presenter.present(hosting, animated: true)
+        presentOverPlayer(hosting)
     }
 
     /// A subtitle was downloaded into this session: show it.

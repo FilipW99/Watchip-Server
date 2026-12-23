@@ -101,12 +101,14 @@ extension PlaybackCoordinator {
             controller.contextualActions = []
             return
         }
+        // tvOS focuses the button in the corner, the last one: make that
+        // Play now, as in the web client.
         controller.contextualActions = [
-            UIAction(title: playTitle, image: UIImage(systemName: "play.fill")) { [weak self] _ in
-                self?.playNextNow()
-            },
             UIAction(title: otherTitle, image: UIImage(systemName: otherTitle == "Back" ? "chevron.backward" : "xmark")) { [weak self] _ in
                 self?.upNextOtherPressed()
+            },
+            UIAction(title: playTitle, image: UIImage(systemName: "play.fill")) { [weak self] _ in
+                self?.playNextNow()
             },
         ]
     }

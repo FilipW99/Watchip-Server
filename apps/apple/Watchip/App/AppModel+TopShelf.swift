@@ -7,21 +7,40 @@ import TVServices
 /// Links into the app (from the Apple TV's Top Shelf) and what the Top
 /// Shelf shows.
 extension AppModel {
-    /// Opens or plays the item a `watchip://` link names. The signed-in
-    /// screen picks it up from `pendingLink`; a link to another saved
-    /// server switches to that server first.
+    /// Opens or plays the item a `watchip://` link names. A link to
+    /// another saved server switches to that server first.
     func openLink(_ url: URL) async {
         guard let link = AppLink(url) else { return }
-        // A video playing over the app would hide the item.
-        if link.action == .item {
-            playback?.close()
+        guard let session else {
+            // Starting up: the server used last opens, which is the one
+            // the Top Shelf shows.
+            pendingLink = link
+            return
         }
-        pendingLink = link
-        // While the app starts, it opens the server used last, which is
-        // the one the Top Shelf shows.
-        if let serverID = link.serverID, let current = session?.id, serverID != current,
-           let server = list.server(serverID) {
+        if let serverID = link.serverID, serverID != session.id {
+            guard let server = list.server(serverID) else { return }
+            pendingLink = link
             await open(server)
+            return
+        }
+        await follow(link)
+    }
+
+    /// Plays the linked item (for a show, the episode to continue with),
+    /// or closes any player and shows it on Home.
+    func follow(_ link: AppLink) async {
+        guard let session else { return }
+        do {
+            let detail = try await session.client.item(link.itemID)
+            let target = detail.item.kind.isPlayable ? detail.item : detail.onDeck
+            if link.action == .play, let target {
+                play(target, from: Format.resumePosition(of: target) ?? 0)
+            } else {
+                playback?.close()
+                linkedItem = detail.item
+            }
+        } catch {
+            handle(error)
         }
     }
 
