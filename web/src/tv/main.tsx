@@ -4,6 +4,8 @@
 // (with postMessage) when it has loaded, when Back should leave the app,
 // and when someone wants another server; see web/src/shell.ts.
 
+import '../polyfills';
+
 import { type ComponentChildren, render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 
