@@ -189,7 +189,7 @@ pub async fn read(ffprobe: &Path, file: &Path) -> anyhow::Result<Vec<Chapter>> {
 
 /// Chapters from ffprobe's JSON, counted from the file's start time (as
 /// positions in the player are).
-fn parse(json: &[u8]) -> anyhow::Result<Vec<Chapter>> {
+pub fn parse(json: &[u8]) -> anyhow::Result<Vec<Chapter>> {
     let parsed: ProbeOutput = serde_json::from_slice(json).context("parsing ffprobe output")?;
     let seconds = |text: &Option<String>| {
         text.as_deref()
