@@ -97,9 +97,9 @@ async fn look_at(file: &Path, start: f64) -> anyhow::Result<Vec<Sample>> {
         "ffmpeg failed on {}",
         file.display()
     );
-    Ok(output
-        .stdout
-        .chunks_exact(WIDTH * HEIGHT)
+    let (frames, _) = output.stdout.as_chunks::<{ WIDTH * HEIGHT }>();
+    Ok(frames
+        .iter()
         .enumerate()
         .map(|(i, pixels)| Sample {
             time: start + i as f64 / FPS,
