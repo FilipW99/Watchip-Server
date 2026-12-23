@@ -111,7 +111,7 @@ extension PlaybackCoordinator {
         guard subtitleID == track.id else { return }
         self.timing = timing
         subtitleTools.description = Format.timing(timing)
-        shownCues = []
+        redrawSubtitles()
         switch result.result {
         case .synced:
             let moved = Format.timing(timing).replacingOccurrences(of: "Shown ", with: "")
@@ -137,7 +137,7 @@ extension PlaybackCoordinator {
     private func setTiming(_ new: SubtitleTiming) {
         guard let track = currentTrack, let play else { return }
         timing = new
-        shownCues = []
+        redrawSubtitles()
         remember(new, for: track.id)
         subtitleTools.description = Format.timing(new)
         subtitleTools.message = nil
@@ -182,7 +182,7 @@ extension PlaybackCoordinator {
             remember(timing, for: trackID)
             if subtitleID == trackID {
                 self.timing = timing
-                shownCues = []
+                redrawSubtitles()
                 subtitleTools.description = Format.timing(timing)
             }
         }
@@ -210,7 +210,11 @@ extension PlaybackCoordinator {
             shift: { [weak self] delta in self?.shiftSubtitles(by: delta) },
             reset: { [weak self] in self?.resetSubtitleTiming() },
             sync: { [weak self] in self?.syncSubtitlesToSpeech() },
-            done: { [weak self] in self?.controller.presentedViewController?.dismiss(animated: true) }
+            done: { [weak self] in
+                self?.controller.presentedViewController?.dismiss(animated: true) { [weak self] in
+                    self?.redrawSubtitles()
+                }
+            }
         )
         let hosting = UIHostingController(rootView: panel)
         hosting.modalPresentationStyle = .overFullScreen

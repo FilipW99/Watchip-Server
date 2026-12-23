@@ -104,7 +104,8 @@ public enum Format {
     }
 
     /// "0.3 seconds", "1 second".
-    static func seconds(_ value: Double) -> String {
+    /// "1 second", "0.1 seconds", "2.5 seconds".
+    public static func seconds(_ value: Double) -> String {
         let rounded = (abs(value) * 10).rounded() / 10
         let text = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
         return "\(text) \(rounded == 1 ? "second" : "seconds")"

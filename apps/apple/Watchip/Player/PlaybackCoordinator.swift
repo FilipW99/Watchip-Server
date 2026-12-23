@@ -383,6 +383,14 @@ final class PlaybackCoordinator: NSObject {
         }
     }
 
+    /// Shows the cues for the current position at once, also while
+    /// paused (the player only reports the time while playing).
+    func redrawSubtitles() {
+        let now = position
+        shownCues = cues.at(timing?.cueTime(at: now) ?? now)
+        subtitleView.show(shownCues)
+    }
+
     private func tick() {
         let now = position
         let cueTime = timing?.cueTime(at: now) ?? now

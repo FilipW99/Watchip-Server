@@ -86,7 +86,7 @@ struct SubtitleTimingPanel: View {
     private func step(_ title: String, by delta: Double) -> some View {
         Button(title) { shift(delta) }
             .monospacedDigit()
-            .accessibilityLabel(delta < 0 ? "\(abs(delta)) seconds earlier" : "\(delta) seconds later")
+            .accessibilityLabel(Text(verbatim: delta < 0 ? "\(Format.seconds(-delta)) earlier" : "\(Format.seconds(delta)) later"))
     }
 }
 

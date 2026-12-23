@@ -69,6 +69,9 @@ import Testing
     }
 
     @Test func describesTimings() {
+        #expect(Format.seconds(1) == "1 second")
+        #expect(Format.seconds(0.1) == "0.1 seconds")
+        #expect(Format.seconds(-2.5) == "2.5 seconds")
         #expect(Format.timing(nil) == "As in the subtitle file")
         #expect(Format.timing(SubtitleTiming(offset: 0.02, speed: 1)) == "As in the subtitle file")
         #expect(Format.timing(SubtitleTiming(offset: 1, speed: 1)) == "Shown 1 second later")

@@ -141,7 +141,7 @@
 			);
 			productName = WatchipTopShelf;
 			productReference = A1B2C3D4E5F6000000002000 /* WatchipTopShelf.appex */;
-			productType = "com.apple.product-type.tv-app-extension";
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
