@@ -521,7 +521,7 @@ to it change. For each episode it tries, in order:
    the last 8 minutes are decoded small and grey, and the last run of 15
    seconds or more of frames that are mostly black with light, text-like
    rows, ending within two minutes of the end, is taken as the credits;
-   its start is then found to a quarter of a second
+   where they start and end is then found to a quarter of a second
    (`src/media/credits.rs`).
 
 Without either, the clients fall back to the last 30 seconds.
