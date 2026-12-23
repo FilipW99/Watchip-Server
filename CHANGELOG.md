@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-23
+
+Watchip 1.0 adds *Skip intro* and *Up next* at the end credits, an app
+for Android phones, tablets and TVs, and one for iPhone, iPad and Apple TV.
+
 This version adds tables to the database, and older versions can't open it
 afterwards. Release downloads copy it to `backups/` before updating; with
 Docker or a build from source, copy `watchip.db` (and `watchip.db-wal`)
@@ -20,11 +25,40 @@ from the data folder first.
   every time (light text on black). The web client, the LG and Samsung
   apps, the Android app and the Apple app then show *Skip intro* (and *Skip
   credits* for credits with a scene after them), and show the next episode
-  as soon as the end credits start, starting it 10 seconds later. *Watch credits* (or Back) lets the credits play; the next episode
-  then starts when they end. Episodes count as watched once their end
-  credits start. Episodes where nothing is found keep the card in the last
-  30 seconds. `detect_intros_and_credits = false` under `[scanner]` turns
-  it off. The play response has a new `markers` list.
+  as soon as the end credits start, starting it 10 seconds later. *Watch
+  credits* (or Back) lets the credits play; the next episode then starts
+  when they end. Episodes count as watched once their end credits start.
+  Episodes where nothing is found keep the card in the last 30 seconds.
+  `detect_intros_and_credits = false` under `[scanner]` turns it off. The
+  play response has a new `markers` list.
+- An Android app for phones, tablets and Google TV / Android TV (Android
+  7.0 and newer), in `apps/android`. It finds servers on the network or
+  takes an address, remembers several servers, signs in with a password or
+  a code, and has home, library, show and search screens. Its own player
+  (Media3 ExoPlayer) plays MKV, MP4, WebM and MPEG-TS with the device's
+  decoders, so many files play without being converted, and passes Dolby
+  and DTS sound to a receiver. Resume, audio and subtitle choice, the Up
+  next card, *Subtitles → Timing…* (earlier or later, or synced to the
+  speech) and *Search online…* work as in the web client. On phones and
+  tablets the video goes into a picture-in-picture window from the
+  player's button or when you leave the app while it plays. Not on Google
+  Play yet: CI builds a debug APK for installing by hand.
+- An app for iPhone, iPad and Apple TV (iOS, iPadOS and tvOS 17 and
+  newer), in `apps/apple`. It finds servers on the network or takes an
+  address, remembers several servers, and signs in with a password or a
+  code (the Apple TV shows one by default; iPhone and iPad can enter a
+  TV's code). It plays with Apple's own player, which plays HEVC and Dolby
+  sound as they are, so the server converts less. Resume, audio and
+  subtitle choice, *Skip intro*, the Up next card, *Subtitles → Timing…*
+  and *Find online…* work as in the web client, and picture in picture
+  works on all three. On Apple TV, the Top Shelf shows *Continue watching*
+  and what was recently added. Not on the App Store yet: build it with
+  Xcode (see `apps/apple/README.md`).
+
+### Changed
+
+- The Docker image is also tagged with the major version (`1`), for
+  staying on 1.x.
 
 ### Fixed
 
@@ -70,18 +104,6 @@ container) first, with `watchip.db-wal` if it's there.
   (`watchip-webos-<version>.ipk`); `cd web && npm run tv` builds both. See
   `apps/webos/README.md` and `apps/tizen/README.md` for installing them in
   Developer Mode.
-- An Android app for phones, tablets and Google TV / Android TV (Android
-  7.0 and newer), in `apps/android`. It finds servers on the network or
-  takes an address, remembers several servers, signs in with a password or
-  a code, and has home, library, show and search screens. Its own player
-  (Media3 ExoPlayer) plays MKV, MP4, WebM and MPEG-TS with the device's
-  decoders, so many files play without being converted, and passes Dolby
-  and DTS sound to a receiver. Resume, audio and subtitle choice, the Up
-  next card, *Subtitles → Timing…* (earlier or later, or synced to the
-  speech) and *Search online…* work as in the web client. On phones and
-  tablets the video goes into a picture-in-picture window from the
-  player's button or when you leave the app while it plays. Not on Google
-  Play yet: CI builds a debug APK for installing by hand.
 - Subtitles are synced to the speech. The first time a subtitle file is
   shown (downloaded, or next to the video), Watchip finds where people
   speak in the video and moves the subtitles to match: a constant delay,
@@ -301,7 +323,8 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.0
 [0.4.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.4.0
 [0.3.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.3.0
 [0.2.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.2.0

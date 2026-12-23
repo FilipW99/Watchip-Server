@@ -198,6 +198,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
             type=raw,value=latest,enable=${{ env.IS_RELEASE == 'true' && !contains(github.ref_name, '-') }}
             type=sha,enable=${{ env.IS_RELEASE != 'true' }}
       - uses: docker/build-push-action@v7
