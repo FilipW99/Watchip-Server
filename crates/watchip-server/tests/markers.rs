@@ -53,15 +53,16 @@ fn audio(pieces: &[(Tune, f64)]) -> (Vec<String>, String) {
 }
 
 /// An episode: `pieces` of audio, colourful video, and the last
-/// `credits_picture` seconds in scrolling light dashes on black.
-fn make_episode(path: &Path, pieces: &[(Tune, f64)], credits_picture: f64) {
+/// `credits_picture` seconds in scrolling light dashes on black, followed
+/// by `after` seconds of colour (logos).
+fn make_episode(path: &Path, pieces: &[(Tune, f64)], credits_picture: f64, after: f64) {
     let (inputs, audio_graph) = audio(pieces);
     let mut command = Command::new("ffmpeg");
     command.args(["-hide_banner", "-loglevel", "error", "-y"]);
     for input in &inputs {
         command.args(["-f", "lavfi", "-i", input]);
     }
-    let main = LENGTH - credits_picture;
+    let main = LENGTH - credits_picture - after;
     command.args([
         "-f",
         "lavfi",
@@ -76,12 +77,19 @@ fn make_episode(path: &Path, pieces: &[(Tune, f64)], credits_picture: f64) {
             "-i",
             &format!("color=c=black:size=320x180:rate=10:d={credits_picture}"),
         ]);
+        command.args([
+            "-f",
+            "lavfi",
+            "-i",
+            &format!("smptebars=size=320x180:rate=10:d={after}"),
+        ]);
         let v = inputs.len();
         graph.push(format!(
             "[{}:v]format=gray,geq=lum='if(lt(mod(Y+T*15\\,24)\\,4)*lt(mod(X\\,5)\\,2)\
              *between(X\\,60\\,260)*between(Y\\,20\\,160)\\,235\\,16)',format=yuv420p[credits];\
-             [{v}:v][credits]concat=n=2:v=1:a=0[video]",
-            v + 1
+             [{v}:v][credits][{}:v]concat=n=3:v=1:a=0[video]",
+            v + 1,
+            v + 2
         ));
     } else {
         graph.push(format!("[{}:v]null[video]", inputs.len()));
@@ -89,7 +97,18 @@ fn make_episode(path: &Path, pieces: &[(Tune, f64)], credits_picture: f64) {
     command
         .args(["-filter_complex", &graph.join(";")])
         .args(["-map", "[video]", "-map", "[audio]"])
-        .args(["-c:v", "libx264", "-preset", "ultrafast", "-g", "50"])
+        // Keyframes every 5 seconds only, so the picture's credits have to
+        // be narrowed down between them.
+        .args([
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "50",
+            "-sc_threshold",
+            "0",
+        ])
         .args(["-c:a", "aac", "-b:a", "96k"])
         .arg(path);
     assert!(command.status().unwrap().success(), "making {path:?}");
@@ -228,6 +247,7 @@ async fn finds_intros_and_credits() {
             (CREDITS, 40.0),
         ],
         0.0,
+        0.0,
     );
     make_episode(
         &season.join("Made Up - S01E02.mkv"),
@@ -238,6 +258,7 @@ async fn finds_intros_and_credits() {
             (CREDITS, 40.0),
         ],
         0.0,
+        0.0,
     );
     make_episode(
         &season.join("Made Up - S01E03.mkv"),
@@ -247,7 +268,8 @@ async fn finds_intros_and_credits() {
             ((11, 6, 13, 9), 275.0),
             ((13, 9, 2, 6), 50.0),
         ],
-        50.0,
+        33.0,
+        17.0,
     );
     let chaptered = media.path().join("Chaptered").join("Season 01");
     std::fs::create_dir_all(&chaptered).unwrap();
@@ -336,6 +358,7 @@ async fn finds_intros_and_credits() {
     let credits = marker(&third, "credits").expect("credits of episode 3 from the picture");
     assert_eq!(credits["source"], "video");
     assert_near(credits, "start_secs", 310.0, 0.5);
+    assert_near(credits, "end_secs", 343.0, 0.5);
     assert_eq!(credits["at_end"], true);
 
     let chapters = server.markers(chaptered[0]).await;

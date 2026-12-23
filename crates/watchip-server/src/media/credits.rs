@@ -189,27 +189,48 @@ pub async fn find(
     let Some((first, end)) = credits_run(&samples, duration) else {
         return Ok(None);
     };
-    let start = samples[first].time;
-    let Some(before) = first.checked_sub(1).map(|k| samples[k].time) else {
-        return Ok(Some((start, end)));
-    };
+    let mut start = samples[first].time;
     // Every frame between the last keyframe before the credits and their
     // first one: the credits start after the last one that isn't credits.
-    let close = read(
-        ffmpeg,
-        video,
-        index,
-        before,
-        start - before + 0.5,
-        Some(NARROW_FPS),
-    )
-    .await?;
-    let narrowed = close
-        .iter()
-        .rposition(|s| !s.look.is_credits() && s.time < start)
-        .and_then(|k| close.get(k + 1))
-        .map_or(start, |s| s.time.min(start));
-    Ok(Some((narrowed, end)))
+    if let Some(before) = first.checked_sub(1).map(|k| samples[k].time) {
+        let close = read(
+            ffmpeg,
+            video,
+            index,
+            before,
+            start - before + 0.5,
+            Some(NARROW_FPS),
+        )
+        .await?;
+        start = close
+            .iter()
+            .rposition(|s| !s.look.is_credits() && s.time < start)
+            .and_then(|k| close.get(k + 1))
+            .map_or(start, |s| s.time.min(start));
+    }
+    // The same for their end, which decides whether Up next starts there:
+    // the first frame after their last keyframe that isn't credits.
+    let mut end = end;
+    let after = samples.iter().position(|s| s.time >= end);
+    if let Some(last) = after
+        .and_then(|k| k.checked_sub(1))
+        .map(|k| samples[k].time)
+    {
+        let close = read(
+            ffmpeg,
+            video,
+            index,
+            last,
+            end - last + 0.5,
+            Some(NARROW_FPS),
+        )
+        .await?;
+        end = close
+            .iter()
+            .find(|s| !s.look.is_credits() && s.time > last)
+            .map_or(end, |s| s.time.min(end));
+    }
+    Ok(Some((start, end)))
 }
 
 /// Looks at the frames of `length` seconds of a video stream from `from`:
