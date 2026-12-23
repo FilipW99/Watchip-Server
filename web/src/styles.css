@@ -1546,3 +1546,24 @@ p {
 .cast-note {
   margin-top: 0.8rem;
 }
+
+/* Skip intro / Skip credits, bottom right like the Up next card. */
+.skip-marker {
+  position: absolute;
+  right: var(--page-x);
+  bottom: 2.5rem;
+  z-index: 1;
+}
+.player.show-controls .skip-marker {
+  bottom: 13rem;
+}
+.skip-marker .btn {
+  margin: 0;
+  background: rgba(23, 26, 33, 0.9);
+  box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.5);
+}
+.skip-marker .btn:focus,
+.skip-marker .btn:hover {
+  background: var(--text);
+  color: var(--bg);
+}

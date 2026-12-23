@@ -3,6 +3,7 @@
 pub mod items;
 pub mod keyframes;
 pub mod libraries;
+pub mod markers;
 pub mod subtitle_timing;
 pub mod subtitles;
 pub mod users;

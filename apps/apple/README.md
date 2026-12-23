@@ -86,12 +86,17 @@ Like the web client, the *Subtitles* menu has:
   (OpenSubtitles, SubDL) in a chosen language, best matches for the file
   first, and downloads the one picked.
 
-Progress is saved every 10 seconds, on pause and on leaving. In the last 30
-seconds of an episode (5% of short ones) an *Up next* card shows the next
-episode with a countdown; it starts by itself at the end (unless turned off
-in the web client's *Settings → Playback*), up to three in a row without a
-button press, then asks *Still watching?*. On Apple TV the card's buttons
-are in the player's info bar; on iPhone and iPad they are on the card.
+Progress is saved every 10 seconds, on pause and on leaving. When the
+server found where an episode's end credits start, an *Up next* card shows
+the next episode then, with a 10-second countdown; *Watch credits* hides it
+and the next episode starts when they end. Otherwise the card shows in the
+last 30 seconds (5% of short episodes) and the next episode starts at the
+end. Autoplay can be turned off in the web client's *Settings → Playback*;
+after three in a row without a button press the card asks *Still
+watching?*. During an intro the player offers *Skip intro*. On Apple TV
+these buttons are the player's own, at the bottom right, where a press of
+the remote takes them; on iPhone and iPad they are on the card or above
+the player's controls.
 
 Picture in picture works on iPhone, iPad and Apple TV: swipe home or use
 the player's button, and the video keeps playing in a corner while you

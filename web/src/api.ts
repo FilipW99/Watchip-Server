@@ -204,6 +204,22 @@ export interface PlayResponse {
   subtitle: string | null;
   /** Whether subtitles can be searched for online. */
   online_subtitles: boolean;
+  /** The intro and end credits, where the server has found them. */
+  markers?: Marker[];
+}
+
+/** An intro or the end credits, in seconds from the start of the video. */
+export interface Marker {
+  kind: 'intro' | 'credits';
+  start_secs: number;
+  end_secs: number;
+  /**
+   * Credits that run to the end of the video (give or take a logo): the
+   * next episode is offered from their start. Other credits get a Skip
+   * button.
+   */
+  at_end: boolean;
+  source: 'chapters' | 'audio' | 'video';
 }
 
 export type SubtitleProvider = 'opensubtitles' | 'subdl';

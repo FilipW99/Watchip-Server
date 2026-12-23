@@ -53,6 +53,7 @@ import {
 import { loadChromeCast, pickChromecast, watchChromecasts } from '../chromecast';
 import { CastDialog, CastScreen } from '../components/Cast';
 import { OnlineSubtitlesDialog } from '../components/OnlineSubtitles';
+import { useSkip } from '../components/Skip';
 import { useUpNext } from '../components/UpNext';
 import { Button, Dialog, Icon, Spinner } from '../components/ui';
 import { episodeCode, formatDuration, languageName } from '../format';
@@ -922,16 +923,30 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   // Back first hides the controls, then leaves.
   const dialogOpen = audioDialog || subtitleDialog || onlineDialog || castDialog || timingDialog;
 
-  // The next episode, offered near the end and started when this one ends.
+  const markers = source ? source.play.markers : undefined;
+  // The next episode, offered near the end (or when the credits start) and
+  // started by itself.
   const upNext = useUpNext({
     itemId: id,
     next: item?.next_episode,
     time,
     duration: totalDuration,
+    credits: markers ? markers.find((m) => m.kind === 'credits') : null,
     controlsShown: overlay,
     hideControls: () => setOverlay(false),
     hidden: dialogOpen || !!error,
     leave: stop,
+  });
+  // Skip intro.
+  const skip = useSkip({
+    markers,
+    time,
+    controlsShown: overlay,
+    hidden: dialogOpen || !!error || upNext.active,
+    seek: (to) => {
+      seekTo(to);
+      setTime(to);
+    },
   });
 
   // Hide the controls again after a choice that didn't restart playback.
@@ -1001,8 +1016,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       }
       const dir = directionOf(event);
       if (!overlay) {
-        // The up-next card takes Left, Right and OK.
+        // The up-next card takes Left, Right and OK; the Skip button OK.
         if (upNext.active && (dir === 'left' || dir === 'right' || code === KEY.ENTER)) return;
+        if (skip.active && code === KEY.ENTER) return;
         if (dir === 'left' || dir === 'right') {
           consume();
           seekBy(dir === 'left' ? -SEEK_STEP : SEEK_STEP);
@@ -1023,7 +1039,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [overlay, paused, dialogOpen, pendingSeek, totalDuration, source, upNext.active]);
+  }, [overlay, paused, dialogOpen, pendingSeek, totalDuration, source, upNext.active, skip.active]);
 
   // Focus the play button when the controls first appear.
   useEffect(() => {
@@ -1242,6 +1258,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         </div>
       )}
       {upNext.card}
+      {skip.button}
       {!error && (
         <div class="player-overlay" data-nav-scope={overlay ? '' : undefined}>
           <div class="player-top">

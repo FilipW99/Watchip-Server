@@ -72,9 +72,15 @@ import Testing
                        "timing":{"offset":0.5,"speed":1.0,"manual":false,"sync":"synced"}},
                       {"id":"4","codec":"hdmv_pgs_subtitle","format":"image","language":"swe","default":false,
                        "forced":true,"hearing_impaired":false,"external":false}],
-         "subtitle":"3","online_subtitles":true}
+         "subtitle":"3","online_subtitles":true,
+         "markers":[{"kind":"intro","start_secs":62.5,"end_secs":152.0,"at_end":false,"source":"audio"},
+                    {"kind":"credits","start_secs":3300.0,"end_secs":3420.2,"at_end":true,"source":"video"},
+                    {"kind":"recap","start_secs":0,"end_secs":30}]}
         """
         let play = try decode(PlayResponse.self, json)
+        #expect(play.markers.map(\.kind) == [.intro, .credits, .unknown])
+        #expect(play.markers[0] == Marker(kind: .intro, startSecs: 62.5, endSecs: 152))
+        #expect(play.markers[1].atEnd)
         #expect(play.method == .hls)
         #expect(play.copyVideo)
         #expect(!play.isFullTranscode)

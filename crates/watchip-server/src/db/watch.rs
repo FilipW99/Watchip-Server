@@ -47,17 +47,20 @@ pub async fn for_items(
         .collect())
 }
 
-/// Records playback progress. Marks the item watched once most of it played.
+/// Records playback progress. Marks the item watched once most of it
+/// played, or from `watched_from` on (where its end credits start).
 pub async fn report_progress(
     pool: &SqlitePool,
     user_id: i64,
     item_id: i64,
     position_secs: f64,
     duration_secs: Option<f64>,
+    watched_from: Option<f64>,
 ) -> sqlx::Result<WatchState> {
     let finished = duration_secs
         .filter(|d| *d > 0.0)
-        .is_some_and(|d| position_secs >= d * WATCHED_RATIO);
+        .is_some_and(|d| position_secs >= d * WATCHED_RATIO)
+        || watched_from.is_some_and(|from| from > 0.0 && position_secs >= from);
     let position = if finished || position_secs < MIN_RESUME_SECS {
         0.0
     } else {
