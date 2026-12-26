@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-26
+
+Watchip 1.0.1 gets the LG app ready for LG's store.
+The server and the other apps are unchanged, and so is the database.
+
 ### Changed
 
 - The LG app's icons are square and opaque on the tile colour, as LG's
@@ -328,7 +333,8 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.1
 [1.0.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.0
 [0.4.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.4.0
 [0.3.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.3.0
