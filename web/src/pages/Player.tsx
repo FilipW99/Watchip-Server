@@ -88,6 +88,12 @@ const TIMING_BIG_STEP = 1;
 const TIMING_SAVE_MS = 800;
 /** How long direct play waits for the first frame before starting anyway. */
 const FIRST_FRAME_WAIT_MS = 3000;
+/** Playback stuck this long with video loaded past it gets a skip forward
+    of STUCK_SKIP_SECS (more each time it stays stuck), at most
+    STUCK_MAX_SKIPS times in a row. */
+const STUCK_MS = 2000;
+const STUCK_SKIP_SECS = 0.5;
+const STUCK_MAX_SKIPS = 3;
 
 interface Source {
   play: PlayResponse;
@@ -637,6 +643,40 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       video.removeEventListener('ended', onEnded);
       video.removeEventListener('error', onError);
     };
+  }, [source]);
+
+  // Getting past a spot where playback is stuck. LG's TVs stop at the
+  // smallest gap in a stream's audio and wait there for good, with video
+  // loaded past it; hls.js doesn't see such a gap, so it doesn't jump it.
+  // Other browsers jump gaps themselves, or hls.js does, before this does.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !source || source.remote || source.play.method !== 'hls') return;
+    let last = -1;
+    let since = Date.now();
+    let skips = 0;
+    let skippedAt = 0;
+    const check = () => {
+      const now = Date.now();
+      const at = video.currentTime;
+      const halted = video.paused || video.seeking || video.ended || video.playbackRate === 0;
+      if (halted || video.readyState === 0 || at !== last) {
+        last = at;
+        since = now;
+        if (now - skippedAt > STUCK_MS * 5) skips = 0;
+        return;
+      }
+      if (now - since < STUCK_MS || skips >= STUCK_MAX_SKIPS) return;
+      const target = at + STUCK_SKIP_SECS * (skips + 1);
+      if (!loadedAt(video, target)) return;
+      skips += 1;
+      skippedAt = now;
+      since = now;
+      console.warn(`Playback stuck at ${at.toFixed(3)} s; skipping to ${target.toFixed(3)} s`);
+      video.currentTime = target;
+    };
+    const timer = window.setInterval(check, 500);
+    return () => window.clearInterval(timer);
   }, [source]);
 
   // ----- casting -----
@@ -1516,6 +1556,15 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       )}
     </div>
   );
+}
+
+/** Whether the video has loaded `time` and a little after it. */
+function loadedAt(video: HTMLVideoElement, time: number): boolean {
+  const ranges = video.buffered;
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges.start(i) <= time && time < ranges.end(i) - 0.25) return true;
+  }
+  return false;
 }
 
 /** Stored timings of the tracks that have one, by track id. */

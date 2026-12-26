@@ -296,6 +296,7 @@ pub async fn start_session(
         };
         let transcoder = Transcoder {
             ffmpeg: ffmpeg.ffmpeg.clone(),
+            ffprobe: ffmpeg.ffprobe.clone(),
             cuda: ffmpeg.cuda.clone(),
         };
         Some((plan, duration, transcoder))

@@ -327,6 +327,7 @@ async fn plays_silence_until_late_audio() {
     };
     let transcoder = Transcoder {
         ffmpeg: which::which("ffmpeg").unwrap(),
+        ffprobe: which::which("ffprobe").unwrap(),
         cuda: None,
     };
     let stream = HlsStream::new(work.path().join("session"), source, plan, 40.0, transcoder);
@@ -413,6 +414,7 @@ async fn falls_back_from_the_card(failure: &str, frame_log: bool) {
     };
     let transcoder = Transcoder {
         ffmpeg: fake,
+        ffprobe: "ffprobe".into(),
         cuda: None,
     };
     let stream = HlsStream::new(work.path().join("session"), source, plan, 30.0, transcoder);

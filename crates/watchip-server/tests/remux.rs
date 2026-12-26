@@ -571,6 +571,34 @@ fn make_hevc(path: &Path, audio_codec: &str, late: bool) {
     ffmpeg(&args, path);
 }
 
+/// A 60-second HEVC video with open-GOP keyframes (CRA pictures, as x265
+/// makes by default) every 7 seconds: frames that come after a keyframe in
+/// decode order show before it, so a segment's audio, cut at the
+/// keyframe's decode time, ends before the segment's last frame shows.
+fn make_open_gop_hevc(path: &Path, audio_codec: &str) {
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=640x360:rate=24000/1001",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000",
+        "-t",
+        "60",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "ultrafast",
+        "-x265-params",
+        "keyint=168:min-keyint=168:scenecut=0:bframes=4:open-gop=1:log-level=error",
+        "-c:a",
+        audio_codec,
+    ];
+    ffmpeg(&args, path);
+}
+
 /// Copies a file's streams into another container.
 fn remux(from: &Path, to: &Path) {
     let from = from.to_string_lossy().into_owned();
@@ -874,6 +902,88 @@ async fn copies_hevc_mpeg_ts_and_avi() {
             (leading - silence).abs() < 0.15,
             "segment {index} starts with {leading} s of silence, expected {silence}"
         );
+    }
+}
+
+/// Fetches segments `from` to the end in order, as a player does, and
+/// gives the copying run time to exit after the last.
+async fn fetch_rest(server: &Server, hls: &str, from: usize, count: usize) {
+    for index in from..count {
+        server.get(&format!("{hls}/{index}.m4s")).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+}
+
+/// A copying run that takes over from an earlier one (stopped for running
+/// too far ahead of playback) carries the audio on from the segment before
+/// without a gap, converted or copied: LG's TVs stop playing at any gap in
+/// the audio. Started at its seek point, the audio left one at every
+/// open-GOP keyframe.
+#[tokio::test]
+async fn carries_audio_on_across_runs() {
+    if !have_ffmpeg() || !have_encoder("libx265") {
+        eprintln!("ffmpeg or libx265 not installed; skipping");
+        return;
+    }
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let folder = |name: &str| {
+        let dir = media.path().join(format!("{name} (2020)"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join(format!("{name} (2020).mkv"))
+    };
+    make_open_gop_hevc(&folder("Converted"), "ac3");
+    make_open_gop_hevc(&folder("Copied"), "aac");
+    let server = Server::start(data.path(), media.path()).await;
+    let tv = json!({
+        "containers": ["mp4", "webm"],
+        "video_codecs": ["h264", "hevc"],
+        "audio_codecs": ["aac", "ac3"],
+        "hls_video_codecs": ["h264", "hevc"],
+        "hls_audio_codecs": ["aac"],
+    });
+
+    for (title, copy_audio) in [("Converted", false), ("Copied", true)] {
+        let started = server.play(server.item(title), &tv, json!({})).await;
+        assert_eq!(started["copy_video"], true, "{title}: {started}");
+        assert_eq!(started["copy_audio"], copy_audio, "{title}: {started}");
+        let session = started["session_id"].as_str().unwrap();
+        let hls = format!("{}/api/play/{session}/hls", server.base);
+        let playlist = server
+            .get(&format!("{hls}/main.m3u8"))
+            .await
+            .text()
+            .await
+            .unwrap();
+        let count = lengths(&playlist).len();
+        let dir = data.path().join("transcodes").join(session);
+        server.get(&format!("{hls}/init.mp4")).await;
+        fetch_rest(&server, &hls, 0, count).await;
+        for seam in [3, 6] {
+            // As if the run before had stopped after the segment before.
+            for index in seam..count {
+                std::fs::remove_file(dir.join(format!("{index}.m4s"))).unwrap();
+            }
+            server.get(&format!("{hls}/{seam}.m4s")).await;
+            let before = dir.join(format!("{}.m4s", seam - 1));
+            let after = dir.join(format!("{seam}.m4s"));
+            let (start, _) = packet_span(&after, "a:0");
+            let (before_start, before_length) = packet_span(&before, "a:0");
+            let gap = start - (before_start + before_length);
+            // At most one AAC packet of overlap (the encoder's priming).
+            assert!(
+                (-0.022..=0.0005).contains(&gap),
+                "{title}, segment {seam}: the audio goes on {gap:.4} s after the segment before"
+            );
+            let (start, _) = packet_span(&after, "v:0");
+            let (before_start, before_length) = packet_span(&before, "v:0");
+            let gap = start - (before_start + before_length);
+            assert!(
+                gap.abs() < 0.002,
+                "{title}, segment {seam}: the video goes on {gap:.4} s after the segment before"
+            );
+            fetch_rest(&server, &hls, seam + 1, count).await;
+        }
     }
 }
 

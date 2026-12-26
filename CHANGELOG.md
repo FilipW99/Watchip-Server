@@ -23,6 +23,15 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Playback on LG TVs stopped for good, partway through many episodes,
+  until paused or skipped. When the server copies a file's video into the
+  stream, it restarts ffmpeg each time playback catches up with what it
+  made, and the new run's audio started a little after where the last run's
+  ended whenever the keyframe there has frames that show before it (common
+  in HEVC). LG's TVs stop at any gap in the audio, however short. A new run
+  now carries the audio on from exactly where the segment before ends, and
+  the player skips forward half a second when playback is stuck with video
+  loaded past it.
 - Once an episode had ended and *Up next* waited for an answer, the
   player's own Play button (which a TV remote reached as soon as the
   controls came up) played the same episode again from the start, and
