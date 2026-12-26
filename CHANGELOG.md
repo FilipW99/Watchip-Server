@@ -6,6 +6,13 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-26
+
+Watchip 1.0.1 adds *Back to the beginning* and *Skip to the end* buttons.
+Playback on LG TVs no longer stops partway through an episode.
+Play at the end of an episode now starts the next one on TVs.
+The LG app is ready for LG's store, and the database doesn't change.
+
 ### Added
 
 - *Back to the beginning* and *Skip to the end* buttons in the player, on
@@ -359,7 +366,8 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.1
 [1.0.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.0
 [0.4.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.4.0
 [0.3.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.3.0
