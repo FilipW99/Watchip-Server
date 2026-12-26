@@ -1112,8 +1112,24 @@ p {
 }
 .player-buttons {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
+}
+/* Playing and moving through the video, then audio, subtitles and casting:
+   on a phone these go on a row of their own. */
+.player-transport,
+.player-tools {
+  display: flex;
+  align-items: center;
+}
+.player-tools {
+  margin: 0.3rem 0;
+}
+@media (max-width: 700px) {
+  .player-buttons .icon-btn {
+    margin: 0 0.35rem;
+  }
 }
 .icon-btn {
   width: 3.4rem;

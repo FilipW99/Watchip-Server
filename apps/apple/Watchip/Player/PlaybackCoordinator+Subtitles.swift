@@ -303,7 +303,7 @@ extension PlaybackCoordinator {
 
     func updateMenus() {
         #if os(tvOS)
-        controller.transportBarCustomMenuItems = menuItems()
+        controller.transportBarCustomMenuItems = startAndEndActions() + menuItems()
         #else
         let items = menuItems()
         menuButton.menu = UIMenu(children: items.map { element in
@@ -311,13 +311,15 @@ extension PlaybackCoordinator {
             return UIMenu(title: menu.title, options: .displayInline, children: menu.children)
         })
         menuButton.isHidden = items.isEmpty
+        updateStartAndEndButtons()
         #endif
     }
 
     #if os(iOS)
     /// iOS's player has no place for extra menus, so subtitles and audio
     /// get a button of their own that comes and goes with a tap, like the
-    /// player's controls.
+    /// player's controls (and Back to the beginning and Skip to the end
+    /// with it).
     func addMenuButton() {
         var configuration = UIButton.Configuration.filled()
         configuration.image = UIImage(systemName: "captions.bubble")
@@ -365,7 +367,9 @@ extension PlaybackCoordinator {
 
     private func setMenuButtonVisible(_ visible: Bool) {
         UIView.animate(withDuration: 0.25) {
-            self.menuButton.alpha = visible ? 1 : 0
+            for button in [self.menuButton, self.startButton, self.endButton] {
+                button.alpha = visible ? 1 : 0
+            }
         }
     }
     #endif
@@ -383,7 +387,7 @@ extension PlaybackCoordinator: UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         // Taps on the buttons or the Up next card are theirs.
         guard let view = touch.view else { return true }
-        return ![menuButton, skipButton, upNextCard].contains { view.isDescendant(of: $0) }
+        return ![menuButton, startButton, endButton, skipButton, upNextCard].contains { view.isDescendant(of: $0) }
     }
 }
 #endif

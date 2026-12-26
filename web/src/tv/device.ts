@@ -67,6 +67,8 @@ export function registerKeys() {
     'MediaStop',
     'MediaFastForward',
     'MediaRewind',
+    'MediaTrackPrevious',
+    'MediaTrackNext',
     'Caption',
   ];
   for (const key of keys) {

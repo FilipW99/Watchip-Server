@@ -69,6 +69,11 @@ export interface UpNext {
    * card; false when there's nothing to go on to.
    */
   ended: () => boolean;
+  /**
+   * Starts the next episode now, as the card's Play button does (for "Skip
+   * to the end"); false when there's none.
+   */
+  playNext: () => boolean;
 }
 
 function play(next: Item) {
@@ -160,6 +165,14 @@ export function useUpNext(options: Options): UpNext {
     return true;
   }).current;
 
+  const playNext = useRef(() => {
+    const following = latest.current.options.next;
+    if (!following) return false;
+    unattended.count = 0;
+    play(following);
+    return true;
+  }).current;
+
   useEffect(() => {
     if (credits && visible && countdownFrom === null) setCountdownFrom(time);
   }, [visible, credits]);
@@ -197,7 +210,7 @@ export function useUpNext(options: Options): UpNext {
     return () => document.removeEventListener('keydown', onKey, true);
   }, [active]);
 
-  if (!visible || !next) return { card: null, active: false, ended };
+  if (!visible || !next) return { card: null, active: false, ended, playNext };
 
   const still = imageUrl(next.still_path, 'w300') || imageUrl(next.backdrop_path, 'w300');
   const code = episodeCode(next);
@@ -237,6 +250,6 @@ export function useUpNext(options: Options): UpNext {
       </div>
     </div>
   );
-  return { card, active, ended };
+  return { card, active, ended, playNext };
 }
 

@@ -131,6 +131,8 @@ class Playback(
     private var noticeJob: Job? = null
     private var timingSaveJob: Job? = null
     private var lastReported = -1.0
+    /** Set by [skipToEnd]: the progress saved from then on is the end, wherever the player is. */
+    private var skippedToEnd = false
     private val autoSynced = mutableSetOf<String>()
 
     init {
@@ -148,6 +150,7 @@ class Playback(
         itemId = id
         detail = null
         ended = false
+        skippedToEnd = false
         triedTranscode = false
         timings.clear()
         autoSynced.clear()
@@ -167,6 +170,13 @@ class Playback(
     }
 
     fun seekBy(seconds: Double) = seekTo(position() + seconds)
+
+    /** "Skip to the end": stops here and saves the video as watched to its end. */
+    fun skipToEnd() {
+        skippedToEnd = true
+        report(force = true)
+        player.pause()
+    }
 
     fun togglePlay() {
         if (player.playbackState == Player.STATE_ENDED) {
@@ -441,12 +451,12 @@ class Playback(
 
     fun report(force: Boolean = false) {
         if (source == null) return
-        val at = position()
+        val duration = duration()
+        val at = if (skippedToEnd && duration != null) duration else position()
         if (!force && kotlin.math.abs(at - lastReported) < 1) return
         if (at <= 0 && !ended) return
         lastReported = at
         val id = itemId
-        val duration = duration()
         background.launch { runCatching { api.progress(id, at, duration) } }
     }
 

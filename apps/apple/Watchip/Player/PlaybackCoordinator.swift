@@ -65,6 +65,10 @@ final class PlaybackCoordinator: NSObject {
     var pictureInPicture = false
     var restoringFromPictureInPicture = false
 
+    /// Set by Skip to the end: the progress saved from then on is the end,
+    /// wherever the player stopped.
+    var skippedToEnd = false
+
     /// Where to seek once the new stream is ready, before playing.
     var pendingSeek: Double?
     var awaitingStart = false
@@ -84,6 +88,8 @@ final class PlaybackCoordinator: NSObject {
     let menuButton = UIButton(type: .system)
     var hideMenuButton: Task<Void, Never>?
     let skipButton = UIButton(type: .system)
+    let startButton = UIButton(type: .system)
+    let endButton = UIButton(type: .system)
     #endif
 
     init(app: AppModel, client: WatchipClient, item: Item, position: Double) {
@@ -117,6 +123,7 @@ final class PlaybackCoordinator: NSObject {
         addUpNextCard()
         #if os(iOS)
         addMenuButton()
+        addStartAndEndButtons()
         addSkipButton()
         #endif
         updateMenus()
@@ -431,12 +438,12 @@ final class PlaybackCoordinator: NSObject {
     /// Saves the position every 10 seconds, and at once when `force`.
     func report(force: Bool = false) {
         guard play != nil, !closed, presented, !awaitingStart else { return }
-        let now = position
+        let duration = self.duration
+        let now = skippedToEnd ? (duration ?? position) : position
         guard now > 0 || force else { return }
         if !force && (abs(now - lastReported) < 1 || Date().timeIntervalSince(lastReportTime) < 10) { return }
         lastReported = now
         lastReportTime = Date()
-        let duration = self.duration
         let client = client
         let id = item.id
         Task { try? await client.reportProgress(id, position: now, duration: duration) }
@@ -448,6 +455,7 @@ final class PlaybackCoordinator: NSObject {
         forceTranscode = false
         audioStream = nil
         subtitleRequest = nil
+        skippedToEnd = false
         upNextCancelled = false
         upNextWaiting = false
         watchingCredits = false

@@ -138,6 +138,16 @@ export const Icon = {
       <path d="M6 5h4v14H6zM14 5h4v14h-4z" fill="currentColor" />
     </svg>
   ),
+  toStart: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 6h2v12H6zM18 6v12l-9-6z" fill="currentColor" />
+    </svg>
+  ),
+  toEnd: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M16 6h2v12h-2zM6 6v12l9-6z" fill="currentColor" />
+    </svg>
+  ),
   back10: (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z" fill="currentColor" />

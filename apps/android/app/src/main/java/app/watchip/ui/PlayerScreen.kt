@@ -6,9 +6,13 @@
 //                    or the progress bar is focused)
 //   Up / Down        show the controls
 //   Back             close a menu, hide the controls, then leave the player
-//   Media keys       play, pause, stop, rewind and fast-forward (30 s), next
+//   Media keys       play, pause, stop, rewind and fast-forward (30 s),
+//                    previous / next (back to the beginning / skip to the end)
 //   Captions key     choose subtitles
 // Touch: tap shows or hides the controls, double-tap a side seeks 10 s.
+//
+// Skip to the end counts the video as watched and plays the next episode,
+// or leaves the player when there's none, as at the end.
 
 package app.watchip.ui
 
@@ -218,6 +222,16 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
         playback.load(episode.id, resume)
     }
 
+    fun toStart() {
+        playback.seekTo(0.0)
+        show()
+    }
+
+    fun toEnd() {
+        playback.skipToEnd()
+        if (next != null) playNext(automatic = false) else navigator.back()
+    }
+
     // Seeking back out of the last seconds (or the credits) undoes Cancel.
     LaunchedEffect(nearEnd) {
         if (!nearEnd && !playback.ended) {
@@ -304,7 +318,8 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
             AndroidKeyEvent.KEYCODE_MEDIA_STOP -> navigator.back()
             AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> playback.seekBy(MEDIA_SKIP_SECS).also { show() }
             AndroidKeyEvent.KEYCODE_MEDIA_REWIND -> playback.seekBy(-MEDIA_SKIP_SECS).also { show() }
-            AndroidKeyEvent.KEYCODE_MEDIA_NEXT -> if (next != null) playNext(automatic = false) else return false
+            AndroidKeyEvent.KEYCODE_MEDIA_PREVIOUS -> toStart()
+            AndroidKeyEvent.KEYCODE_MEDIA_NEXT -> toEnd()
             AndroidKeyEvent.KEYCODE_CAPTIONS -> menu = Menu.Subtitles
             else -> {
                 Unattended.count = 0
@@ -396,7 +411,8 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
                 playFocus = playFocus,
                 onBack = { navigator.back() },
                 onMenu = { menu = it },
-                onNext = { playNext(automatic = false) },
+                onStart = { toStart() },
+                onEnd = { toEnd() },
                 onPip = pip?.let { { it.enter(playback) } },
                 onTouch = { touched++ },
             )
@@ -519,7 +535,8 @@ private fun Controls(
     playFocus: FocusRequester,
     onBack: () -> Unit,
     onMenu: (Menu) -> Unit,
-    onNext: () -> Unit,
+    onStart: () -> Unit,
+    onEnd: () -> Unit,
     /** Null where the device has no picture in picture. */
     onPip: (() -> Unit)?,
     onTouch: () -> Unit,
@@ -564,6 +581,8 @@ private fun Controls(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.weight(1f),
                 )
+                RoundIconButton(Icons.Previous, "Back to the beginning", onStart)
+                Spacer(Modifier.width(8.dp))
                 RoundIconButton(Icons.Rewind, "Back 10 seconds", { playback.seekBy(-SEEK_SECS); onTouch() })
                 Spacer(Modifier.width(8.dp))
                 RoundIconButton(
@@ -575,10 +594,8 @@ private fun Controls(
                 )
                 Spacer(Modifier.width(8.dp))
                 RoundIconButton(Icons.Forward, "Forward 10 seconds", { playback.seekBy(SEEK_SECS); onTouch() })
-                if (next != null) {
-                    Spacer(Modifier.width(8.dp))
-                    RoundIconButton(Icons.Next, "Next episode", onNext)
-                }
+                Spacer(Modifier.width(8.dp))
+                RoundIconButton(Icons.Next, if (next != null) "Next episode" else "Skip to the end", onEnd)
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
                     if (playback.audioStreams.size > 1) RoundIconButton(Icons.Audio, "Audio", { onMenu(Menu.Audio) })
                     RoundIconButton(Icons.Subtitles, "Subtitles", { onMenu(Menu.Subtitles) })
