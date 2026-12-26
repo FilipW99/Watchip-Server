@@ -14,7 +14,8 @@
 //   Left / Right     move between the card's buttons
 //   Back             watch the credits, or cancel autoplay and hide the card
 //                    (once the episode has ended: leave the player)
-//   Up / Down        bring up the player controls, as usual
+//   Up / Down        bring up the player controls; the card keeps the focus
+//                    and can be reached from them with the arrow keys
 
 import type { JSX } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
@@ -223,7 +224,15 @@ export function useUpNext(options: Options): UpNext {
   }
 
   const card = (
-    <div class="up-next" ref={cardRef} data-nav-scope role="group" aria-label="Up next">
+    <div
+      class="up-next"
+      ref={cardRef}
+      // Only the card while it has the remote; with the controls showing,
+      // arrow keys move between them and the card.
+      data-nav-scope={controlsShown ? undefined : ''}
+      role="group"
+      aria-label="Up next"
+    >
       <div class="up-next-still wide-ratio">
         {still ? <img src={still} alt="" /> : <div class="card-placeholder" />}
       </div>
