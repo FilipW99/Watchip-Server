@@ -914,11 +914,18 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     command.then((status) => remote && castHandler.current(remote, status)).catch((err: Error) => showNotice(err.message));
   };
 
+  // Once the episode has ended (Up next waits for an answer), Play starts
+  // the next one: playing the ended video would start this one again.
+  const playNextAfterEnd = () => {
+    const video = videoRef.current;
+    return !remote && !!video && video.ended && upNext.playNext();
+  };
+
   const playNow = () => {
     if (remote) {
       setPaused(false);
       castCommand(caster(remote).control('play'));
-    } else {
+    } else if (!playNextAfterEnd()) {
       videoRef.current?.play().catch(() => undefined);
     }
   };
@@ -938,8 +945,10 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     if (remote) {
       if (paused) playNow();
       else pauseNow();
-    } else if (video.paused) video.play().catch(() => undefined);
-    else video.pause();
+    } else if (video.paused) {
+      if (playNextAfterEnd()) return;
+      video.play().catch(() => undefined);
+    } else video.pause();
     showOverlay();
   };
 
@@ -1131,6 +1140,8 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           consume();
           if (code === KEY.ENTER) togglePlay();
           showOverlay();
+          // Up next keeps the focus, so OK still plays the next episode.
+          if (upNext.active) return;
           window.requestAnimationFrame(() => {
             const button = document.querySelector<HTMLElement>('.player-controls [data-autofocus]');
             if (button) focusElement(button);
@@ -1144,11 +1155,12 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     return () => window.removeEventListener('keydown', onKey, true);
   }, [overlay, paused, dialogOpen, pendingSeek, totalDuration, source, upNext.active, skip.active]);
 
-  // Focus the play button when the controls first appear.
+  // Focus the play button when the controls first appear, unless Up next
+  // has the focus: OK then still plays the next episode, as on the card.
   useEffect(() => {
     if (!overlay) return;
     const active = document.activeElement;
-    if (active && active.closest('.player-controls')) return;
+    if (active && active.closest('.player-controls, .up-next')) return;
     const button = document.querySelector<HTMLElement>('.player-controls [data-autofocus]');
     if (button) focusElement(button);
   }, [overlay, source]);
@@ -1300,6 +1312,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   return (
     <div
       class={`player${overlay ? ' show-controls' : ''}`}
+      // Arrow keys stay in the player: in its controls and Up next while
+      // they show (dialogs and Up next on its own have scopes of their own).
+      data-nav-scope
       onMouseMove={() => showOverlay(!paused)}
       onClick={(e) => {
         if ((e.target as HTMLElement).tagName === 'VIDEO') togglePlay();
@@ -1364,7 +1379,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       {upNext.card}
       {skip.button}
       {!error && (
-        <div class="player-overlay" data-nav-scope={overlay ? '' : undefined}>
+        <div class="player-overlay">
           <div class="player-top">
             <button class="icon-btn player-back focusable" aria-label="Back" title="Back" onClick={stop}>
               {Icon.arrowBack}
@@ -1391,6 +1406,11 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
                 if (dir === 'left' || dir === 'right') {
                   e.preventDefault();
                   seekBy(dir === 'left' ? -SEEK_STEP : SEEK_STEP);
+                } else if (e.keyCode === KEY.ENTER) {
+                  // OK plays or pauses. Left to the remote, it became a
+                  // click at x = 0, which went back to the beginning.
+                  e.preventDefault();
+                  togglePlay();
                 }
               }}
               onClick={(e) => {

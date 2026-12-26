@@ -32,6 +32,15 @@ follow [Semantic Versioning](https://semver.org/).
   now carries the audio on from exactly where the segment before ends, and
   the player skips forward half a second when playback is stuck with video
   loaded past it.
+- Once an episode had ended and *Up next* waited for an answer, the
+  player's own Play button (which a TV remote reached as soon as the
+  controls came up) played the same episode again from the start, and
+  counted it as unwatched again. Play now starts the next episode there,
+  in the web client, the LG and Samsung apps and the Android app, and on
+  TVs the card keeps the remote while the controls show. *Back to the
+  beginning* still watches the episode again.
+- OK on the position bar of the web client and the TV apps went back to
+  the beginning of the video. It now plays or pauses.
 
 ## [1.0.0] - 2026-12-23
 
