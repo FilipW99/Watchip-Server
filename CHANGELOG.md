@@ -21,6 +21,18 @@ follow [Semantic Versioning](https://semver.org/).
 - The LG app's icons are square and opaque on the tile colour, as LG's
   store review asks: it rejects transparent icons.
 
+### Fixed
+
+- Once an episode had ended and *Up next* waited for an answer, the
+  player's own Play button (which a TV remote reached as soon as the
+  controls came up) played the same episode again from the start, and
+  counted it as unwatched again. Play now starts the next episode there,
+  in the web client, the LG and Samsung apps and the Android app, and on
+  TVs the card keeps the remote while the controls show. *Back to the
+  beginning* still watches the episode again.
+- OK on the position bar of the web client and the TV apps went back to
+  the beginning of the video. It now plays or pauses.
+
 ## [1.0.0] - 2026-12-23
 
 Watchip 1.0 adds *Skip intro* and *Up next* at the end credits, an app

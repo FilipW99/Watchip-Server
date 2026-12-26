@@ -232,6 +232,12 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
         if (next != null) playNext(automatic = false) else navigator.back()
     }
 
+    // Once the episode has ended (Up next waits for an answer), Play starts
+    // the next one: playing the ended episode would start it over.
+    fun playPause() {
+        if (playback.ended && next != null) playNext(automatic = false) else playback.togglePlay()
+    }
+
     // Seeking back out of the last seconds (or the credits) undoes Cancel.
     LaunchedEffect(nearEnd) {
         if (!nearEnd && !playback.ended) {
@@ -312,8 +318,8 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
         if (event.type != KeyEventType.KeyDown) return false
         val player = playback.player
         when (event.nativeKeyEvent.keyCode) {
-            AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> playback.togglePlay().also { show() }
-            AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> player.play().also { show() }
+            AndroidKeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> playPause().also { show() }
+            AndroidKeyEvent.KEYCODE_MEDIA_PLAY -> (if (playback.ended) playPause() else player.play()).also { show() }
             AndroidKeyEvent.KEYCODE_MEDIA_PAUSE -> player.pause().also { show() }
             AndroidKeyEvent.KEYCODE_MEDIA_STOP -> navigator.back()
             AndroidKeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> playback.seekBy(MEDIA_SKIP_SECS).also { show() }
@@ -343,7 +349,7 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
                 when (event.nativeKeyEvent.keyCode) {
                     AndroidKeyEvent.KEYCODE_DPAD_CENTER, AndroidKeyEvent.KEYCODE_ENTER, AndroidKeyEvent.KEYCODE_NUMPAD_ENTER,
                     AndroidKeyEvent.KEYCODE_SPACE,
-                    -> playback.togglePlay()
+                    -> playPause()
                     AndroidKeyEvent.KEYCODE_DPAD_LEFT -> playback.seekBy(-SEEK_SECS)
                     AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> playback.seekBy(SEEK_SECS)
                     AndroidKeyEvent.KEYCODE_DPAD_UP, AndroidKeyEvent.KEYCODE_DPAD_DOWN -> Unit
@@ -411,6 +417,7 @@ fun PlayerScreen(state: AppState, api: WatchipApi, navigator: Navigator, screen:
                 playFocus = playFocus,
                 onBack = { navigator.back() },
                 onMenu = { menu = it },
+                onPlayPause = { playPause() },
                 onStart = { toStart() },
                 onEnd = { toEnd() },
                 onPip = pip?.let { { it.enter(playback) } },
@@ -535,6 +542,7 @@ private fun Controls(
     playFocus: FocusRequester,
     onBack: () -> Unit,
     onMenu: (Menu) -> Unit,
+    onPlayPause: () -> Unit,
     onStart: () -> Unit,
     onEnd: () -> Unit,
     /** Null where the device has no picture in picture. */
@@ -588,7 +596,7 @@ private fun Controls(
                 RoundIconButton(
                     if (playback.isPlaying) Icons.Pause else Icons.Play,
                     if (playback.isPlaying) "Pause" else "Play",
-                    { playback.togglePlay(); onTouch() },
+                    { onPlayPause(); onTouch() },
                     modifier = Modifier.focusRequester(playFocus),
                     size = 56.dp,
                 )
