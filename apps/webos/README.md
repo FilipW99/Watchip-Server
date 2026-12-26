@@ -65,6 +65,35 @@ from there instead.
 `npx --package @webos-tools/cli ares-inspect --device tv --app io.github.filipw99.watchip --open`
 opens Chrome's developer tools for the app.
 
+## Publishing on LG's store
+
+Apps reach the LG Content Store through
+[LG Seller Lounge](https://seller.lgappstv.com), where every new version
+goes through LG's review (a pretest, a function test and a content test)
+before it is sold. What the review checks, and what has to stay true:
+
+- **Supported platforms**: select webOS 5.0 and later only. LG tests on
+  every platform the upload lists, and the picker needs webOS 5's engine.
+- **Icons**: square, not rounded, and opaque, on the same colour as
+  `iconColor`. `branding/export.py` renders them that way. The 400 × 400
+  store icon is `branding/png/webos/store-400.png`, and
+  `splash-1920x1080.png` doubles as the launcher background image.
+- **Version**: each upload needs a higher `version` than the last one LG
+  saw; the app id can never change.
+- **Remote**: everything works with the arrow keys, OK and Back, and with
+  the Magic Remote's pointer. Back on the first page leaves the app through
+  `PalmSystem.platformBack()`, which shows LG's own exit question where the
+  TV has one.
+- **`requiredACG`**: webOS 27 refuses apps without it. It must list every
+  Luna access group the app calls (today only `network.query`).
+- **A server to test with**: the app is only a server picker, so the test
+  information must give LG's testers (in Korea) an internet address of a
+  Watchip server with free-to-share films and a test account. Never put
+  that address or account in this repository.
+
+Each submission also needs LG's self-checklist and UX scenario document,
+filled in for that version; their templates are in Seller Lounge.
+
 ## How it behaves
 
 - On start it reconnects to the server used last time; if that fails it

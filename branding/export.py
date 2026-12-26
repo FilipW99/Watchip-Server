@@ -32,9 +32,10 @@ TARGETS = [
     # Web client (also copied into web/public/)
     ("web/favicon-32.png", "icon-rounded.svg", 32, 32, False),
     ("web/apple-touch-icon.png", "icon.svg", 180, 180, True),
-    # LG webOS: appinfo.json icon / largeIcon on iconColor #0e1014, LG Seller Lounge icon, splash
-    ("webos/icon-80.png", "webos-icon.svg", 80, 80, False),
-    ("webos/icon-130.png", "webos-icon.svg", 130, 130, False),
+    # LG webOS: appinfo.json icon / largeIcon, LG Seller Lounge icon, splash. LG's
+    # review rejects transparent icons, so the icons are opaque on iconColor #0e1014.
+    ("webos/icon-80.png", "webos-icon.svg", 80, 80, True),
+    ("webos/icon-130.png", "webos-icon.svg", 130, 130, True),
     ("webos/store-400.png", "icon.svg", 400, 400, True),
     ("webos/splash-1920x1080.png", "splash.svg", 1920, 1080, True),
     # Samsung Tizen TV
