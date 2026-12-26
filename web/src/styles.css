@@ -632,6 +632,20 @@ p {
   background: var(--bg-hover);
   box-shadow: var(--focus-ring);
 }
+.episode.current {
+  background: var(--bg-raised);
+}
+.episode.current:focus,
+.episode.current:hover {
+  background: var(--bg-hover);
+}
+.episode.current .episode-number,
+.episode.current .episode-title {
+  color: var(--accent);
+}
+.other-episodes {
+  margin-top: 2.5rem;
+}
 .episode-still {
   position: relative;
   flex: 0 0 auto;

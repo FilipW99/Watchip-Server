@@ -9,6 +9,8 @@
 //                     (dialogs, the player overlay). The last one wins.
 //   data-nav-group    A row or grid that remembers its last focused child, so
 //                     moving back into it lands where you left off.
+//   data-nav-default  The child of a group to land on the first time in (the
+//                     season or episode being shown).
 //   data-autofocus    Preferred element to focus when a page opens.
 //   data-focus-key    Stable id used to restore focus when returning to a page.
 
@@ -266,8 +268,11 @@ export function move(dir: Direction): boolean {
   const targetGroup = next.closest('[data-nav-group]');
   if (targetGroup && targetGroup !== current.closest('[data-nav-group]')) {
     const remembered = groupMemory.get(targetGroup) as HTMLElement | undefined;
+    const preferred = targetGroup.querySelector<HTMLElement>('[data-nav-default]');
     if (remembered && targetGroup.contains(remembered) && list.indexOf(remembered) >= 0) {
       next = remembered;
+    } else if (preferred && list.indexOf(preferred) >= 0) {
+      next = preferred;
     }
   }
   focusElement(next);
@@ -317,11 +322,76 @@ function cssEscape(value: string): string {
 
 // ----- global key handling -----
 
+function isEnter(event: KeyboardEvent): boolean {
+  return event.keyCode === KEY.ENTER || event.which === KEY.ENTER || event.charCode === KEY.ENTER;
+}
+
+/**
+ * Makes one press of OK (Enter) act once, on the element it was pressed on.
+ *
+ * Links open on keydown but buttons on keypress, and a TV remote's OK can
+ * deliver its keypress, or repeat while held, after the link it opened has
+ * shown the next page and focused that page's Play button. Choosing
+ * something in Continue watching then started the player instead of
+ * opening the episode's page. So a keypress whose focus moved since the
+ * keydown, and the repeats of a held OK, are dropped.
+ */
+function guardEnterPresses() {
+  // When the press still held went down (0 once let go), and where.
+  let downAt = 0;
+  let pressedOn: Element | null = null;
+  const drop = (event: KeyboardEvent) => {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  };
+  // Capture on window runs before every other key handler.
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (!isEnter(event)) return;
+      const now = Date.now();
+      // Without a keyup in between, it's the same press repeating. (Not for
+      // ever: a keyup can go missing, as when an on-screen keyboard takes it.)
+      const repeat = event.repeat || (downAt > 0 && now - downAt < 800);
+      downAt = now;
+      if (repeat) {
+        drop(event);
+        return;
+      }
+      pressedOn = document.activeElement;
+    },
+    true,
+  );
+  window.addEventListener(
+    'keypress',
+    (event) => {
+      if (!isEnter(event)) return;
+      if (event.repeat || (pressedOn && document.activeElement !== pressedOn)) drop(event);
+    },
+    true,
+  );
+  const release = () => {
+    downAt = 0;
+    pressedOn = null;
+  };
+  window.addEventListener(
+    'keyup',
+    (event) => {
+      if (isEnter(event)) release();
+    },
+    true,
+  );
+  // A key let go while the app wasn't focused never sends its keyup.
+  window.addEventListener('blur', release);
+}
+
 let initialized = false;
 
 export function initNavigation() {
   if (initialized) return;
   initialized = true;
+
+  guardEnterPresses();
 
   // Runs after element handlers, so components can handle keys themselves
   // and call preventDefault().

@@ -15,6 +15,12 @@ follow [Semantic Versioning](https://semver.org/).
   as watched and starts the next episode, or closes the player when there
   is none. The previous and next track keys of keyboards and remotes do the
   same.
+- An episode's page lists the show's episodes, starting with its own
+  season (with buttons for the other seasons), so another episode is one
+  step away, in the web client, the LG and Samsung apps, the Android app
+  and the Apple app. The episode shown is highlighted. In the web client,
+  the TV apps and the Android app, the one picked takes the page's place,
+  so Back still goes where the first one was opened from.
 
 ### Changed
 
@@ -32,6 +38,10 @@ follow [Semantic Versioning](https://semver.org/).
   beginning* still watches the episode again.
 - OK on the position bar of the web client and the TV apps went back to
   the beginning of the video. It now plays or pauses.
+- Holding OK on a TV remote for a moment, as when choosing something in
+  *Continue watching*, opened its page and then pressed the page's Play
+  button too, so the video started instead. The web client and the LG and
+  Samsung apps now act once per press of OK.
 
 ## [1.0.0] - 2026-12-23
 

@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +49,7 @@ import app.watchip.data.MediaFile
 import app.watchip.data.WatchipApi
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.Locale
 
 @Composable
@@ -81,11 +84,40 @@ private fun Detail(api: WatchipApi, navigator: Navigator, detail: ItemDetail, ch
     val scope = rememberCoroutineScope()
     val primary = remember { FocusRequester() }
 
+    val listState = rememberLazyListState()
+
     LaunchedEffect(item.id) {
         if (layout.tv) runCatching { primary.requestFocus() }
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = layout.pageY + 24.dp)) {
+    // An episode's page lists the show's episodes too, from its own season,
+    // to switch to another one.
+    var seasons by remember(item.id) { mutableStateOf<List<Item>>(emptyList()) }
+    var shownSeason by remember(item.id) { mutableStateOf(item.parentId) }
+    var seasonEpisodes by remember(item.id) { mutableStateOf<List<Item>?>(null) }
+    if (item.kind == "episode") {
+        LaunchedEffect(item.showId) {
+            val showId = item.showId ?: return@LaunchedEffect
+            try {
+                val list = api.children(showId)
+                // Specials go last, as on the show's page.
+                seasons = list.filter { it.seasonNumber != 0 } + list.filter { it.seasonNumber == 0 }
+            } catch (_: IOException) {
+                // The page works without the list.
+            }
+        }
+        LaunchedEffect(shownSeason) {
+            val id = shownSeason ?: return@LaunchedEffect
+            seasonEpisodes = null
+            seasonEpisodes = try {
+                api.children(id)
+            } catch (_: IOException) {
+                emptyList()
+            }
+        }
+    }
+
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = layout.pageY + 24.dp)) {
         item {
             Box(Modifier.fillMaxWidth()) {
                 val backdrop = api.imageUrl(item.backdropPath, "w1280") ?: api.imageUrl(item.stillPath, "w780")
@@ -168,6 +200,41 @@ private fun Detail(api: WatchipApi, navigator: Navigator, detail: ItemDetail, ch
                     EpisodeRow(episode, api) { navigator.open(episode) }
                 }
             }
+            "episode" -> if (seasons.isNotEmpty()) {
+                item(key = "episodes-title") { SectionTitle("Episodes") }
+                if (seasons.size > 1) {
+                    item(key = "seasons") {
+                        LazyRow(
+                            Modifier.padding(bottom = 8.dp),
+                            contentPadding = PaddingValues(horizontal = layout.pageX),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(seasons, key = { it.id }) { s ->
+                                Chip(s.title, selected = s.id == shownSeason) { shownSeason = s.id }
+                            }
+                        }
+                    }
+                }
+                val list = seasonEpisodes
+                if (list == null) {
+                    item(key = "episodes-loading") { Loading(Modifier.padding(vertical = 24.dp)) }
+                } else {
+                    items(list, key = { it.id }) { episode ->
+                        EpisodeRow(episode, api, current = episode.id == item.id) {
+                            if (episode.id != item.id) {
+                                // Takes this page's place, so Back still goes
+                                // where the first episode was opened from.
+                                navigator.replace(Screen.Detail(episode.id))
+                            } else {
+                                scope.launch {
+                                    listState.animateScrollToItem(0)
+                                    runCatching { primary.requestFocus() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -191,8 +258,9 @@ private fun PlayButtons(item: Item, onDeck: Item?, navigator: Navigator, modifie
     }
 }
 
+/** An episode in a list; [current] marks the one whose page it's on. */
 @Composable
-private fun EpisodeRow(episode: Item, api: WatchipApi, onClick: () -> Unit) {
+private fun EpisodeRow(episode: Item, api: WatchipApi, current: Boolean = false, onClick: () -> Unit) {
     val layout = LocalLayout.current
     Row(
         Modifier
@@ -200,6 +268,7 @@ private fun EpisodeRow(episode: Item, api: WatchipApi, onClick: () -> Unit) {
             .fillMaxWidth()
             .focusRing(RoundedCornerShape(10.dp))
             .clip(RoundedCornerShape(10.dp))
+            .background(if (current) Palette.Raised else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -211,6 +280,7 @@ private fun EpisodeRow(episode: Item, api: WatchipApi, onClick: () -> Unit) {
             Text(
                 listOfNotNull(episode.episodeNumber?.let { "$it." }, episode.title).joinToString(" "),
                 style = MaterialTheme.typography.titleMedium,
+                color = if (current) Palette.Accent else Color.Unspecified,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )

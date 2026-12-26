@@ -308,6 +308,11 @@ public final class WatchipClient: Sendable {
         try await call("GET", "/api/items/\(id)")
     }
 
+    /// A show's seasons or a season's episodes.
+    public func children(_ id: Int64) async throws -> [Item] {
+        try await call("GET", "/api/items/\(id)/children")
+    }
+
     public func search(_ query: String) async throws -> [Item] {
         try await call("GET", "/api/search?q=\(Self.queryValue(query))")
     }

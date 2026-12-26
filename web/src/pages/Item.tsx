@@ -6,6 +6,7 @@ import { type Item, type ItemDetail, type MetadataCandidate, api, imageUrl } fro
 import { Button, Dialog, ErrorMessage, Icon, Spinner, TextField } from '../components/ui';
 import { episodeCode, fileSummary, formatDuration, formatRuntime, progressFraction } from '../format';
 import { useAsync, usePageFocus } from '../hooks';
+import { focusElement } from '../nav';
 import { link, navigate } from '../router';
 
 export function ItemPage({ id, isAdmin }: { id: number; isAdmin: boolean }) {
@@ -33,8 +34,9 @@ export function ItemPage({ id, isAdmin }: { id: number; isAdmin: boolean }) {
             )}
           </div>
         </div>
-        {data.kind === 'show' && <Seasons show={data} />}
+        {data.kind === 'show' && <ShowSeasons show={data} />}
         {data.kind === 'season' && <EpisodeList episodes={data.children} />}
+        {data.kind === 'episode' && data.show_id && <OtherEpisodes episode={data} showId={data.show_id} />}
       </div>
     </div>
   );
@@ -214,20 +216,50 @@ function MatchDialog({ item, onClose, onMatched }: { item: ItemDetail; onClose: 
   );
 }
 
+/** The season last shown on each show's page. */
 const seasonMemory: Record<number, number> = {};
 
-function Seasons({ show }: { show: ItemDetail }) {
+function ShowSeasons({ show }: { show: ItemDetail }) {
   const seasons = show.children;
   const initial =
     seasonMemory[show.id] ??
     (show.on_deck ? seasons.find((s) => s.season_number === show.on_deck?.season_number)?.id : undefined) ??
     seasons[0]?.id;
+  return <Seasons seasons={seasons} initial={initial} onSelect={(id) => (seasonMemory[show.id] = id)} />;
+}
+
+/** An episode's page lists the show's episodes too, from its own season, to switch to another. */
+function OtherEpisodes({ episode, showId }: { episode: ItemDetail; showId: number }) {
+  const { data } = useAsync(() => api.children(showId), [showId]);
+  if (!data) return null;
+  // Specials go last, as on the show's page.
+  const seasons = data.filter((s) => s.season_number !== 0).concat(data.filter((s) => s.season_number === 0));
+  return (
+    <section class="other-episodes">
+      <h2 class="row-title">Episodes</h2>
+      <Seasons seasons={seasons} initial={episode.parent_id ?? undefined} current={episode.id} />
+    </section>
+  );
+}
+
+function Seasons({
+  seasons,
+  initial,
+  current,
+  onSelect,
+}: {
+  seasons: Item[];
+  initial: number | undefined;
+  /** The episode whose page this is. */
+  current?: number;
+  onSelect?: (id: number) => void;
+}) {
   const [selected, setSelected] = useState<number | undefined>(initial);
   const episodes = useAsync(() => (selected ? api.children(selected) : Promise.resolve([])), [selected]);
 
   if (!seasons.length) return null;
   const select = (id: number) => {
-    seasonMemory[show.id] = id;
+    onSelect?.(id);
     setSelected(id);
   };
 
@@ -240,6 +272,7 @@ function Seasons({ show }: { show: ItemDetail }) {
               key={season.id}
               class={`chip focusable${season.id === selected ? ' active' : ''}`}
               data-focus-key={`season-${season.id}`}
+              data-nav-default={season.id === initial ? '' : undefined}
               onClick={() => select(season.id)}
               onFocus={() => select(season.id)}
             >
@@ -248,24 +281,46 @@ function Seasons({ show }: { show: ItemDetail }) {
           ))}
         </div>
       )}
-      {episodes.loading && !episodes.data ? <Spinner /> : <EpisodeList episodes={episodes.data || []} />}
+      {episodes.loading && !episodes.data ? (
+        <Spinner />
+      ) : (
+        <EpisodeList episodes={episodes.data || []} current={current} />
+      )}
     </div>
   );
 }
 
-function EpisodeList({ episodes }: { episodes: Item[] }) {
+function EpisodeList({ episodes, current }: { episodes: Item[]; current?: number }) {
   if (!episodes.length) return <p class="muted">No episodes.</p>;
+  // From an episode's page, another episode takes its place, so Back still
+  // goes where the first one was opened from.
+  const switchTo = (event: MouseEvent, id: number) => {
+    if (current === undefined || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    window.scrollTo(0, 0);
+    if (id !== current) {
+      navigate(link.item(id).slice(1), true);
+      return;
+    }
+    // This episode: back up to its Play button.
+    const play = document.querySelector<HTMLElement>('.actions .focusable');
+    if (play) focusElement(play);
+  };
   return (
     <div class="episodes" data-nav-group="episodes">
       {episodes.map((episode) => {
         const still = imageUrl(episode.still_path, 'w300');
         const fraction = progressFraction(episode);
+        const isCurrent = episode.id === current;
         return (
           <a
             key={episode.id}
-            class="episode focusable"
+            class={`episode focusable${isCurrent ? ' current' : ''}`}
             href={link.item(episode.id)}
             data-focus-key={`episode-${episode.id}`}
+            data-nav-default={isCurrent ? '' : undefined}
+            aria-current={isCurrent ? 'page' : undefined}
+            onClick={(event) => switchTo(event, episode.id)}
           >
             <div class="episode-still wide-ratio">
               {still ? <img src={still} alt="" loading="lazy" /> : <div class="card-placeholder" />}
