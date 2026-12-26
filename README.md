@@ -108,6 +108,11 @@ they're installed by hand for now (see [Roadmap](#roadmap)).
   start. Nothing needs to be set up or marked by hand;
   `detect_intros_and_credits = false` under `[scanner]` turns it off. See
   [How intros and credits are found](#how-intros-and-credits-are-found).
+- **Back to the beginning, skip to the end**: buttons on either side of the
+  player's 10-second jumps start the video over or skip to its end.
+  Skipping to the end counts the video as watched and starts the next
+  episode, or closes the player for a movie or a show's last episode. The
+  previous and next track keys of keyboards and remotes do the same.
 - **Casting**: the player's cast button plays the video on a Chromecast or
   Google TV, which Watchip finds on its network and controls itself, so it
   works from any browser and the TV app. In Safari it also offers AirPlay

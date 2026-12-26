@@ -7,8 +7,12 @@
 //   Up / Down        show the controls
 //   Back             hide the controls, then leave the player (the Back
 //                    button at the top left leaves straight away)
-//   Media keys       play, pause, stop, rewind, fast-forward
+//   Media keys       play, pause, stop, rewind, fast-forward; previous and
+//                    next track go back to the beginning and skip to the end
 //   Subtitle key, C  choose subtitles
+//
+// Skip to the end counts the video as watched and goes on to the next
+// episode, or leaves the player when there's none, as at the end.
 //
 // Casting: the cast button plays the video on a Chromecast (through the
 // server, or from Chrome itself on an HTTPS page) or, in Safari, with
@@ -139,6 +143,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   // from then on the server encodes everything.
   const triedTranscode = useRef(false);
   const lastReported = useRef(0);
+  // Set by Skip to the end: the progress saved from then on is the end,
+  // wherever the video element still is.
+  const skippedToEnd = useRef(false);
   // Where the video element's timeline starts. Chrome plays files directly
   // on their own timestamps, which don't always start at zero (files cut
   // from a broadcast, say); positions, progress and subtitles count from
@@ -539,14 +546,20 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
 
   // ----- progress reporting -----
 
+  // The position to save, and the video's length.
+  const progressOf = (video: HTMLVideoElement, current: Source | null) => {
+    const total =
+      (current && current.play.duration_secs) || (isFinite(video.duration) ? video.duration - timelineStart.current : null);
+    return { at: skippedToEnd.current && total ? total : position(video), total };
+  };
+
   const report = (force = false) => {
     const video = videoRef.current;
     // The server saves a cast's progress itself.
     if (!video || !source || source.remote) return;
-    const at = position(video);
+    const { at, total } = progressOf(video, source);
     if (!force && Math.abs(at - lastReported.current) < 1) return;
     lastReported.current = at;
-    const total = source.play.duration_secs || (isFinite(video.duration) ? video.duration - timelineStart.current : null);
     api.progress(id, at, total).catch(() => undefined);
   };
 
@@ -557,9 +570,10 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   useEffect(() => {
     return () => {
       const video = videoRef.current;
-      if (video && position(video) > 0) {
-        sendProgressBeacon(id, position(video), isFinite(video.duration) ? video.duration - timelineStart.current : null);
-      }
+      const current = latestSource.current;
+      if (!video || (current && current.remote)) return;
+      const { at, total } = progressOf(video, current);
+      if (at > 0) sendProgressBeacon(id, at, total);
     };
   }, [id]);
 
@@ -649,7 +663,9 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     if (!castEnded(status.state) || castEndHandled.current === status.play.session_id) return;
     castEndHandled.current = status.play.session_id;
     if (status.state === 'finished') {
-      if (!upNext.ended()) {
+      // After Skip to the end, the next episode starts whatever autoplay says.
+      const goingOn = skippedToEnd.current ? upNext.playNext() : upNext.ended();
+      if (!goingOn) {
         setCastTarget(null);
         goBack();
       }
@@ -888,6 +904,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   };
 
   const seekTo = (target: number) => {
+    skippedToEnd.current = false;
     if (remote) {
       remoteTime.current = target;
       castCommand(caster(remote).seek(target));
@@ -913,6 +930,42 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       pendingSeekRef.current = null;
       setPendingSeek(null);
     }, 600);
+  };
+
+  const cancelPendingSeek = () => {
+    window.clearTimeout(seekTimer.current);
+    pendingSeekRef.current = null;
+    setPendingSeek(null);
+  };
+
+  // Back to the beginning, still playing (or paused).
+  const toStart = () => {
+    cancelPendingSeek();
+    seekTo(0);
+    setTime(0);
+    showOverlay();
+  };
+
+  // Skip to the end: the video counts as watched to the end, and the next
+  // episode starts, or the player closes as at the end. A Chromecast plays
+  // the last second instead and its end goes on from there; the server
+  // saves that it was watched.
+  const toEnd = () => {
+    cancelPendingSeek();
+    if (remote) {
+      if (totalDuration <= 0) return;
+      const end = Math.max(0, totalDuration - 1);
+      seekTo(end);
+      setTime(end);
+      skippedToEnd.current = true;
+      showOverlay();
+      return;
+    }
+    skippedToEnd.current = true;
+    const video = videoRef.current;
+    if (video) video.pause();
+    report(true);
+    if (!upNext.playNext()) goBack();
   };
 
   const stop = () => {
@@ -1003,6 +1056,16 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         case KEY.FAST_FORWARD:
           consume();
           seekBy(SEEK_STEP * 3);
+          return;
+        case KEY.PREVIOUS_TRACK:
+        case KEY.TIZEN_PREVIOUS_TRACK:
+          consume();
+          toStart();
+          return;
+        case KEY.NEXT_TRACK:
+        case KEY.TIZEN_NEXT_TRACK:
+          consume();
+          toEnd();
           return;
         case KEY.SUBTITLES:
         case KEY.TIZEN_CAPTION:
@@ -1192,6 +1255,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const fraction = totalDuration > 0 ? Math.min(1, shownTime / totalDuration) : 0;
   const title = item ? (item.kind === 'episode' ? item.show_title || item.title : item.title) : '';
   const subtitle = item && item.kind === 'episode' ? `${episodeCode(item)} · ${item.title}` : item?.year ? String(item.year) : '';
+  const toEndLabel = item && item.next_episode ? 'Next episode' : 'Skip to the end';
 
   return (
     <div
@@ -1305,44 +1369,54 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
               <span>-{formatDuration(Math.max(0, totalDuration - shownTime))}</span>
             </div>
             <div class="player-buttons" data-nav-group="player-buttons">
-              <button class="icon-btn focusable" aria-label="Back 10 seconds" onClick={() => seekBy(-SEEK_STEP)}>
-                {Icon.back10}
-              </button>
-              <button class="icon-btn icon-btn-large focusable" data-autofocus aria-label={paused ? 'Play' : 'Pause'} onClick={togglePlay}>
-                {paused ? Icon.play : Icon.pause}
-              </button>
-              <button class="icon-btn focusable" aria-label="Forward 10 seconds" onClick={() => seekBy(SEEK_STEP)}>
-                {Icon.fwd10}
-              </button>
-              {source && source.play.audio_streams.length > 1 && (
-                <button class="icon-btn focusable" aria-label="Audio track" onClick={() => setAudioDialog(true)}>
-                  {Icon.audio}
+              <div class="player-transport">
+                <button class="icon-btn focusable" aria-label="Back to the beginning" title="Back to the beginning" onClick={toStart}>
+                  {Icon.toStart}
                 </button>
-              )}
-              {source && (
-                <button
-                  class={`icon-btn focusable${subtitleId ? ' icon-btn-on' : ''}`}
-                  aria-label="Subtitles"
-                  title="Subtitles"
-                  onClick={() => setSubtitleDialog(true)}
-                >
-                  {Icon.subtitles}
+                <button class="icon-btn focusable" aria-label="Back 10 seconds" onClick={() => seekBy(-SEEK_STEP)}>
+                  {Icon.back10}
                 </button>
-              )}
-              {source &&
-                ((castDevices && castDevices.enabled && castDevices.devices.length > 0) ||
-                  airPlayAvailable ||
-                  chromecasts ||
-                  remote) && (
-                <button
-                  class={`icon-btn focusable${remote || airPlaying ? ' icon-btn-on' : ''}`}
-                  aria-label={remote ? `Playing on ${remote.name}` : 'Play on another screen'}
-                  title="Cast"
-                  onClick={openCast}
-                >
-                  {Icon.cast}
+                <button class="icon-btn icon-btn-large focusable" data-autofocus aria-label={paused ? 'Play' : 'Pause'} onClick={togglePlay}>
+                  {paused ? Icon.play : Icon.pause}
                 </button>
-              )}
+                <button class="icon-btn focusable" aria-label="Forward 10 seconds" onClick={() => seekBy(SEEK_STEP)}>
+                  {Icon.fwd10}
+                </button>
+                <button class="icon-btn focusable" aria-label={toEndLabel} title={toEndLabel} onClick={toEnd}>
+                  {Icon.toEnd}
+                </button>
+              </div>
+              <div class="player-tools">
+                {source && source.play.audio_streams.length > 1 && (
+                  <button class="icon-btn focusable" aria-label="Audio track" onClick={() => setAudioDialog(true)}>
+                    {Icon.audio}
+                  </button>
+                )}
+                {source && (
+                  <button
+                    class={`icon-btn focusable${subtitleId ? ' icon-btn-on' : ''}`}
+                    aria-label="Subtitles"
+                    title="Subtitles"
+                    onClick={() => setSubtitleDialog(true)}
+                  >
+                    {Icon.subtitles}
+                  </button>
+                )}
+                {source &&
+                  ((castDevices && castDevices.enabled && castDevices.devices.length > 0) ||
+                    airPlayAvailable ||
+                    chromecasts ||
+                    remote) && (
+                  <button
+                    class={`icon-btn focusable${remote || airPlaying ? ' icon-btn-on' : ''}`}
+                    aria-label={remote ? `Playing on ${remote.name}` : 'Play on another screen'}
+                    title="Cast"
+                    onClick={openCast}
+                  >
+                    {Icon.cast}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

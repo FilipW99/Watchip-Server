@@ -24,12 +24,13 @@ takes it.
   sorted by title, date added, year or rating, shows, seasons and episodes,
   search.
 - **Playing**: resume or start over, progress saved to the server every 10
-  seconds and on pause, audio track and subtitle choice, the next episode
-  offered in the last 30 seconds and started automatically (with "Still
-  watching?" after three in a row), as in the web client. Text subtitles
-  come from the server as WebVTT and are drawn by the app, with the
-  server's timing corrections; image subtitles (PGS, DVD) are burned in by
-  the server.
+  seconds and on pause, back to the beginning and skip to the end (which
+  counts the video as watched and starts the next episode), audio track and
+  subtitle choice, the next episode offered in the last 30 seconds and
+  started automatically (with "Still watching?" after three in a row), as
+  in the web client. Text subtitles come from the server as WebVTT and are
+  drawn by the app, with the server's timing corrections; image subtitles
+  (PGS, DVD) are burned in by the server.
 - **Subtitle tools** in the subtitle menu, as in the web client: *Timing…*
   moves the shown subtitles earlier or later (0.1 s and 1 s steps) while
   they keep playing, or has the server sync them to the speech; the timing

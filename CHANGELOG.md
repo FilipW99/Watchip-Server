@@ -6,6 +6,16 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- *Back to the beginning* and *Skip to the end* buttons in the player, on
+  either side of the 10-second jumps, in the web client, the LG and Samsung
+  apps, the Android app (where *Skip to the end* replaces the *Next
+  episode* button) and the Apple app. Skipping to the end counts the video
+  as watched and starts the next episode, or closes the player when there
+  is none. The previous and next track keys of keyboards and remotes do the
+  same.
+
 ### Changed
 
 - The LG app's icons are square and opaque on the tile colour, as LG's

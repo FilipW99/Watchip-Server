@@ -15,6 +15,7 @@ object Icons {
     val Rewind = icon("Rewind", "M11 18V6l-8.5 6 8.5 6zm.5-6l8.5 6V6l-8.5 6z")
     val Forward = icon("Forward", "M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z")
     val Next = icon("Next", "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z")
+    val Previous = icon("Previous", "M6 6h2v12H6zm3.5 6l8.5 6V6z")
     val Search = icon(
         "Search",
         "M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16" +

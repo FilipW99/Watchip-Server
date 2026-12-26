@@ -98,6 +98,12 @@ these buttons are the player's own, at the bottom right, where a press of
 the remote takes them; on iPhone and iPad they are on the card or above
 the player's controls.
 
+*Back to the beginning* and *Skip to the end* start the video over or
+skip to its end, which counts it as watched and starts the next episode
+(or closes the player when there is none). On Apple TV they are buttons
+in the player's info bar, before Subtitles and Audio; on iPhone and iPad
+they sit either side of the *Subtitles & audio* button.
+
 Picture in picture works on iPhone, iPad and Apple TV: swipe home or use
 the player's button, and the video keeps playing in a corner while you
 browse. Subtitles drawn by the app don't show in the small window.

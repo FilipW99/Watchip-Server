@@ -32,9 +32,15 @@ export const KEY = {
   STOP: 413,
   REWIND: 412,
   FAST_FORWARD: 417,
+  /** Previous / next track (keyboards' media keys, some remotes). */
+  PREVIOUS_TRACK: 177,
+  NEXT_TRACK: 176,
   SPACE: 32,
   /** Samsung remotes' play/pause key (MediaPlayPause). */
   TIZEN_PLAY_PAUSE: 10252,
+  /** Samsung remotes' previous / next track keys (MediaTrackPrevious, MediaTrackNext). */
+  TIZEN_PREVIOUS_TRACK: 10232,
+  TIZEN_NEXT_TRACK: 10233,
   /** The subtitle (CC) key on TV remotes that have one. */
   SUBTITLES: 460,
   /** Samsung remotes' subtitle key (Caption). */
