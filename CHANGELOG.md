@@ -6,6 +6,11 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The LG app's icons are square and opaque on the tile colour, as LG's
+  store review asks: it rejects transparent icons.
+
 ## [1.0.0] - 2026-12-23
 
 Watchip 1.0 adds *Skip intro* and *Up next* at the end credits, an app

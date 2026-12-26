@@ -51,7 +51,7 @@ Licence 1.1, which allows logos made with it.
 | `svg/splash.svg` | 1920 × 1080 splash and launch screen |
 | `svg/logo-1920x1080.svg` | The logo on a transparent 1920 × 1080 canvas |
 | `svg/samsung-icon-512x423.svg` | Samsung TV icon |
-| `svg/webos-icon.svg` | LG webOS icon, transparent, shown on the tile colour |
+| `svg/webos-icon.svg` | LG webOS icon; `export.py` puts it on the tile colour, because LG's review rejects transparent icons |
 | `svg/tvos-icon-layer-*.svg` | Apple TV icon in three layers (background, back stroke, front stroke) |
 | `svg/tvos-top-shelf.svg`, `tvos-top-shelf-wide.svg` | Apple TV Top Shelf images |
 
@@ -71,7 +71,11 @@ sign-in page is `web/src/components/Logo.tsx`, an inline copy of
 "splashBackground": "splash-1920x1080.png"
 ```
 
-`store-400.png` is the 400 × 400 icon for LG Seller Lounge.
+All three LG icons are square and opaque, on the same `#0e1014` as
+`iconColor`: LG's review rejects icons that are transparent, have rounded
+corners, or don't match the tile colour. `store-400.png` is the 400 × 400
+icon for LG Seller Lounge, and `splash-1920x1080.png` is also the launcher
+and splash background image it asks for.
 
 **Samsung Tizen** (`png/tizen/`). `icon-512x423.png` is the app icon (24-bit,
 no transparency), and `logo-1920x1080.png` over `background-1920x1080.png`
