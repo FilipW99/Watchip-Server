@@ -215,6 +215,70 @@ pub async fn start_secs(ffprobe: &Path, file: &Path) -> anyhow::Result<f64> {
         .unwrap_or(0.0))
 }
 
+/// How long reading the packets of one HLS segment may take.
+const SEGMENT_PACKETS_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Deserialize)]
+struct PacketEnds {
+    #[serde(default)]
+    packets: Vec<PacketEnd>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PacketEnd {
+    pts_time: Option<String>,
+    duration_time: Option<String>,
+}
+
+/// Where the last packet of the first audio stream in `file` (a short file,
+/// such as an HLS segment) ends: its presentation time plus its duration, in
+/// seconds as the file's timestamps say. `None` when it has no audio.
+pub async fn audio_end_secs(ffprobe: &Path, file: &Path) -> anyhow::Result<Option<f64>> {
+    let mut command = background_command(ffprobe);
+    command
+        .args(["-v", "error", "-select_streams", "a:0"])
+        .args(["-show_entries", "packet=pts_time,duration_time"])
+        .args(["-of", "json", "-i"])
+        .arg(ffmpeg_file_arg(file))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = tokio::time::timeout(SEGMENT_PACKETS_TIMEOUT, command.output())
+        .await
+        .context("ffprobe timed out")?
+        .context("running ffprobe")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("ffprobe failed: {}", stderr.trim());
+    }
+    let parsed: PacketEnds =
+        serde_json::from_slice(&output.stdout).context("parsing ffprobe output")?;
+    Ok(packets_end(&parsed.packets))
+}
+
+/// The latest end of the packets. A packet without a duration (the first
+/// one of a fragmented MP4 file can lack it) is taken to last as long as
+/// the one before.
+fn packets_end(packets: &[PacketEnd]) -> Option<f64> {
+    let seconds = |text: &Option<String>| {
+        text.as_deref()
+            .and_then(|t| t.parse::<f64>().ok())
+            .filter(|t| t.is_finite())
+    };
+    let mut end: Option<f64> = None;
+    let mut last_duration = 0.0;
+    for packet in packets {
+        let Some(pts) = seconds(&packet.pts_time) else {
+            continue;
+        };
+        if let Some(duration) = seconds(&packet.duration_time) {
+            last_duration = duration;
+        }
+        let packet_end = pts + last_duration;
+        end = Some(end.map_or(packet_end, |e: f64| e.max(packet_end)));
+    }
+    end
+}
+
 fn first_packet_from(output: &PacketOutput) -> Option<f64> {
     let seconds = |text: &Option<String>| {
         text.as_deref()
@@ -390,6 +454,24 @@ mod tests {
         let no_pts = r#"{"packets": [{"pts_time": "N/A", "dts_time": "3.0"}], "format": {}}"#;
         assert_eq!(read(no_pts), Some(3.0));
         assert_eq!(read(r#"{"packets": [], "format": {}}"#), None);
+        assert_eq!(read("{}"), None);
+    }
+
+    #[test]
+    fn finds_where_the_audio_ends() {
+        let read = |json: &str| {
+            let parsed: PacketEnds = serde_json::from_str(json).unwrap();
+            packets_end(&parsed.packets)
+        };
+        // The first packet of a fragmented MP4 segment has no duration.
+        let segment = r#"{"packets": [
+            {"pts_time": "1874.323333", "duration_time": "N/A"},
+            {"pts_time": "1874.344667", "duration_time": "0.021333"},
+            {"pts_time": "1874.366000"}
+        ]}"#;
+        let end = read(segment).unwrap();
+        assert!((end - 1874.387333).abs() < 1e-6, "{end}");
+        assert_eq!(read(r#"{"packets": []}"#), None);
         assert_eq!(read("{}"), None);
     }
 

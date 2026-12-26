@@ -41,7 +41,7 @@ use tokio::sync::Mutex;
 
 use crate::error::{ApiError, ApiResult};
 use crate::media::cuda::{self, Cuda};
-use crate::media::probe::StreamInfo;
+use crate::media::probe::{self, StreamInfo};
 use crate::media::{background_command, ffmpeg_file_arg};
 use crate::subtitles::pgs;
 use crate::util::now;
@@ -80,6 +80,13 @@ const MIN_LAST_SEGMENT_SECS: f64 = 1.0;
 /// starts its first segment (and after the keyframe before), then drops
 /// everything before the seek point.
 const SEEK_MARGIN_SECS: f64 = 0.1;
+/// A packet that should start at a time is taken to if it starts this
+/// close to it: times read back from segments are rounded.
+const PACKET_TIME_TOLERANCE_SECS: f64 = 0.001;
+/// A run carries the audio on from the segment before only if that ends
+/// this close to the run's first keyframe; anything further off can't be
+/// right (see `TranscodePlan::copy_args`).
+const MAX_CARRY_ON_SECS: f64 = 2.0;
 /// Copied video from a file without a seek index (MPEG-TS, AVI): ffmpeg
 /// finds a time by searching the file, and the audio near that point can
 /// lie before or after the video in the file. A restart begins its video at
@@ -271,6 +278,8 @@ enum JobAudio {
 #[derive(Debug, Clone)]
 pub struct Transcoder {
     pub ffmpeg: PathBuf,
+    /// Reads back finished segments (see `HlsStream::previous_audio_end`).
+    pub ffprobe: PathBuf,
     /// Set when transcodes may use an NVIDIA card.
     pub cuda: Option<Arc<Cuda>>,
 }
@@ -356,6 +365,17 @@ impl TranscodePlan {
             SegmentFormat::Fmp4 => 0.0,
         };
         ((start + delay) * 90_000.0).round() as u64
+    }
+
+    /// How much later than on the file's timeline copied segments'
+    /// timestamps are: the offset they're given, plus the MPEG-TS muxer's
+    /// delay.
+    fn copied_timestamp_shift(&self) -> f64 {
+        let delay = match self.segment_format() {
+            SegmentFormat::Ts => MPEGTS_DELAY_SECS,
+            SegmentFormat::Fmp4 => 0.0,
+        };
+        COPY_TIMESTAMP_OFFSET.parse::<f64>().unwrap_or(0.0) + delay
     }
 
     /// How the stream's segments are packaged.
@@ -673,6 +693,11 @@ impl TranscodePlan {
     /// listed in `<prefix>segments.csv` once complete. When the run begins
     /// before its first segment (see `Segments::preroll`), the stretch up to
     /// it is written as segment `start_segment - 1`, which isn't used.
+    ///
+    /// `previous_audio_end` is where the audio of the segment before ends,
+    /// on the file's timeline, when an earlier run made that segment: this
+    /// run's audio then carries on from exactly there (see
+    /// `HlsStream::previous_audio_end`).
     pub fn copy_args(
         &self,
         segments: &Segments,
@@ -680,6 +705,7 @@ impl TranscodePlan {
         out_dir: &Path,
         start_segment: u32,
         prefix: &str,
+        previous_audio_end: Option<f64>,
     ) -> (Vec<OsString>, u32) {
         let total = segments.count();
         let cuts = segments
@@ -708,9 +734,39 @@ impl TranscodePlan {
         let run = cuts.runs[start_segment as usize];
         // Segment starts on the file's timeline.
         let at = |index: u32| cuts.origin + segments.start(index);
+        // A run that takes over from an earlier one carries the audio on
+        // from exactly where the segment before ends. Started at the seek
+        // point instead, it would leave a gap whenever the keyframe has
+        // frames before it in decode order that show before it (HEVC
+        // usually does): the earlier run's segment ended its audio at the
+        // keyframe's decode time, up to a few tenths of a second before the
+        // seek point. LG's TVs stop at any gap in the audio, even 30 ms, and
+        // stay stopped.
+        let carry_on = previous_audio_end.filter(|end| {
+            audio == JobAudio::Track && (end - at(start_segment)).abs() < MAX_CARRY_ON_SECS
+        });
+        let encode_audio = self.audio_stream.is_some() && self.copy_audio.is_none();
+        let seek = match (carry_on, run.seek, run.earliest_seek) {
+            // Copied audio starts with the first packet after the seek
+            // point (-copypriorss 0), so seek to the one that comes next,
+            // if that still starts the video with the segment's keyframe.
+            // Copied packets keep their times, so they line up exactly.
+            // A run that begins before its segment (`preroll`) gets the
+            // same packets there as the earlier run did.
+            (Some(end), Some(seek), Some(earliest)) if !encode_audio => {
+                Some((end - PACKET_TIME_TOLERANCE_SECS).min(seek).max(earliest))
+            }
+            _ => run.seek,
+        };
         // Where the run's audio starts: the seek point, or the start of the
-        // file.
-        let audio_from = run.seek.unwrap_or(cuts.origin);
+        // file; converted audio carrying on starts where the segment before
+        // ends. The encoder's first packet (its priming, which plays as
+        // silence) then takes the place of that segment's last one, so the
+        // two overlap by one packet rather than leave even a rounding gap.
+        let audio_from = match carry_on {
+            Some(end) if encode_audio => end,
+            _ => seek.unwrap_or(cuts.origin),
+        };
         // The segment muxer measures cut points from the first video packet
         // it gets, which is the keyframe the run begins with.
         let mut times: Vec<String> = Vec::new();
@@ -733,10 +789,7 @@ impl TranscodePlan {
         // file's start time to the seek point when timestamps are copied, so
         // in a file that doesn't start at zero (MPEG-TS hardly ever does) it
         // cut that much audio away.
-        let trim_audio = run.seek.is_some()
-            && !silence
-            && self.audio_stream.is_some()
-            && self.copy_audio.is_none();
+        let trim_audio = (seek.is_some() || carry_on.is_some()) && !silence && encode_audio;
 
         let mut args: Vec<OsString> = Vec::new();
         let mut push = |values: &[&str]| args.extend(values.iter().map(OsString::from));
@@ -746,7 +799,7 @@ impl TranscodePlan {
         if copy.is_some_and(|copy| copy.generate_pts) {
             push(&["-fflags", "+genpts"]);
         }
-        if let Some(seek) = run.seek {
+        if let Some(seek) = seek {
             if trim_audio {
                 push(&["-noaccurate_seek"]);
             }
@@ -808,7 +861,7 @@ impl TranscodePlan {
         if !audio_filters.is_empty() {
             push(&["-af", &audio_filters.join(",")]);
         }
-        if run.seek.is_some() {
+        if seek.is_some() {
             // ffmpeg seeks to a keyframe at or before the seek point, often
             // the cluster before. Drop what comes before it, so the video
             // starts at the keyframe after the seek point.
@@ -965,6 +1018,10 @@ struct RunStart {
     /// The run begins before the segment, and what comes before is thrown
     /// away.
     preroll: bool,
+    /// The earliest point ffmpeg may seek to and still begin the video with
+    /// the segment's keyframe: just after the keyframe before (see
+    /// `TranscodePlan::copy_args`). None for runs that begin earlier anyway.
+    earliest_seek: Option<f64>,
 }
 
 impl Segments {
@@ -1007,6 +1064,7 @@ impl Segments {
             seek: None,
             video: first,
             preroll: false,
+            earliest_seek: None,
         }];
         for (i, &keyframe) in times.iter().enumerate().skip(1) {
             let start = keyframe - origin;
@@ -1019,10 +1077,12 @@ impl Segments {
             runs.push(match keyframes.source {
                 KeyframeSource::Index => {
                     let previous = times[i - 1];
+                    let margin = SEEK_MARGIN_SECS.min((keyframe - previous) / 2.0);
                     RunStart {
-                        seek: Some(keyframe - SEEK_MARGIN_SECS.min((keyframe - previous) / 2.0)),
+                        seek: Some(keyframe - margin),
                         video: keyframe,
                         preroll: false,
+                        earliest_seek: Some(previous + margin),
                     }
                 }
                 KeyframeSource::Scan => {
@@ -1039,6 +1099,7 @@ impl Segments {
                         seek,
                         video,
                         preroll: true,
+                        earliest_seek: None,
                     }
                 }
             });
@@ -1535,12 +1596,14 @@ impl HlsStream {
             Some(_) => {
                 let number = self.jobs_started.fetch_add(1, Ordering::Relaxed);
                 let prefix = format!("j{number}-");
+                let previous_audio_end = self.previous_audio_end(start_segment).await;
                 let (args, end) = self.plan.copy_args(
                     &self.segments,
                     &self.input,
                     &self.dir,
                     start_segment,
                     &prefix,
+                    previous_audio_end,
                 );
                 let discard = self
                     .segments
@@ -1594,6 +1657,30 @@ impl HlsStream {
             frame_log: (0, Instant::now()),
             copy,
         })
+    }
+
+    /// Where the audio of the segment before `index` ends, on the file's
+    /// timeline, when that segment is made already: a copying run starting
+    /// at `index` takes over from the run that made it, and carries the
+    /// audio on from there (see `TranscodePlan::copy_args`). Read back from
+    /// the segment, since where a run cut its audio depends on how ffmpeg
+    /// interleaved it with the video.
+    async fn previous_audio_end(&self, index: u32) -> Option<f64> {
+        self.plan.audio_stream?;
+        let path = self.segment_path(index.checked_sub(1)?);
+        if !path.is_file() {
+            return None;
+        }
+        match probe::audio_end_secs(&self.transcoder.ffprobe, &path).await {
+            Ok(end) => end.map(|end| end - self.plan.copied_timestamp_shift()),
+            Err(err) => {
+                tracing::warn!(
+                    "reading where the audio of {} ends: {err:#}",
+                    path.display()
+                );
+                None
+            }
+        }
     }
 
     /// Notes the segments a job has finished: moves `next_missing` past
@@ -2666,6 +2753,16 @@ mod tests {
     }
 
     fn copy_args(plan: &TranscodePlan, start: u32) -> (Vec<String>, u32) {
+        copy_args_after(plan, start, None)
+    }
+
+    /// `copy_args` for a run taking over from one that made the segment
+    /// before, whose audio ends at `previous_audio_end`.
+    fn copy_args_after(
+        plan: &TranscodePlan,
+        start: u32,
+        previous_audio_end: Option<f64>,
+    ) -> (Vec<String>, u32) {
         let segments = &plan.copy_video.as_ref().unwrap().segments;
         let (args, end) = plan.copy_args(
             segments,
@@ -2673,6 +2770,7 @@ mod tests {
             Path::new("/t/abc"),
             start,
             "j2-",
+            previous_audio_end,
         );
         let args = args
             .into_iter()
@@ -2738,6 +2836,68 @@ mod tests {
         let (args, end) = copy_args(&copy_plan(true), 7);
         assert_eq!(end, 8);
         assert_eq!(value_of(&args, "-segment_times"), "1000000000");
+    }
+
+    #[test]
+    fn carries_the_audio_on_from_the_segment_before() {
+        // Segment 3 starts at the keyframe at 27.736; the one before is at
+        // 21.021. The run that made segment 2 ended its audio at 27.512,
+        // the keyframe's decode time, before the seek point (27.636).
+        let encoded = copy_plan(false);
+        let (args, end) = copy_args_after(&encoded, 3, Some(27.512));
+        assert_eq!(end, 8);
+        let joined = args.join(" ");
+        assert!(
+            joined.contains("-copyts -noaccurate_seek -seek_timestamp 1 -ss 27.636000 -i"),
+            "{joined}"
+        );
+        assert_eq!(value_of(&args, "-af"), "atrim=start=27.512000");
+        assert_eq!(
+            value_of(&args, "-segment_times"),
+            "6.799000,13.305000,20.479000,27.277000"
+        );
+        // Audio that went on past the seek point is cut where it ended.
+        let (args, _) = copy_args_after(&encoded, 3, Some(27.7));
+        assert_eq!(value_of(&args, "-af"), "atrim=start=27.700000");
+
+        // Copied audio starts with the first packet after the seek point:
+        // seek to the one that comes next, still after the keyframe before.
+        let copied = copy_plan(true);
+        let (args, _) = copy_args_after(&copied, 3, Some(27.512));
+        let joined = args.join(" ");
+        assert!(
+            joined.contains("-copyts -seek_timestamp 1 -ss 27.511000 -i"),
+            "{joined}"
+        );
+        assert!(joined.contains("-c:a copy -copypriorss 0"), "{joined}");
+        assert!(!args.contains(&"-af".to_string()));
+        let (args, _) = copy_args_after(&copied, 3, Some(27.7));
+        assert_eq!(value_of(&args, "-ss"), "27.636000");
+        // Still after the keyframe before, so the video starts with the
+        // segment's keyframe.
+        let close = TranscodePlan {
+            copy_video: Some(CopiedVideo {
+                segments: Segments::at_keyframes(&indexed(&[0.0, 5.5, 6.25, 12.5]), 18.0, 6)
+                    .unwrap(),
+                ..copy_plan(true).copy_video.unwrap()
+            }),
+            ..copy_plan(true)
+        };
+        let (args, _) = copy_args_after(&close, 1, Some(5.0));
+        assert_eq!(value_of(&args, "-ss"), "5.600000");
+
+        // An end nowhere near the segment's start can't be right.
+        assert_eq!(
+            copy_args_after(&encoded, 3, Some(24.0)),
+            copy_args(&encoded, 3)
+        );
+
+        // Silence before late audio is left as it is.
+        let late = TranscodePlan {
+            audio_start_secs: 30.0,
+            ..copy_plan(false)
+        };
+        assert_eq!(copy_args_after(&late, 1, Some(9.2)), copy_args(&late, 1));
     }
 
     #[test]
