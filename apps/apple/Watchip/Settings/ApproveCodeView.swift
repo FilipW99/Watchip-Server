@@ -1,7 +1,7 @@
 import SwiftUI
 import WatchipKit
 
-#if os(iOS)
+#if !os(tvOS)
 /// Signs a TV (or another device showing a code) in as this user: the
 /// phone side of sign-in with a code, like the web client's /link page.
 struct ApproveCodeView: View {
@@ -23,7 +23,9 @@ struct ApproveCodeView: View {
             Section {
                 TextField("Code", text: $code)
                     .font(.title2.monospaced())
+                    #if os(iOS)
                     .textInputAutocapitalization(.characters)
+                    #endif
                     .autocorrectionDisabled()
                     .focused($focused)
                     .submitLabel(.go)
@@ -36,16 +38,8 @@ struct ApproveCodeView: View {
             }
 
             Section {
-                Button(action: approve) {
-                    HStack {
-                        Text("Sign in")
-                        if working {
-                            Spacer()
-                            ProgressView()
-                        }
-                    }
-                }
-                .disabled(cleaned.count != 6 || working)
+                FormActionButton(title: "Sign in", working: working, action: approve)
+                    .disabled(cleaned.count != 6 || working)
             }
 
             if let signedIn {
@@ -61,8 +55,11 @@ struct ApproveCodeView: View {
                 }
             }
         }
+        .macFormStyle()
         .navigationTitle("Sign in a TV")
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        #endif
         .onAppear { focused = true }
     }
 

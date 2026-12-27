@@ -1,5 +1,9 @@
 import AVKit
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import WatchipKit
 
 /// Plays one movie or episode (and the episodes after it) in the system
@@ -8,11 +12,17 @@ import WatchipKit
 /// the web client, so they work for every file and stream.
 ///
 /// Subtitles, the *Up next* card and picture in picture live in the
-/// other PlaybackCoordinator+ files.
+/// other PlaybackCoordinator+ files; on a Mac the player is an AVPlayerView
+/// in the app's window (Mac/PlaybackCoordinator+Mac.swift).
 final class PlaybackCoordinator: NSObject {
     weak var app: AppModel?
     let client: WatchipClient
+    #if os(macOS)
+    let playerView = AVPlayerView()
+    let container = PlayerContainerView()
+    #else
     let controller = AVPlayerViewController()
+    #endif
     let player = AVPlayer()
     let subtitleView = SubtitleLabel()
     let noticeView = PlayerNoticeView()
@@ -74,6 +84,10 @@ final class PlaybackCoordinator: NSObject {
     var awaitingStart = false
     private var lastReported = -1.0
     private var lastReportTime = Date.distantPast
+    /// The last progress report and session stop sent, for waiting on them
+    /// when the Mac app quits.
+    var reportTask: Task<Void, Never>?
+    var stopTask: Task<Void, Never>?
     var presented = false
     var closed = false
 
@@ -92,6 +106,23 @@ final class PlaybackCoordinator: NSObject {
     let endButton = UIButton(type: .system)
     #endif
 
+    #if os(macOS)
+    /// What the player's top bar and the Playback menu show.
+    let menuState = PlayerMenuState()
+    let skipButton = SkipButtonView()
+    var topBar: NSView?
+    var timingPanel: NSView?
+    var sheet: NSWindow?
+    var eventMonitor: Any?
+    var hideControlsTask: Task<Void, Never>?
+    var controlsShown = true
+    var menuOpen = false
+    var windowTitle: String?
+    var lastNowPlaying = Date.distantPast
+    /// Undoes observers and remote commands when the player closes.
+    var cleanups: [() -> Void] = []
+    #endif
+
     init(app: AppModel, client: WatchipClient, item: Item, position: Double) {
         self.app = app
         self.client = client
@@ -103,6 +134,12 @@ final class PlaybackCoordinator: NSObject {
     // MARK: Showing and closing
 
     func present() {
+        #if os(macOS)
+        setUpPlayerView()
+        updateMenus()
+        observePlayer()
+        presented = true
+        #else
         controller.player = player
         controller.delegate = self
         controller.modalPresentationStyle = .fullScreen
@@ -138,6 +175,7 @@ final class PlaybackCoordinator: NSObject {
         watchdog = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkStillShown() }
         }
+        #endif
         let item = item
         let position = startPosition
         loadTask = Task { [weak self] in
@@ -168,6 +206,12 @@ final class PlaybackCoordinator: NSObject {
         rateObservation = nil
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         if let play { stopSession(play.sessionId) }
+        #if os(macOS)
+        tearDownPlayerView()
+        player.replaceCurrentItem(with: nil)
+        app?.playbackEnded(self)
+        next?()
+        #else
         let dismissing = controller.presentingViewController != nil
         if dismissing {
             controller.dismiss(animated: true, completion: next)
@@ -177,7 +221,10 @@ final class PlaybackCoordinator: NSObject {
         if !dismissing {
             next?()
         }
+        #endif
     }
+
+    #if !os(macOS)
 
     /// Catches the player going away in a way the delegate didn't report.
     private func checkStillShown() {
@@ -224,6 +271,7 @@ final class PlaybackCoordinator: NSObject {
         top.present(shown, animated: true)
         #endif
     }
+    #endif
 
     func fail(_ message: String?) {
         guard !closed else { return }
@@ -232,11 +280,15 @@ final class PlaybackCoordinator: NSObject {
             close()
             return
         }
+        #if os(macOS)
+        showFailure(message)
+        #else
         let alert = UIAlertController(title: "Can't play \(item.title)", message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
             self?.close()
         })
         presentOverPlayer(alert)
+        #endif
     }
 
     // MARK: Starting streams
@@ -277,7 +329,9 @@ final class PlaybackCoordinator: NSObject {
         let previous = play
         play = response
         let playerItem = AVPlayerItem(url: client.url(response.url))
+        #if !os(macOS)
         playerItem.externalMetadata = metadata()
+        #endif
         statusObservation = playerItem.observe(\.status, options: [.new]) { [weak self] _, _ in
             Task { @MainActor [weak self] in self?.statusChanged() }
         }
@@ -291,6 +345,9 @@ final class PlaybackCoordinator: NSObject {
         showSubtitles(response.subtitles.first { $0.id == response.subtitle })
         updateMenus()
         updateUpNext()
+        #if os(macOS)
+        updateNowPlaying()
+        #endif
     }
 
     private func statusChanged() {
@@ -336,7 +393,7 @@ final class PlaybackCoordinator: NSObject {
 
     func stopSession(_ id: String) {
         let client = client
-        Task { try? await client.stopPlayback(id) }
+        stopTask = Task { try? await client.stopPlayback(id) }
     }
 
     /// Files with their own subtitle tracks (MP4 text) could show them
@@ -421,9 +478,21 @@ final class PlaybackCoordinator: NSObject {
         if player.timeControlStatus == .playing {
             report()
         }
+        #if os(macOS)
+        if Date().timeIntervalSince(lastNowPlaying) > 5 {
+            updateNowPlaying()
+        }
+        #endif
     }
 
     private func playingChanged() {
+        #if os(macOS)
+        menuState.playing = player.timeControlStatus != .paused
+        updateNowPlaying()
+        if player.timeControlStatus == .playing {
+            scheduleHidingControls()
+        }
+        #endif
         guard player.timeControlStatus == .paused, play != nil, !awaitingStart else { return }
         report(force: true)
         // A pause before the end is someone at the remote.
@@ -432,6 +501,8 @@ final class PlaybackCoordinator: NSObject {
         }
         #if os(iOS)
         showMenuButton()
+        #elseif os(macOS)
+        showControls()
         #endif
     }
 
@@ -446,7 +517,7 @@ final class PlaybackCoordinator: NSObject {
         lastReportTime = Date()
         let client = client
         let id = item.id
-        Task { try? await client.reportProgress(id, position: now, duration: duration) }
+        reportTask = Task { try? await client.reportProgress(id, position: now, duration: duration) }
     }
 
     /// Plays another episode in this player: the next one, by itself or

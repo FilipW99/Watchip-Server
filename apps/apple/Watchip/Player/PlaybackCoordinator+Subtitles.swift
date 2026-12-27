@@ -1,6 +1,10 @@
 import AVKit
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import WatchipKit
 
 /// Subtitles and audio: drawing the chosen text track, the menus, moving a
@@ -72,7 +76,7 @@ extension PlaybackCoordinator {
     }
 
     /// The text track being drawn, as the session lists it now.
-    private var currentTrack: SubtitleTrack? {
+    var currentTrack: SubtitleTrack? {
         guard let subtitleID else { return nil }
         return play?.subtitles.first { $0.id == subtitleID && $0.format == .text }
     }
@@ -210,17 +214,30 @@ extension PlaybackCoordinator {
             shift: { [weak self] delta in self?.shiftSubtitles(by: delta) },
             reset: { [weak self] in self?.resetSubtitleTiming() },
             sync: { [weak self] in self?.syncSubtitlesToSpeech() },
-            done: { [weak self] in
-                self?.controller.presentedViewController?.dismiss(animated: true) { [weak self] in
-                    self?.redrawSubtitles()
-                }
-            }
+            done: { [weak self] in self?.closeTimingPanel() }
         )
+        #if os(macOS)
+        showTimingPanel(panel)
+        #else
         let hosting = UIHostingController(rootView: panel)
         hosting.modalPresentationStyle = .overFullScreen
         hosting.view.backgroundColor = .clear
         presentOverPlayer(hosting)
+        #endif
     }
+
+    #if !os(macOS)
+    func closeTimingPanel() {
+        controller.presentedViewController?.dismiss(animated: true) { [weak self] in
+            self?.redrawSubtitles()
+        }
+    }
+
+    /// Closes the online search.
+    func closeSheet() {
+        controller.presentedViewController?.dismiss(animated: true)
+    }
+    #endif
 
     // MARK: Online
 
@@ -232,8 +249,11 @@ extension PlaybackCoordinator {
             fileID: play.file.id,
             sessionID: play.sessionId,
             downloaded: { [weak self] result in self?.downloaded(result) },
-            close: { [weak self] in self?.controller.presentedViewController?.dismiss(animated: true) }
+            close: { [weak self] in self?.closeSheet() }
         )
+        #if os(macOS)
+        presentSheet(view)
+        #else
         let hosting = UIHostingController(rootView: view)
         #if os(tvOS)
         hosting.modalPresentationStyle = .fullScreen
@@ -241,11 +261,12 @@ extension PlaybackCoordinator {
         hosting.modalPresentationStyle = .pageSheet
         #endif
         presentOverPlayer(hosting)
+        #endif
     }
 
     /// A subtitle was downloaded into this session: show it.
     private func downloaded(_ result: SubtitleDownload) {
-        controller.presentedViewController?.dismiss(animated: true)
+        closeSheet()
         guard let subtitles = result.subtitles else { return }
         play?.subtitles = subtitles
         let track = result.trackId.flatMap { id in subtitles.first { $0.id == id } }
@@ -258,6 +279,7 @@ extension PlaybackCoordinator {
 
     // MARK: Menus
 
+    #if !os(macOS)
     private func menuItems() -> [UIMenuElement] {
         guard let play else { return [] }
         var subtitleActions: [UIMenuElement] = [
@@ -300,10 +322,13 @@ extension PlaybackCoordinator {
         }
         return menus
     }
+    #endif
 
     func updateMenus() {
         #if os(tvOS)
         controller.transportBarCustomMenuItems = startAndEndActions() + menuItems()
+        #elseif os(macOS)
+        updateMenuState()
         #else
         let items = menuItems()
         menuButton.menu = UIMenu(children: items.map { element in

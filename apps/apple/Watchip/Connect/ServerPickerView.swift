@@ -11,9 +11,17 @@ struct ServerPickerView: View {
     /// A server with no accounts yet: set it up in a browser first.
     @State private var needsSetup: FoundServer?
 
+    /// A Mac form shows the field's label beside it; elsewhere the prompt
+    /// is all there is.
+    #if os(macOS)
+    private static let addressPrompt = "e.g. 192.168.1.20"
+    #else
+    private static let addressPrompt = "Address, e.g. 192.168.1.20"
+    #endif
+
     var body: some View {
         NavigationStack {
-            List {
+            ListOrForm {
                 if !app.savedServers.isEmpty {
                     Section("Your servers") {
                         ForEach(app.savedServers) { server in
@@ -26,6 +34,7 @@ struct ServerPickerView: View {
                                     note: server.user.map { "Signed in as \($0.username)" }
                                 )
                             }
+                            .rowButtonStyle()
                             .contextMenu {
                                 Button("Remove", systemImage: "trash", role: .destructive) {
                                     app.remove(server)
@@ -51,6 +60,7 @@ struct ServerPickerView: View {
                                 note: "Watchip \(found.info.version)"
                             )
                         }
+                        .rowButtonStyle()
                     }
                     // Never empty, so the section keeps its height (an
                     // empty one leaves its header on top of the next).
@@ -68,25 +78,19 @@ struct ServerPickerView: View {
                 }
 
                 Section {
-                    TextField("Address, e.g. 192.168.1.20", text: $address)
+                    TextField("Address", text: $address, prompt: Text(Self.addressPrompt))
+                        #if !os(macOS)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
+                        #endif
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .keyboardType(.URL)
                         #endif
                         .submitLabel(.go)
                         .onSubmit { Task { await check() } }
-                    Button {
+                    FormActionButton(title: "Connect", working: checking) {
                         Task { await check() }
-                    } label: {
-                        HStack {
-                            Text("Connect")
-                            if checking {
-                                Spacer()
-                                ProgressView()
-                            }
-                        }
                     }
                     .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty || checking)
                 } header: {
@@ -101,6 +105,7 @@ struct ServerPickerView: View {
                     }
                 }
             }
+            .macFormStyle()
             .navigationTitle("Choose a server")
         }
         .onAppear { discovery.start() }
@@ -161,5 +166,21 @@ struct ServerRow: View {
             }
         }
         .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+/// A list on iPhone, iPad and Apple TV; a grouped form on a Mac, where a
+/// plain list of sections looks unfinished.
+struct ListOrForm<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        #if os(macOS)
+        Form(content: content)
+        #else
+        List(content: content)
+        #endif
     }
 }

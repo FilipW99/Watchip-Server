@@ -1,3 +1,4 @@
+#if !os(macOS)
 import UIKit
 import WatchipKit
 
@@ -77,3 +78,4 @@ final class SubtitleLabel: UIView {
         label.attributedText = text
     }
 }
+#endif

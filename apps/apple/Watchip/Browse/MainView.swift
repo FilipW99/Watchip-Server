@@ -1,7 +1,9 @@
 import SwiftUI
 import WatchipKit
 
-/// The signed-in app: Home, Libraries, Search and Settings.
+#if !os(macOS)
+/// The signed-in app: Home, Libraries, Search and Settings. (The Mac has
+/// a sidebar instead, in MainView+Mac.swift.)
 struct MainView: View {
     enum Tab: Hashable {
         case home, libraries, search, settings
@@ -40,6 +42,7 @@ struct MainView: View {
         }
     }
 }
+#endif
 
 /// A navigation stack that opens items and libraries.
 struct BrowseStack<Root: View>: View {
@@ -195,7 +198,7 @@ struct LibraryView: View {
             }
         }
         .navigationTitle(library.name)
-        #if os(iOS)
+        #if !os(tvOS)
         .toolbar {
             ToolbarItem {
                 Menu {
@@ -245,9 +248,20 @@ struct LibraryView: View {
 }
 
 struct SearchView: View {
+    @State private var query = ""
+
+    var body: some View {
+        SearchResults(query: query)
+            .navigationTitle("Search")
+            .searchable(text: $query, prompt: "Movies, shows and episodes")
+    }
+}
+
+/// What a search finds, as a grid of posters.
+struct SearchResults: View {
     @Environment(AppModel.self) private var app
     @Environment(\.watchip) private var client
-    @State private var query = ""
+    let query: String
     @State private var results: [Item] = []
     @State private var searched = false
 
@@ -260,8 +274,6 @@ struct SearchView: View {
                 ContentUnavailableView.search(text: query)
             }
         }
-        .navigationTitle("Search")
-        .searchable(text: $query, prompt: "Movies, shows and episodes")
         .task(id: query) {
             let text = query.trimmingCharacters(in: .whitespaces)
             guard !text.isEmpty else {

@@ -1,7 +1,9 @@
 name: Apple app
 
-# Builds the iPhone/iPad/Apple TV app in apps/apple. Separate from the
-# server's CI and releases, and only runs when the app changes.
+# Builds the iPhone/iPad/Apple TV/Mac app in apps/apple. Separate from the
+# server's CI and releases, and only runs when the app changes. The Mac
+# build is kept as an artifact (watchip-macos), signed only for running
+# locally.
 
 on:
   push:
@@ -35,7 +37,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [iOS, tvOS]
+        include:
+          - platform: iOS
+            destination: generic/platform=iOS Simulator
+          - platform: tvOS
+            destination: generic/platform=tvOS Simulator
+          - platform: macOS
+            destination: generic/platform=macOS
     steps:
       - uses: actions/checkout@v7
       - name: Xcode
@@ -44,14 +52,41 @@ jobs:
         if: matrix.platform == 'iOS'
         run: swift test --package-path apps/apple/WatchipKit
       - name: Build for the ${{ matrix.platform }} simulator
+        if: matrix.platform != 'macOS'
         run: |
           set -o pipefail
           xcodebuild build \
             -project apps/apple/Watchip.xcodeproj \
             -scheme Watchip \
-            -destination 'generic/platform=${{ matrix.platform }} Simulator' \
+            -destination '${{ matrix.destination }}' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log
+      # A Release build for Apple silicon and Intel, signed "to run
+      # locally" (no Apple Developer account), with its sandbox entitlements.
+      - name: Build for the Mac
+        if: matrix.platform == 'macOS'
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project apps/apple/Watchip.xcodeproj \
+            -scheme Watchip \
+            -destination '${{ matrix.destination }}' \
+            -configuration Release \
+            -derivedDataPath build \
+            ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= 2>&1 | tee build.log
+          app=build/Build/Products/Release/Watchip.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -d --entitlements - "$app"
+          lipo -info "$app/Contents/MacOS/Watchip"
+          ditto -c -k --keepParent "$app" Watchip-macOS.zip
+      - name: Keep the Mac app
+        if: matrix.platform == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: watchip-macos
+          path: Watchip-macOS.zip
+          if-no-files-found: error
       # Surface compile errors as annotations on the commit or PR.
       - name: Annotate errors
         if: failure()
@@ -60,3 +95,12 @@ jobs:
           grep -E '(error|fatal error): ' build.log | sort -u | head -40 | while IFS= read -r line; do
             echo "::error title=Xcode (${{ matrix.platform }})::$line"
           done
+      # And the app's own warnings, which include optional delegate methods
+      # whose names nearly match (and so would never be called).
+      - name: Annotate warnings
+        if: always()
+        shell: bash
+        run: |
+          grep -E '/Watchip/.*warning: ' build.log | sort -u | head -40 | while IFS= read -r line; do
+            echo "::warning title=Xcode (${{ matrix.platform }})::$line"
+          done || true

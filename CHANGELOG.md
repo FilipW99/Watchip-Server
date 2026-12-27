@@ -6,6 +6,17 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A Mac app: the Apple app now runs on macOS 14 and newer too, with a
+  sidebar for Home, the libraries and search, Settings in the app menu,
+  and a *Playback* menu. It plays in its window or full screen with
+  Apple's player, and has the other Apple apps' *Back to the beginning*,
+  *Skip to the end*, subtitle and audio menus, *Up next*, *Skip intro* and
+  picture in picture. Space, the arrow keys, F, Esc and the keyboard's
+  media keys control the video. CI builds it for Apple silicon and Intel
+  Macs; it isn't signed with an Apple Developer ID yet.
+
 ### Changed
 
 - *Skip intro* now also finds intros from 8 seconds long (they had to be

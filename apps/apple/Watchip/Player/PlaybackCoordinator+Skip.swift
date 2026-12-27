@@ -1,5 +1,9 @@
 import AVKit
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import WatchipKit
 
 /// "Skip intro" (and "Skip credits" for credits with more of the episode
