@@ -6,6 +6,42 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- *Skip intro* now also finds intros from 8 seconds long (they had to be
+  15), so shows with a short theme, as many sitcoms have, get the button.
+  An intro shorter than 15 seconds counts only when most of the episodes
+  it's compared with share it, so other music doesn't pass for one, and a
+  channel's logo of a few seconds still doesn't. Every episode is looked
+  at again after the update; the audio already read is kept, so this is
+  much quicker than the first time.
+- The search for intros and credits listens to another sound track in
+  the same language, such as the AC-3 that usually comes with it, instead
+  of Dolby TrueHD, which takes ffmpeg about ten times longer to read.
+  Commentary, audio descriptions and stereo tracks next to surround
+  TrueHD are passed over.
+
+### Fixed
+
+- Episodes named without an `E` (`Show S02 01.mkv`) or with nothing
+  between the show's name and the number (`groupshows05e01.mkv`) were
+  skipped without a word. They're now found when they sit in the folder
+  of the same season (`Season 2`), so a show's title that happens to
+  contain something like `s13e2` isn't mistaken for an episode number.
+- Files a scan skips are no longer only in the debug log. Settings shows
+  how many each library skipped, and *Skipped files* lists them with the
+  reason, such as "No season and episode number in the name". Newly
+  skipped files are also logged at the info level.
+- HDR10 and Dolby Vision films copied into HLS didn't play in Safari or
+  the Apple app, which fell back to a slower 1080p stream. The playlist
+  now tells Apple's players the video's range (`VIDEO-RANGE`: SDR, PQ or
+  HLG) and frame rate (`FRAME-RATE`), always both, since HLG stops playing
+  when given only the range. The frame rate is now read when files are
+  scanned, and asked for at playback for files scanned before.
+- When SubDL or TMDB couldn't be reached, the warning in the log included
+  the request's address, and with it the API key. The address is now left
+  out of these errors.
+
 ## [1.0.2] - 2026-12-27
 
 Watchip 1.0.2 lists a show's episodes on each episode's page.

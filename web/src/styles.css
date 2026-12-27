@@ -895,6 +895,26 @@ p {
 .folder-path {
   word-break: break-all;
 }
+.skipped-list {
+  max-height: 55vh;
+  overflow-y: auto;
+  margin: 0.5rem 0;
+}
+.skipped-file {
+  display: block;
+  margin-bottom: 0.4rem;
+  padding: 0.6rem 1rem;
+  border-radius: var(--radius);
+}
+.skipped-file:focus,
+.skipped-file:hover {
+  background: var(--bg-hover);
+  box-shadow: var(--focus-ring);
+}
+.skipped-path {
+  display: block;
+  word-break: break-all;
+}
 .option {
   display: block;
   width: 100%;
