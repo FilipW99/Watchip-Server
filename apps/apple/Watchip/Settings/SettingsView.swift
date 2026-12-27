@@ -22,7 +22,7 @@ struct SettingsView: View {
 
             Section("Account") {
                 LabeledContent("Signed in as", value: session.user.username)
-                #if os(iOS)
+                #if !os(tvOS)
                 NavigationLink("Sign in a TV") { ApproveCodeView(client: session.client) }
                 #endif
                 Button("Sign out", role: .destructive) {
@@ -32,7 +32,7 @@ struct SettingsView: View {
 
             Section {
                 LabeledContent("App version", value: Self.appVersion)
-                #if os(iOS)
+                #if !os(tvOS)
                 Link("Source code", destination: Self.sourceURL)
                 #else
                 LabeledContent("Source code", value: "github.com/FilipW99/Watchip-Server")
@@ -43,6 +43,7 @@ struct SettingsView: View {
                 Text("Watchip is free software under the GNU Affero General Public License, version 3 or later.")
             }
         }
+        .macFormStyle()
         .navigationTitle("Settings")
     }
 

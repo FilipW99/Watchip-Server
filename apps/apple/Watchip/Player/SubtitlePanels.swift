@@ -62,7 +62,7 @@ struct SubtitleTimingPanel: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            #if os(iOS)
+            #if !os(tvOS)
             .buttonStyle(.bordered)
             #endif
             .padding(spacing * 2)
@@ -71,7 +71,7 @@ struct SubtitleTimingPanel: View {
             .padding(.horizontal, 16)
             .padding(.top, 24)
         }
-        #if os(tvOS)
+        #if !os(iOS)
         .onExitCommand(perform: done)
         #endif
     }
@@ -153,10 +153,22 @@ struct OnlineSubtitlesView: View {
             .navigationTitle("Find subtitles online")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
+            #if !os(tvOS)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel", action: close)
                 }
+            }
+            #endif
+            #if os(macOS)
+            // A sheet on a Mac has no title bar to show the title in.
+            .safeAreaInset(edge: .top) {
+                Text("Find subtitles online")
+                    .font(.title2.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 16)
             }
             #endif
         }
@@ -190,7 +202,9 @@ struct OnlineSubtitlesView: View {
                             ProgressView()
                         }
                     }
+                    .contentShape(Rectangle())
                 }
+                .rowButtonStyle()
                 .disabled(downloading != nil)
             }
             if search.results.isEmpty {

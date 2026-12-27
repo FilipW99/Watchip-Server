@@ -9,6 +9,12 @@ enum Metrics {
     static let rowSpacing: CGFloat = 48
     static let cardSpacing: CGFloat = 40
     static let pagePadding: CGFloat = 0
+    #elseif os(macOS)
+    static let posterWidth: CGFloat = 150
+    static let wideWidth: CGFloat = 280
+    static let rowSpacing: CGFloat = 28
+    static let cardSpacing: CGFloat = 18
+    static let pagePadding: CGFloat = 24
     #else
     static let posterWidth: CGFloat = 120
     static let wideWidth: CGFloat = 240
@@ -17,6 +23,11 @@ enum Metrics {
     static let pagePadding: CGFloat = 16
     #endif
     static var posterHeight: CGFloat { posterWidth * 1.5 }
+    #if os(tvOS)
+    static let detailPosterWidth: CGFloat = 300
+    #else
+    static let detailPosterWidth: CGFloat = 200
+    #endif
     static var wideHeight: CGFloat { wideWidth * 9 / 16 }
 }
 
@@ -106,6 +117,8 @@ struct ItemCard: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 #if os(tvOS)
                 .hoverEffect(.highlight)
+                #elseif os(macOS)
+                .modifier(HoverLift())
                 #endif
 
                 Text(title)
@@ -166,6 +179,11 @@ struct ItemRow<Trailing: View>: View {
     let items: [Item]
     let style: CardStyle
     @ViewBuilder var trailing: () -> Trailing
+    #if os(macOS)
+    /// The first card in sight, and how wide the row is, for the arrows.
+    @State private var firstShown: Item.ID?
+    @State private var width: CGFloat = 0
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -173,6 +191,9 @@ struct ItemRow<Trailing: View>: View {
                 Text(title).font(.title3.weight(.semibold))
                 Spacer()
                 trailing()
+                #if os(macOS)
+                pageButtons
+                #endif
             }
             .padding(.horizontal, Metrics.pagePadding)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -181,15 +202,74 @@ struct ItemRow<Trailing: View>: View {
                         ItemCard(item: item, style: style)
                     }
                 }
+                #if os(macOS)
+                .scrollTargetLayout()
+                #endif
                 .padding(.horizontal, Metrics.pagePadding)
             }
             .scrollClipDisabled()
+            #if os(macOS)
+            .scrollPosition(id: $firstShown, anchor: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            #endif
         }
         #if os(tvOS)
         .focusSection()
         #endif
     }
+
+    #if os(macOS)
+    /// A mouse's wheel doesn't scroll sideways, so rows that don't fit get
+    /// arrows that move them a screenful at a time.
+    private var perPage: Int {
+        let card = (style == .poster ? Metrics.posterWidth : Metrics.wideWidth) + Metrics.cardSpacing
+        return max(1, Int((width - Metrics.pagePadding * 2 + Metrics.cardSpacing) / card))
+    }
+
+    private var firstIndex: Int {
+        items.firstIndex { $0.id == firstShown } ?? 0
+    }
+
+    @ViewBuilder
+    private var pageButtons: some View {
+        if items.count > perPage {
+            HStack(spacing: 4) {
+                Button { page(by: -1) } label: { Image(systemName: "chevron.left") }
+                    .disabled(firstIndex == 0)
+                    .help("Back")
+                Button { page(by: 1) } label: { Image(systemName: "chevron.right") }
+                    .disabled(firstIndex + perPage >= items.count)
+                    .help("More")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .padding(.leading, 8)
+        }
+    }
+
+    private func page(by direction: Int) {
+        let target = min(max(0, firstIndex + direction * perPage), max(0, items.count - perPage))
+        withAnimation(.easeInOut(duration: 0.35)) {
+            firstShown = items[target].id
+        }
+    }
+    #endif
 }
+
+#if os(macOS)
+/// Lifts a card a little under the mouse pointer.
+struct HoverLift: ViewModifier {
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(hovering ? 1.04 : 1)
+            .shadow(color: .black.opacity(hovering ? 0.45 : 0), radius: 10, y: 4)
+            .animation(.easeOut(duration: 0.15), value: hovering)
+            .onHover { hovering = $0 }
+    }
+}
+#endif
 
 extension ItemRow where Trailing == EmptyView {
     init(title: String, items: [Item], style: CardStyle) {

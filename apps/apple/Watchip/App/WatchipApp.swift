@@ -4,22 +4,51 @@ import WatchipKit
 
 @main
 struct WatchipApp: App {
+    #if os(macOS)
+    // The Mac app delegate owns the model, so it can save progress when
+    // the app quits.
+    @NSApplicationDelegateAdaptor(MacAppDelegate.self) private var delegate
+    private var app: AppModel { delegate.app }
+    #else
     @State private var app = AppModel()
+    #endif
 
     init() {
         // Artwork is cached for a year by the server; keep plenty of it.
         URLCache.shared = URLCache(memoryCapacity: 64 << 20, diskCapacity: 512 << 20)
+        #if !os(macOS)
         // Play sound even with the ring/silent switch on silent.
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        #endif
     }
 
     var body: some Scene {
+        #if os(macOS)
+        // One window: the player plays in it, and the app quits when it
+        // closes.
+        Window("Watchip", id: "main") {
+            RootView()
+                .environment(app)
+                .tint(.watchipAccent)
+                .preferredColorScheme(.dark)
+                .frame(minWidth: 760, minHeight: 480)
+        }
+        .defaultSize(width: 1200, height: 780)
+        .commands { WatchipCommands(app: app) }
+        Settings {
+            MacSettingsView()
+                .environment(app)
+                .tint(.watchipAccent)
+                .preferredColorScheme(.dark)
+        }
+        #else
         WindowGroup {
             RootView()
                 .environment(app)
                 .tint(.watchipAccent)
                 .preferredColorScheme(.dark)
         }
+        #endif
     }
 }
 
@@ -53,6 +82,18 @@ struct RootView: View {
                     .id(session.id + (session.user.username))
             }
         }
+        #if os(macOS)
+        // The player covers the window while it's open, and steps aside
+        // for picture in picture.
+        .overlay {
+            if let playback = app.playback {
+                PlayerScreen(playback: playback)
+                    .opacity(app.playerHidden ? 0 : 1)
+                    .allowsHitTesting(!app.playerHidden)
+            }
+        }
+        .toolbar(app.playback != nil && !app.playerHidden ? .hidden : .automatic, for: .windowToolbar)
+        #endif
         .task { await app.start() }
         // watchip://item/12 and watchip://play/12, from the Top Shelf.
         .onOpenURL { url in

@@ -1,5 +1,17 @@
 import Observation
+#if !os(macOS)
 import UIKit
+
+typealias PlatformImage = UIImage
+
+extension UIView {
+    /// Shows a hidden view, fading it in.
+    func fadeIn() {
+        alpha = 0
+        isHidden = false
+        UIView.animate(withDuration: 0.25) { self.alpha = 1 }
+    }
+}
 
 /// A short message over the top of the video, such as "Subtitles synced
 /// to the speech".
@@ -161,6 +173,7 @@ private extension UIFont {
         return UIFont(descriptor: descriptor, size: pointSize)
     }
 }
+#endif
 #endif
 
 /// What the subtitle timing panel shows, kept up to date by the player.

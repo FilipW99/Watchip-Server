@@ -35,9 +35,12 @@ public struct KeychainTokenStore: TokenStore {
         guard let token else { return }
         var item = query(serverID)
         item[kSecValueData as String] = Data(token.utf8)
+        #if !os(macOS)
         // Readable after the first unlock, so playback can resume in the
-        // background; never synced to other devices.
+        // background; never synced to other devices. (A Mac keeps it in
+        // the login keychain, which has no such setting and doesn't sync.)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        #endif
         SecItemAdd(item as CFDictionary, nil)
     }
 }

@@ -62,6 +62,8 @@ struct ItemDetailView: View {
     private var backdropHeight: CGFloat {
         #if os(tvOS)
         1080
+        #elseif os(macOS)
+        520
         #else
         420
         #endif
@@ -69,11 +71,12 @@ struct ItemDetailView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 32) {
-            #if os(tvOS)
+            #if os(tvOS) || os(macOS)
             if current.kind != .episode {
                 Artwork(url: client.imageURL(current.posterPath, size: "w500"), fallback: current.title)
-                    .frame(width: 300, height: 450)
+                    .frame(width: Metrics.detailPosterWidth, height: Metrics.detailPosterWidth * 1.5)
                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .shadow(color: .black.opacity(0.5), radius: 16, y: 6)
             }
             #endif
             VStack(alignment: .leading, spacing: 14) {
@@ -111,6 +114,8 @@ struct ItemDetailView: View {
     private var headerTop: CGFloat {
         #if os(tvOS)
         40
+        #elseif os(macOS)
+        120
         #else
         180
         #endif
@@ -322,6 +327,8 @@ struct EpisodeRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 #if os(tvOS)
                 .hoverEffect(.highlight)
+                #elseif os(macOS)
+                .modifier(HoverLift())
                 #endif
                 VStack(alignment: .leading, spacing: 6) {
                     Text([episode.episodeNumber.map { "\($0)." }, episode.title].compactMap { $0 }.joined(separator: " "))
