@@ -43,15 +43,18 @@
     (see THIRD-PARTY-NOTICES.md): the Windows App SDK's terms, and the .NET
     runtime's own notices for the code it bundles.
   -->
-  <PropertyGroup>
-    <DotNetRuntimePack>$(NuGetPackageRoot)microsoft.netcore.app.runtime.$(RuntimeIdentifier.ToLowerInvariant())\$(BundledNETCoreAppPackageVersion)\</DotNetRuntimePack>
-  </PropertyGroup>
   <ItemGroup>
     <None Include="..\..\..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="..\..\..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Include="$(PkgMicrosoft_WindowsAppSDK_WinUI)\license.txt" Link="licenses\WindowsAppSDK-license.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(PkgMicrosoft_WindowsAppSDK_WinUI)' != ''" />
     <None Include="$(PkgMicrosoft_WindowsAppSDK_WinUI)\NOTICE.txt" Link="licenses\WindowsAppSDK-notice.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(PkgMicrosoft_WindowsAppSDK_WinUI)' != ''" />
-    <None Include="$(DotNetRuntimePack)LICENSE.TXT" Link="licenses\dotnet-license.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(DotNetRuntimePack)LICENSE.TXT')" />
-    <None Include="$(DotNetRuntimePack)THIRD-PARTY-NOTICES.TXT" Link="licenses\dotnet-third-party-notices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="Exists('$(DotNetRuntimePack)THIRD-PARTY-NOTICES.TXT')" />
   </ItemGroup>
+  <!-- The .NET runtime's notices, from the runtime pack this build bundles. -->
+  <Target Name="AddDotNetLicences" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveFrameworkReferences" Condition="'$(RuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <_WatchipRuntimePack Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+      <None Include="@(_WatchipRuntimePack->'%(PackageDirectory)\LICENSE.TXT')" Link="licenses\dotnet-license.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <None Include="@(_WatchipRuntimePack->'%(PackageDirectory)\THIRD-PARTY-NOTICES.TXT')" Link="licenses\dotnet-third-party-notices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

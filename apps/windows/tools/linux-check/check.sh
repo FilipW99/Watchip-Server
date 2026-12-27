@@ -13,7 +13,10 @@ log="${TMPDIR:-/tmp}/watchip-linux-check.log"
 
 python3 "$tools/stubs.py" "$app/src/Watchip" "$stubs"
 echo "Compiling the app's C#..."
+# The Windows SDK projection that current .NET SDKs on Windows bring, so
+# CsWinRT's analyzers match a Windows build's (older SDKs bring an older one).
 if ! dotnet build "$app/src/Watchip/Watchip.csproj" -p:Platform=x64 \
+    -p:WindowsSdkPackageVersion="${WINDOWS_SDK_PACKAGE_VERSION:-10.0.22621.87}" \
     -p:ManifestTool="$tools/mt.sh" -p:EnableDefaultPageItems=false \
     -p:EnableDefaultApplicationDefinition=false -p:CheckStubs="$stubs" \
     -p:CustomAfterMicrosoftCommonTargets="$tools/Stubs.targets" -t:Compile >"$log" 2>&1; then
@@ -34,7 +37,8 @@ for name, lib in assets["libraries"].items():
         "Microsoft.WindowsAppSDK.InteractiveExperiences"):
         dirs += glob.glob(os.path.join(root, lib["path"], "lib", "net*-windows*"))
 # The Windows SDK projection (a targeting pack, so not in the assets file).
-sdk = sorted(glob.glob(os.path.join(root, "microsoft.windows.sdk.net.ref", "*", "lib", "net8.0")))
+sdk = sorted(glob.glob(os.path.join(root, "microsoft.windows.sdk.net.ref", "10.0.22621.*", "lib", "net8.0")),
+             key=lambda p: int(p.split(os.sep)[-3].split(".")[-1].split("-")[0]))
 dirs += sdk[-1:]
 print("\n".join(dirs))
 PY
