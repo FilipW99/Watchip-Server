@@ -195,8 +195,7 @@ struct PlayerTopBar: View {
         .menuIndicator(.hidden)
         .foregroundStyle(.white)
         .padding(.horizontal, 16)
-        // In a window, clear of the title bar's buttons.
-        .padding(.top, state.fullScreen ? 12 : 30)
+        .padding(.top, 14)
         .padding(.bottom, 40)
         .background {
             LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0)], startPoint: .top, endPoint: .bottom)

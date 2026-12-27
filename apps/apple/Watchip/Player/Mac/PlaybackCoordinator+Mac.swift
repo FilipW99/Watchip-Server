@@ -57,7 +57,6 @@ extension PlaybackCoordinator {
         nowPlaying.nowPlayingInfo = nil
         nowPlaying.playbackState = .stopped
         container.onWindowChange = nil
-        setWindowButtonsShown(true, animated: false)
         if let window = container.window {
             if let windowTitle { window.title = windowTitle }
             // Full screen was for the video.
@@ -130,7 +129,9 @@ extension PlaybackCoordinator {
     }
 
     private func addTopBar() {
-        let bar = NSHostingView(rootView: PlayerTopBar(state: menuState))
+        // The window's title bar is hidden while the player is open, so
+        // the bar goes right to the top.
+        let bar = NSHostingView(rootView: PlayerTopBar(state: menuState).ignoresSafeArea())
         bar.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(bar)
         NSLayoutConstraint.activate([
@@ -174,7 +175,6 @@ extension PlaybackCoordinator {
         if !controlsShown, timingPanel == nil {
             controlsShown = true
             topBar?.fadeIn(duration: 0.15)
-            setWindowButtonsShown(true)
         }
         scheduleHidingControls()
     }
@@ -192,31 +192,11 @@ extension PlaybackCoordinator {
         guard controlsShown, player.timeControlStatus == .playing, !menuOpen, sheet == nil else { return }
         controlsShown = false
         topBar?.fadeOut(duration: 0.4)
-        setWindowButtonsShown(false)
         // The pointer goes too, if it's over the video.
         if let window = container.window, window.isKeyWindow {
             let point = container.convert(window.mouseLocationOutsideOfEventStream, from: nil)
             if container.bounds.contains(point) {
                 NSCursor.setHiddenUntilMouseMoves(true)
-            }
-        }
-    }
-
-    /// The window's close, minimise and zoom buttons come and go with the
-    /// controls, as in QuickTime Player. (The window's toolbar is hidden
-    /// while the player is open, and the title bar's buttons with it.)
-    private func setWindowButtonsShown(_ shown: Bool, animated: Bool = true) {
-        guard let window = container.window else { return }
-        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            guard let button = window.standardWindowButton(type) else { continue }
-            button.isHidden = false
-            if animated {
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = shown ? 0.15 : 0.4
-                    button.animator().alphaValue = shown ? 1 : 0
-                }, completionHandler: nil)
-            } else {
-                button.alphaValue = shown ? 1 : 0
             }
         }
     }

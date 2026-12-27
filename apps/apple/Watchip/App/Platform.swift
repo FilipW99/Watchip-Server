@@ -21,6 +21,7 @@ extension View {
         #if os(macOS)
         formStyle(.grouped)
             .scrollContentBackground(.hidden)
+            .modifier(NoTopScrollEdgeEffect())
             .frame(maxWidth: maxWidth)
             .frame(maxWidth: .infinity)
         #else
@@ -28,6 +29,24 @@ extension View {
         #endif
     }
 }
+
+#if os(macOS)
+/// macOS 26 shades a scroll view's top edge under the title bar; under a
+/// form narrower than the window that shows as a lighter strip.
+private struct NoTopScrollEdgeEffect: ViewModifier {
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26, *) {
+            content.scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+#endif
 
 /// A form's main button: a row of its own on iPhone, iPad and Apple TV, a
 /// default push button (Return presses it) at the trailing edge on a Mac.

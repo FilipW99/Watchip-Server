@@ -91,8 +91,7 @@ wouldn't fit:
 - **Playing.** The video fills the window, with AVKit's floating controls
   at the bottom (play, the timeline, volume, picture in picture) and a bar
   across the top with Back, *Back to the beginning*, *Skip to the end*,
-  *Subtitles*, *Audio* and full screen, which comes and goes with them
-  (and so do the window's close, minimise and zoom buttons).
+  *Subtitles*, *Audio* and full screen, which comes and goes with them.
   The *Up next* card and *Skip intro* sit at the bottom right.
 - **Keyboard.** Space plays and pauses, ← and → jump 10 seconds (30 with
   ⇧), F switches full screen, Esc leaves full screen and then the player,
