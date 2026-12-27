@@ -225,10 +225,11 @@ final class PlayerNoticeView: NSView {
         hideTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled else { return }
-            NSAnimationContext.runAnimationGroup { context in
+            // The completion handler picks the plain (not async) call.
+            NSAnimationContext.runAnimationGroup({ context in
                 context.duration = 0.4
                 self.box.animator().alphaValue = 0
-            }
+            }, completionHandler: nil)
         }
     }
 }

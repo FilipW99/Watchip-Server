@@ -208,10 +208,8 @@ extension PlaybackCoordinator {
         eventMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel]
         ) { [weak self] event in
-            MainActor.assumeIsolated {
-                guard let self, self.handle(event) else { return event }
-                return nil
-            }
+            let handled = MainActor.assumeIsolated { self?.handle(event) ?? false }
+            return handled ? nil : event
         }
         let center = NotificationCenter.default
         let began = center.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { [weak self] _ in
