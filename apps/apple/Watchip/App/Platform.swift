@@ -19,11 +19,7 @@ extension View {
     @ViewBuilder
     func macFormStyle(maxWidth: CGFloat = 620) -> some View {
         #if os(macOS)
-        formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .modifier(NoTopScrollEdgeEffect())
-            .frame(maxWidth: maxWidth)
-            .frame(maxWidth: .infinity)
+        modifier(MacFormStyle(maxWidth: maxWidth))
         #else
         self
         #endif
@@ -31,19 +27,18 @@ extension View {
 }
 
 #if os(macOS)
-/// macOS 26 shades a scroll view's top edge under the title bar; under a
-/// form narrower than the window that shows as a lighter strip.
-private struct NoTopScrollEdgeEffect: ViewModifier {
+/// The form's scroll view spans the window (a narrower one shows the title
+/// bar's shading as a strip above it), and margins keep its rows narrow.
+private struct MacFormStyle: ViewModifier {
+    let maxWidth: CGFloat
+    @State private var width: CGFloat = 0
+
     func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26, *) {
-            content.scrollEdgeEffectHidden(true, for: .top)
-        } else {
-            content
-        }
-        #else
         content
-        #endif
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .contentMargins(.horizontal, max(0, (width - maxWidth) / 2), for: .scrollContent)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
     }
 }
 #endif
