@@ -211,10 +211,10 @@ async fn main() -> anyhow::Result<()> {
                         println!("    end shared with {other}: {}", show(Some(*s)));
                     }
                 }
-                intros.extend(found);
+                intros.push(found);
                 endings.extend(ends);
             }
-            let intro = detect::pick(&intros, detect::INTRO_MIN_SECS, detect::INTRO_MAX_LEN_SECS);
+            let intro = detect::pick_intro(&intros);
             let ending = detect::pick(&endings, detect::CREDITS_MIN_SECS, f64::INFINITY);
             println!(
                 "  by music: intro {}, credits {}",

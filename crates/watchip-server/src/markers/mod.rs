@@ -41,7 +41,8 @@ use crate::state::AppState;
 use detect::Span;
 
 /// The version of the detection. Raising it looks at every episode again.
-pub const VERSION: i64 = 1;
+/// 2: intros from 8 seconds (were 15), so that short themes are found.
+pub const VERSION: i64 = 2;
 /// Episodes compared with each episode.
 const PARTNERS: usize = 4;
 /// Shorter videos aren't looked at.
@@ -296,7 +297,8 @@ async fn find(
                 Region::Intro => detect::INTRO_MIN_SECS,
                 Region::Credits => detect::CREDITS_MIN_SECS,
             };
-            let mut found = Vec::new();
+            // What each episode compared with shares with this one.
+            let mut found: Vec<Vec<Span>> = Vec::new();
             for &p in partners {
                 let partner = &files[p];
                 let partner_streams = streams_of(partner);
@@ -310,15 +312,16 @@ async fn find(
                     .fingerprint(ffmpeg, partner, their_audio.index, region)
                     .await
                 {
-                    Ok(theirs) => found.extend(detect::shared_spans(&mine, &theirs, min_secs)),
+                    Ok(theirs) => found.push(detect::shared_spans(&mine, &theirs, min_secs)),
                     Err(err) => tracing::debug!("listening to {}: {err:#}", partner.path),
                 }
             }
             let picked = match region {
-                Region::Intro => {
-                    detect::pick(&found, detect::INTRO_MIN_SECS, detect::INTRO_MAX_LEN_SECS)
+                Region::Intro => detect::pick_intro(&found),
+                Region::Credits => {
+                    let all: Vec<Span> = found.concat();
+                    detect::pick(&all, detect::CREDITS_MIN_SECS, f64::INFINITY)
                 }
-                Region::Credits => detect::pick(&found, detect::CREDITS_MIN_SECS, f64::INFINITY),
             };
             let slot = match region {
                 Region::Intro => &mut intro,

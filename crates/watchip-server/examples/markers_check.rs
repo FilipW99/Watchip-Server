@@ -109,10 +109,10 @@ async fn main() -> anyhow::Result<()> {
                     println!("  shares at the end with {name}: {}", show(Some(*s)));
                 }
             }
-            intros.extend(found);
+            intros.push(found);
             endings.extend(ends);
         }
-        let intro = detect::pick(&intros, detect::INTRO_MIN_SECS, detect::INTRO_MAX_LEN_SECS);
+        let intro = detect::pick_intro(&intros);
         let ending = detect::pick(&endings, detect::CREDITS_MIN_SECS, f64::INFINITY);
         let chapters = chapters::read(&ffprobe, &e.path).await.unwrap_or_default();
         let (chapter_intro, chapter_credits) = chapters::parts(&chapters);

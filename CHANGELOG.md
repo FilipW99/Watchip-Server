@@ -6,6 +6,16 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- *Skip intro* now also finds intros from 8 seconds long (they had to be
+  15), so shows with a short theme, as many sitcoms have, get the button.
+  An intro shorter than 15 seconds counts only when most of the episodes
+  it's compared with share it, so other music doesn't pass for one, and a
+  channel's logo of a few seconds still doesn't. Every episode is looked
+  at again after the update; the audio already read is kept, so this is
+  much quicker than the first time.
+
 ### Fixed
 
 - Episodes named without an `E` (`Show S02 01.mkv`) or with nothing
