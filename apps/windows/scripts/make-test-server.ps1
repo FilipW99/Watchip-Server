@@ -56,6 +56,16 @@ foreach ($n in 1..3) {
 
 $env:WATCHIP_DATA_DIR = Join-Path $Work "data"
 $env:WATCHIP_BIND = $Bind
+# Release builds come with keys for the subtitle sites; point them at a
+# closed port, so tests don't download real subtitles (or use up the keys).
+$config = Join-Path $Work "watchip.toml"
+Set-Content -Encoding ASCII -Path $config -Value @"
+[subtitles]
+opensubtitles_api_url = "http://127.0.0.1:9"
+subdl_api_url = "http://127.0.0.1:9"
+subdl_download_url = "http://127.0.0.1:9"
+"@
+$env:WATCHIP_CONFIG = $config
 $log = Join-Path $Work "server.log"
 Start-Process -FilePath $Server -RedirectStandardOutput $log -RedirectStandardError "$log.err" -WindowStyle Hidden | Out-Null
 

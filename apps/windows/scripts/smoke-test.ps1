@@ -43,14 +43,22 @@ function Find([string]$Id, [string]$Name, [string]$Match, [int]$Timeout = 20) {
         # The main window, and the app's popups (menus open in windows of their own).
         $windows = $AE::RootElement.FindAll($Scope::Children, (Condition $AE::ProcessIdProperty $script:process.Id))
         foreach ($top in $windows) {
-            if (-not $script:window -or $top.Current.Name -eq "Watchip") { $script:window = $top }
-            if ($Id) { $found = $top.FindFirst($Scope::Descendants, (Condition $AE::AutomationIdProperty $Id)) }
-            elseif ($Name) { $found = $top.FindFirst($Scope::Descendants, (Condition $AE::NameProperty $Name)) }
-            else {
-                $found = $null
-                foreach ($candidate in $top.FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-                    if ($candidate.Current.Name -match $Match) { $found = $candidate; break }
+            $found = $null
+            # A popup (a menu, a tooltip) can close while it is being searched.
+            try {
+                if (-not $script:window -or $top.Current.Name -eq "Watchip") { $script:window = $top }
+                if ($Id) { $found = $top.FindFirst($Scope::Descendants, (Condition $AE::AutomationIdProperty $Id)) }
+                elseif ($Name) { $found = $top.FindFirst($Scope::Descendants, (Condition $AE::NameProperty $Name)) }
+                else {
+                    foreach ($candidate in $top.FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                        if ($candidate.Current.Name -match $Match) { $found = $candidate; break }
+                    }
                 }
+            } catch [System.Windows.Automation.ElementNotAvailableException] {
+                $found = $null
+            } catch {
+                if ($_.Exception.InnerException -isnot [System.Windows.Automation.ElementNotAvailableException]) { throw }
+                $found = $null
             }
             if ($found) { return $found }
         }
@@ -125,10 +133,12 @@ function Step([string]$name, [scriptblock]$body) {
         try { Shot "failed-$($failures.Count)" } catch { }
         # What the window holds, to see why.
         if ($script:window) {
-            foreach ($element in $script:window.FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-                $current = $element.Current
-                if ($current.Name -or $current.AutomationId) { Write-Host ("  {0} '{1}' #{2}" -f $current.ControlType.ProgrammaticName, $current.Name, $current.AutomationId) }
-            }
+            try {
+                foreach ($element in $script:window.FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+                    $current = $element.Current
+                    if ($current.Name -or $current.AutomationId) { Write-Host ("  {0} '{1}' #{2}" -f $current.ControlType.ProgrammaticName, $current.Name, $current.AutomationId) }
+                }
+            } catch { Write-Host "  (the window went away: $_)" }
         }
     }
 }
@@ -188,8 +198,9 @@ Step "Subtitles" {
     Start-Sleep -Seconds 1
     Shot "07-subtitle-menu"
     Press (Find -Match "^English")
+    # Back to the beginning: the first cue shows from 1 s to 4 s.
     Send "{HOME}"
-    Start-Sleep -Milliseconds 2500
+    Find -Match "^Hello there$" -Timeout 8 | Out-Null
     Shot "08-subtitles"
 }
 
