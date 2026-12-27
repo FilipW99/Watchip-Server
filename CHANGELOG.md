@@ -6,6 +6,28 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-27
+
+Watchip 1.0.2 lists a show's episodes on each episode's page.
+Choosing something in *Continue watching* with a TV remote opens its page instead of starting the video.
+The database doesn't change.
+
+### Added
+
+- An episode's page lists the show's episodes, starting with its own
+  season (with buttons for the other seasons), so another episode is one
+  step away, in the web client, the LG and Samsung apps, the Android app
+  and the Apple app. The episode shown is highlighted. In the web client,
+  the TV apps and the Android app, the one picked takes the page's place,
+  so Back still goes where the first one was opened from.
+
+### Fixed
+
+- Holding OK on a TV remote for a moment, as when choosing something in
+  *Continue watching*, opened its page and then pressed the page's Play
+  button too, so the video started instead. The web client and the LG and
+  Samsung apps now act once per press of OK.
+
 ## [1.0.1] - 2026-12-26
 
 Watchip 1.0.1 adds *Back to the beginning* and *Skip to the end* buttons.
@@ -22,12 +44,6 @@ The LG app is ready for LG's store, and the database doesn't change.
   as watched and starts the next episode, or closes the player when there
   is none. The previous and next track keys of keyboards and remotes do the
   same.
-- An episode's page lists the show's episodes, starting with its own
-  season (with buttons for the other seasons), so another episode is one
-  step away, in the web client, the LG and Samsung apps, the Android app
-  and the Apple app. The episode shown is highlighted. In the web client,
-  the TV apps and the Android app, the one picked takes the page's place,
-  so Back still goes where the first one was opened from.
 
 ### Changed
 
@@ -54,10 +70,6 @@ The LG app is ready for LG's store, and the database doesn't change.
   beginning* still watches the episode again.
 - OK on the position bar of the web client and the TV apps went back to
   the beginning of the video. It now plays or pauses.
-- Holding OK on a TV remote for a moment, as when choosing something in
-  *Continue watching*, opened its page and then pressed the page's Play
-  button too, so the video started instead. The web client and the LG and
-  Samsung apps now act once per press of OK.
 
 ## [1.0.0] - 2026-12-23
 
@@ -376,7 +388,8 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.2
 [1.0.1]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.1
 [1.0.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.0
 [0.4.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v0.4.0
