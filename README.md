@@ -44,7 +44,8 @@ they're installed by hand for now (see [Roadmap](#roadmap)).
 - **Apple app** for iPhone, iPad, Apple TV and Mac (iOS, iPadOS and tvOS
   17 and newer, macOS 14 and newer), with Apple's own player, which plays
   HEVC and Dolby sound as they are, picture in picture, and a Top Shelf on
-  Apple TV. Not on the App Store yet; see [The Apple app](#the-apple-app).
+  Apple TV. Not on the App Store yet; the Mac app is a download on each
+  release. See [The Apple app](#the-apple-app).
 - **Direct play** of files the client supports, with seeking (HTTP range
   requests).
 - **Direct stream** when the client plays the video but not the container or
@@ -161,7 +162,9 @@ HDR on the card too; compiled GPU code is cached in `/data/cache/cuda`.
 Download the archive for your system from
 [Releases](https://github.com/FilipW99/Watchip-Server/releases), unpack it,
 install ffmpeg, and run `./watchip` (or `watchip.exe`). The web client is in
-the `web` folder next to the binary and is found automatically.
+the `web` folder next to the binary and is found automatically. (The
+`watchip-app-macos-*` zip is the [Mac app](#the-apple-app), not the
+server.)
 
 ### From source
 
@@ -622,6 +625,13 @@ picture works on all four, and on Apple TV the Top Shelf shows *Continue
 watching* and what was recently added. On a Mac it has a sidebar, a
 *Playback* menu and the usual keyboard shortcuts (space, arrows, F, Esc),
 and plays in its window or full screen.
+
+The Mac app is on each release as `watchip-app-macos-<version>.zip`, one
+app for Apple silicon and Intel Macs: unzip it and move `Watchip.app` to
+*Applications*. It isn't signed with an Apple Developer ID yet, so the
+first time macOS refuses to open it: choose *Open Anyway* under *System
+Settings → Privacy & Security* and enter your password (or run
+`xattr -dr com.apple.quarantine Watchip.app`).
 
 CI builds it for the iOS and tvOS simulators and the Mac, and runs the
 `WatchipKit` package tests, for every pull request that touches the app
