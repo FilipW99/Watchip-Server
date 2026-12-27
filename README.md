@@ -10,8 +10,8 @@
 
 Watchip is a self-hosted media server: point it at your movie and TV folders
 and watch them from a browser, the LG and Samsung TV apps, or the apps for
-Android, iPhone, iPad, Apple TV and Mac. It is an alternative to Plex and
-Jellyfin, written in Rust.
+Android, iPhone, iPad, Apple TV, Mac and Windows. It is an alternative to
+Plex and Jellyfin, written in Rust.
 
 **Status: 1.0.** The apps are new and not in the app stores yet, so
 they're installed by hand for now (see [Roadmap](#roadmap)).
@@ -45,6 +45,10 @@ they're installed by hand for now (see [Roadmap](#roadmap)).
   17 and newer, macOS 14 and newer), with Apple's own player, which plays
   HEVC and Dolby sound as they are, picture in picture, and a Top Shelf on
   Apple TV. Not on the App Store yet; see [The Apple app](#the-apple-app).
+- **Windows app** for Windows 10 and 11 PCs (x64 and Arm64), a native
+  WinUI 3 app that plays with Windows' own player and the PC's hardware
+  decoders, with full screen, a mini player and the media keys. Unpack
+  and run, no installer yet; see [The Windows app](#the-windows-app).
 - **Direct play** of files the client supports, with seeking (HTTP range
   requests).
 - **Direct stream** when the client plays the video but not the container or
@@ -161,7 +165,9 @@ HDR on the card too; compiled GPU code is cached in `/data/cache/cuda`.
 Download the archive for your system from
 [Releases](https://github.com/FilipW99/Watchip-Server/releases), unpack it,
 install ffmpeg, and run `./watchip` (or `watchip.exe`). The web client is in
-the `web` folder next to the binary and is found automatically.
+the `web` folder next to the binary and is found automatically. (The
+`watchip-app-windows-*` zips are the [Windows app](#the-windows-app), not
+the server.)
 
 ### From source
 
@@ -413,6 +419,7 @@ crates/watchip-server/      The server (binary: watchip)
 docs/connecting.md          How apps find and connect to a server
 apps/android/               Android app (phones, tablets, Google TV)
 apps/apple/                 Apple app (iPhone, iPad, Apple TV, Mac)
+apps/windows/               Windows app (WinUI 3, C#)
 apps/webos/, apps/tizen/    LG and Samsung TV app manifests and install steps
 web/                        Web client (Preact + TypeScript + Vite)
   src/nav.ts                Arrow-key (spatial) navigation for TV remotes
@@ -629,6 +636,26 @@ CI builds it for the iOS and tvOS simulators and the Mac, and runs the
 artifact. Running it on your own iPhone, iPad or Apple TV needs Xcode and
 an Apple ID; see [`apps/apple/README.md`](apps/apple/README.md).
 
+### The Windows app
+
+[`apps/windows`](apps/windows) is a native app for Windows 10 (version
+2004 and newer) and Windows 11, on x64 and Arm64, written in C# with WinUI
+3 on .NET. It finds servers with DNS-SD and a sweep of port 8460, or takes
+an address, and signs in with a password or a code. It plays with Windows'
+own player (Media Foundation), telling the server which codecs the PC
+decodes (HEVC, AV1 and VP9 when their Microsoft Store extensions are
+installed, Dolby Digital where Windows has it), so many files play
+directly, and draws text subtitles itself from the server's WebVTT. The
+player has the other apps' buttons and menus, full screen, a mini player
+that stays on top, and works with the keyboard and media keys.
+
+It is self-contained: releases have a zip per architecture
+(`watchip-app-windows-<version>-x64.zip` and `-arm64.zip`) to unpack and
+run, with nothing else to install. CI builds both for every pull request
+that touches the app and runs the x64 build against a real server with
+screenshots (the *Windows app* workflow). See
+[`apps/windows/README.md`](apps/windows/README.md).
+
 ## Distribution notes
 
 - Dependencies are limited to permissive licences (MIT, Apache-2.0, BSD, ISC,
@@ -641,6 +668,11 @@ an Apple ID; see [`apps/apple/README.md`](apps/apple/README.md).
   the licence notices in `/usr/share/doc/watchip`, and each GitHub release
   names that ffmpeg version and attaches its source. See
   [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+- The Windows app carries the .NET runtime (MIT) and Microsoft's Windows
+  App SDK runtime, which Microsoft lets apps redistribute under its own
+  licence terms (not an open source licence). Video plays through Windows'
+  own Media Foundation, so the app ships no ffmpeg or GPL code. See
+  [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md#the-windows-app).
 - TMDB: *This product uses the TMDB API but is not endorsed or certified by
   TMDB.* TMDB's terms require this notice and their logo in an About/Credits
   area, and a separate agreement for commercial use. Users bring their own
@@ -668,4 +700,6 @@ including as a hosted service, you must offer them its source code.
     devices can use it too): first version done, not on Google Play yet
   - Apple, one Swift app for iPhone, iPad, Apple TV and Mac: first version
     done, not on the App Store yet
+  - Windows, a native WinUI 3 app: first version done, no installer or
+    Microsoft Store listing yet
   - Roku, if people ask for it

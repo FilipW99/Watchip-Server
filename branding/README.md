@@ -115,6 +115,12 @@ back to front `tvos-icon-*-back.png`, `-middle.png` and `-front.png`: 400 ×
 Shelf images are `top-shelf-*.png` and `top-shelf-wide-*.png` (@1x and @2x),
 and the launch image is `launch-1920x1080.png`.
 
+**Windows** (`png/windows/`). `watchip.ico` holds the rounded icon at 16
+to 256 pixels for the app's `.exe`, title bar and taskbar; `export.py`
+copies it, and the 256-pixel PNG as `Logo.png`, into
+`apps/windows/src/Watchip/Assets/`. `python3 branding/export.py windows`
+renders only these.
+
 ## Changing the logo
 
 Edit the SVGs, then render the PNGs again:

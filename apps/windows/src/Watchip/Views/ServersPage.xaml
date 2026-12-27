@@ -1,0 +1,53 @@
+<Page
+    x:Class="Watchip.Views.ServersPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="{StaticResource WatchipBackgroundBrush}">
+
+    <ScrollViewer>
+        <StackPanel MaxWidth="600" Padding="32,24,32,48">
+            <Image Source="ms-appx:///Assets/Logo.png" Width="56" Height="56" HorizontalAlignment="Left" />
+            <TextBlock Text="Choose a server" Style="{StaticResource TitleTextBlockStyle}" Margin="0,16,0,0" />
+
+            <TextBlock x:Name="SavedHeader" Text="Your servers" Style="{StaticResource SectionTitle}" />
+            <StackPanel x:Name="SavedList" Spacing="8" />
+
+            <TextBlock Text="On this network" Style="{StaticResource SectionTitle}" />
+            <StackPanel x:Name="FoundList" Spacing="8" />
+            <StackPanel x:Name="Looking" Orientation="Horizontal" Spacing="12">
+                <ProgressRing IsActive="True" Width="18" Height="18" />
+                <TextBlock Text="Looking for Watchip servers…" Style="{StaticResource Muted}" />
+            </StackPanel>
+
+            <TextBlock Text="Add a server by address" Style="{StaticResource SectionTitle}" />
+            <TextBox
+                x:Name="AddressBox"
+                Header="Address"
+                PlaceholderText="192.168.1.20 or watchip.example.com"
+                IsSpellCheckEnabled="False"
+                AutomationProperties.AutomationId="AddressBox"
+                TextChanged="OnAddressChanged"
+                KeyDown="OnAddressKeyDown" />
+            <Button
+                x:Name="ConnectButton"
+                Content="Connect"
+                Style="{StaticResource AccentButtonStyle}"
+                Margin="0,12,0,0"
+                IsEnabled="False"
+                AutomationProperties.AutomationId="ConnectButton"
+                Click="OnConnect" />
+            <TextBlock
+                x:Name="ErrorText"
+                Foreground="{StaticResource WatchipDangerBrush}"
+                TextWrapping="Wrap"
+                Margin="0,12,0,0"
+                Visibility="Collapsed"
+                AutomationProperties.LiveSetting="Assertive" />
+            <TextBlock
+                Style="{StaticResource Small}"
+                TextWrapping="Wrap"
+                Margin="0,16,0,0"
+                Text="Watchip uses port 8460 unless it was changed. An address without http:// or https:// is tried with both." />
+        </StackPanel>
+    </ScrollViewer>
+</Page>
