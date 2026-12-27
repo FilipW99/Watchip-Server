@@ -58,6 +58,8 @@ struct LiveServerTests {
         let show = try #require(showPage.items.first)
         let showDetail = try await client.item(show.id)
         let season = try #require(showDetail.children.first)
+        // An episode's page lists the show's seasons and their episodes.
+        #expect(Set(try await client.children(show.id).map(\.id)) == Set(showDetail.children.map(\.id)))
         #expect(showDetail.onDeck != nil)
         let seasonDetail = try await client.item(season.id)
         let episode = try #require(seasonDetail.children.first)

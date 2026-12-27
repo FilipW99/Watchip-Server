@@ -229,8 +229,8 @@ struct ItemDetailView: View {
             .focusSection()
             #endif
         case .episode:
-            if let next = detail.nextEpisode {
-                ItemRow(title: "Next episode", items: [next], style: .wide)
+            if let showID = detail.item.showId {
+                OtherEpisodes(episode: detail.item, showID: showID)
             }
         default:
             EmptyView()
@@ -238,10 +238,72 @@ struct ItemDetailView: View {
     }
 }
 
+/// An episode's page lists the show's episodes too, from its own season,
+/// to switch to another one.
+struct OtherEpisodes: View {
+    @Environment(\.watchip) private var client
+    let episode: Item
+    let showID: Int64
+
+    @State private var seasons: [Item] = []
+    @State private var season: Int64?
+    @State private var episodes: [Item] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !seasons.isEmpty {
+                Text("Episodes").font(.title3.weight(.semibold))
+                    .padding(.horizontal, Metrics.pagePadding)
+                if seasons.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(seasons) { item in
+                                if item.id == season {
+                                    Button(item.title) { season = item.id }
+                                        .buttonStyle(.borderedProminent)
+                                } else {
+                                    Button(item.title) { season = item.id }
+                                        .buttonStyle(.bordered)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, Metrics.pagePadding)
+                        .padding(.vertical, 8)
+                    }
+                    .scrollClipDisabled()
+                    #if os(tvOS)
+                    .focusSection()
+                    #endif
+                }
+                LazyVStack(alignment: .leading, spacing: Metrics.cardSpacing) {
+                    ForEach(episodes) { item in
+                        EpisodeRow(episode: item, current: item.id == episode.id)
+                    }
+                }
+                #if os(tvOS)
+                .focusSection()
+                #endif
+            }
+        }
+        .task(id: showID) {
+            season = season ?? episode.parentId
+            guard let list = try? await client.children(showID) else { return }
+            // Specials go last, as on the show's page.
+            seasons = list.filter { $0.seasonNumber != 0 } + list.filter { $0.seasonNumber == 0 }
+        }
+        .task(id: season) {
+            guard let season, let list = try? await client.children(season) else { return }
+            episodes = list
+        }
+    }
+}
+
 /// An episode in a season's list: still, number, title and overview.
+/// `current` marks the one whose page it's on.
 struct EpisodeRow: View {
     @Environment(\.watchip) private var client
     let episode: Item
+    var current = false
 
     var body: some View {
         NavigationLink(value: episode) {
@@ -264,6 +326,7 @@ struct EpisodeRow: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text([episode.episodeNumber.map { "\($0)." }, episode.title].compactMap { $0 }.joined(separator: " "))
                         .font(.headline)
+                        .foregroundStyle(current ? Color.accentColor : Color.primary)
                         .lineLimit(2)
                     if let runtime = Format.runtime(minutes: episode.runtimeMinutes) {
                         Text(runtime).font(.caption).foregroundStyle(.secondary)
