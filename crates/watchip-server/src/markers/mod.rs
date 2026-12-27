@@ -219,6 +219,33 @@ fn streams_of(file: &EpisodeFile) -> Vec<StreamInfo> {
         .unwrap_or_default()
 }
 
+/// The audio track to read for fingerprints: the one played by default,
+/// unless that's Dolby TrueHD, which ffmpeg decodes about ten times slower
+/// than other sound (a minute for a 22-minute episode). Then another track
+/// in the same language, such as the AC-3 that usually comes with TrueHD,
+/// that doesn't look like commentary or an audio description: a surround
+/// one when TrueHD is surround, as extra stereo tracks often are
+/// commentary without saying so.
+fn audio_to_read(streams: &[StreamInfo]) -> Option<&StreamInfo> {
+    let main = default_audio_stream(streams)?;
+    if main.codec.as_deref() != Some("truehd") {
+        return Some(main);
+    }
+    let surround = |s: &StreamInfo| s.channels.is_some_and(|c| c > 2);
+    let alternative = streams
+        .iter()
+        .filter(|s| s.kind == "audio" && s.index != main.index)
+        .filter(|s| s.codec.as_deref().is_some_and(|c| c != "truehd"))
+        .filter(|s| s.language == main.language)
+        .filter(|s| {
+            let title = s.title.as_deref().unwrap_or_default().to_lowercase();
+            !title.contains("comment") && !title.contains("descri")
+        })
+        .filter(|s| s.channels.is_some() && (!surround(main) || surround(s)))
+        .max_by_key(|s| (s.channels, std::cmp::Reverse(s.index)));
+    Some(alternative.unwrap_or(main))
+}
+
 /// The episodes of a show to compare `files[index]` with: the nearest ones
 /// in the show's order, from its own season first. Specials are compared
 /// only with specials.
@@ -282,7 +309,7 @@ async fn find(
     }
 
     if (intro.is_none() || credits.is_none())
-        && let Some(audio) = default_audio_stream(&streams)
+        && let Some(audio) = audio_to_read(&streams)
     {
         let mut regions = Vec::new();
         if intro.is_none() {
@@ -302,7 +329,7 @@ async fn find(
             for &p in partners {
                 let partner = &files[p];
                 let partner_streams = streams_of(partner);
-                let Some(their_audio) = default_audio_stream(&partner_streams) else {
+                let Some(their_audio) = audio_to_read(&partner_streams) else {
                     continue;
                 };
                 if partner.duration_secs.unwrap_or(0.0) < MIN_DURATION_SECS {
@@ -522,6 +549,53 @@ mod tests {
         let mut versions = files.clone();
         versions[1].item_id = versions[0].item_id;
         assert_eq!(partners(&versions, 0), vec![2, 3, 4]);
+    }
+
+    #[test]
+    fn reads_other_sound_than_truehd() {
+        let track =
+            |index: i64, codec: &str, language: &str, channels: i64, title: &str| StreamInfo {
+                index,
+                kind: "audio".into(),
+                codec: Some(codec.into()),
+                profile: None,
+                language: Some(language.into()),
+                title: (!title.is_empty()).then(|| title.into()),
+                default: index == 1,
+                forced: false,
+                hearing_impaired: false,
+                channels: Some(channels),
+                width: None,
+                height: None,
+                pix_fmt: None,
+                level: None,
+                color_transfer: None,
+                frame_rate: None,
+            };
+        let read = |streams: &[StreamInfo]| audio_to_read(streams).map(|s| s.index);
+        // The AC-3 that comes with TrueHD, not the commentary or another
+        // language.
+        let blu_ray = [
+            track(1, "truehd", "eng", 8, "Dolby Atmos"),
+            track(2, "ac3", "ger", 6, ""),
+            track(3, "ac3", "eng", 2, "Commentary with the director"),
+            track(4, "ac3", "eng", 6, ""),
+        ];
+        assert_eq!(read(&blu_ray), Some(4));
+        // Stereo tracks next to surround TrueHD may be commentary.
+        let unclear = [
+            track(1, "truehd", "eng", 6, ""),
+            track(2, "ac3", "eng", 2, ""),
+            track(3, "ac3", "eng", 2, ""),
+        ];
+        assert_eq!(read(&unclear), Some(1));
+        // Other sound is read as it is.
+        let usual = [
+            track(1, "eac3", "eng", 6, ""),
+            track(2, "ac3", "eng", 6, ""),
+        ];
+        assert_eq!(read(&usual), Some(1));
+        assert_eq!(read(&[]), None);
     }
 
     #[test]

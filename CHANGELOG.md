@@ -15,6 +15,11 @@ follow [Semantic Versioning](https://semver.org/).
   channel's logo of a few seconds still doesn't. Every episode is looked
   at again after the update; the audio already read is kept, so this is
   much quicker than the first time.
+- The search for intros and credits listens to another sound track in
+  the same language, such as the AC-3 that usually comes with it, instead
+  of Dolby TrueHD, which takes ffmpeg about ten times longer to read.
+  Commentary, audio descriptions and stereo tracks next to surround
+  TrueHD are passed over.
 
 ### Fixed
 
