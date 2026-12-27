@@ -100,7 +100,9 @@ public sealed partial class MainWindow : Window
         AppTitleBar.IsBackButtonVisible = shell?.CanGoBack ?? RootFrame.CanGoBack;
         AppTitleBar.IsPaneToggleButtonVisible = shell != null;
         SearchBox.Visibility = shell != null ? Visibility.Visible : Visibility.Collapsed;
-        AppTitleBar.Subtitle = shell != null ? App.State.Session?.Server.Name ?? "" : "";
+        // The server's name, unless it is the default one, which would read "Watchip Watchip".
+        var serverName = shell != null ? App.State.Session?.Server.Name ?? "" : "";
+        AppTitleBar.Subtitle = string.Equals(serverName, AppTitleBar.Title, StringComparison.OrdinalIgnoreCase) ? "" : serverName;
     }
 
     void OnBackRequested(TitleBar sender, object args) => Back();

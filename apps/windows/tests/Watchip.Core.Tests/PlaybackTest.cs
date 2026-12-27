@@ -82,6 +82,9 @@ public sealed class PlaybackTest
         var track = playback.Subtitles.First(s => s.IsText);
         playback.ChooseSubtitle(track);
         await Until(() => playback.Cues?.Count > 0, "the cues load");
+        // The server syncs a subtitle file to the speech the first time it is
+        // shown; this file has none, so whatever it finds is set back to zero.
+        playback.ResetSubtitleTiming();
         Assert.AreEqual("Hello there", playback.CuesAt(2).Single().Lines[0].Text);
         playback.ShiftSubtitles(1);
         Assert.AreEqual(1, playback.Timings[track.Id].Offset);

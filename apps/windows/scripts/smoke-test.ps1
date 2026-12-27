@@ -151,6 +151,8 @@ Step "Connect and sign in" {
     Type-Into (Find -Id "AddressBox") $Server
     Press (Find -Id "ConnectButton")
     Type-Into (Find -Id "UsernameBox") $User
+    # Past the page's entrance animation.
+    Start-Sleep -Seconds 1
     Shot "02-sign-in"
     Type-Into (Find -Id "PasswordBox") $Password
     Press (Find -Id "SignInButton")
@@ -168,7 +170,7 @@ Step "A library" {
 }
 
 Step "A movie's page" {
-    Click (Find -Match "^Tone Film \(2024\)$")
+    Click (Find -Match "^Tone Film(,|$)")
     Find -Id "PlayButton" | Out-Null
     Start-Sleep -Seconds 1
     Shot "05-movie"
@@ -205,8 +207,8 @@ Step "Back to the movie" {
 
 Step "An episode" {
     Press (Find -Name "Shows")
-    Click (Find -Match "^Test Show \(2023\)$")
-    Click (Find -Match "^Season 1$")
+    Click (Find -Match "^Test Show(,|$)")
+    Click (Find -Match "^Season 1(,|$)")
     Press (Find -Match "E1( |$)")
     Find -Id "PlayButton" | Out-Null
     Start-Sleep -Seconds 1
