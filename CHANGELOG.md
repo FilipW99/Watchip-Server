@@ -17,6 +17,9 @@ follow [Semantic Versioning](https://semver.org/).
   how many each library skipped, and *Skipped files* lists them with the
   reason, such as "No season and episode number in the name". Newly
   skipped files are also logged at the info level.
+- When SubDL or TMDB couldn't be reached, the warning in the log included
+  the request's address, and with it the API key. The address is now left
+  out of these errors.
 
 ## [1.0.2] - 2026-12-27
 
