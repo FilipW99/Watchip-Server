@@ -33,7 +33,11 @@ public sealed partial class ItemPage : Page, IRefreshable
     public ItemPage()
     {
         InitializeComponent();
+        Scroller.SizeChanged += (_, _) => FitEpisodeList();
     }
+
+    /// <summary>The list of episode rows on the page, if any (see <see cref="EpisodeList"/>).</summary>
+    StackPanel? episodeList;
 
     static WatchipApi? Api => App.State.Session?.Api;
 
@@ -132,7 +136,7 @@ public sealed partial class ItemPage : Page, IRefreshable
                 break;
             case "season":
                 Body.Children.Add(SectionTitle("Episodes"));
-                var list = new StackPanel { Margin = new Thickness(Side - 8, 0, Side, 0) };
+                var list = EpisodeList();
                 foreach (var episode in detail.Children) list.Children.Add(EpisodeRow(episode, current: false));
                 Body.Children.Add(list);
                 break;
@@ -259,7 +263,7 @@ public sealed partial class ItemPage : Page, IRefreshable
             };
             episodesPanel.Children.Add(bar);
         }
-        var list = new StackPanel { Margin = new Thickness(Side - 8, 0, Side, 0) };
+        var list = EpisodeList();
         episodesPanel.Children.Add(list);
         ShowEpisodeList();
     }
@@ -274,6 +278,24 @@ public sealed partial class ItemPage : Page, IRefreshable
             return;
         }
         foreach (var episode in seasonEpisodes) list.Children.Add(EpisodeRow(episode, current: episode.Id == detail.Item.Id));
+    }
+
+    /// <summary>The panel episode rows go in: as wide as the page up to a limit, on the left.</summary>
+    StackPanel EpisodeList()
+    {
+        episodeList = new StackPanel { Margin = new Thickness(Side - 8, 0, Side, 0), HorizontalAlignment = HorizontalAlignment.Left };
+        FitEpisodeList();
+        return episodeList;
+    }
+
+    /// <summary>
+    /// A stretched panel with a MaxWidth would be centred on a wide window,
+    /// so the list gets a width of its own.
+    /// </summary>
+    void FitEpisodeList()
+    {
+        if (episodeList == null || Scroller.ActualWidth <= 0) return;
+        episodeList.Width = Math.Max(0, Math.Min(TextWidth + 120, Scroller.ActualWidth - (Side - 8) - Side));
     }
 
     /// <summary>An episode in a list; <paramref name="current"/> marks the one whose page this is.</summary>
@@ -337,7 +359,6 @@ public sealed partial class ItemPage : Page, IRefreshable
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(8),
             Margin = new Thickness(0, 2, 0, 2),
-            MaxWidth = TextWidth + 120,
             BorderThickness = new Thickness(0),
             Background = current ? Ui.Brush(Ui.Raised) : new SolidColorBrush(Microsoft.UI.Colors.Transparent),
         };
