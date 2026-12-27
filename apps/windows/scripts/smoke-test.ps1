@@ -220,7 +220,7 @@ Step "An episode" {
     Press (Find -Name "Shows")
     Click (Find -Match "^Test Show(,|$)")
     Click (Find -Match "^Season 1(,|$)")
-    Press (Find -Match "E1( |$)")
+    Press (Find -Match "E1 . Episode 1$")
     Find -Id "PlayButton" | Out-Null
     Start-Sleep -Seconds 1
     Shot "11-episode"
@@ -231,7 +231,8 @@ Step "Next episode" {
     Find -Id "EndButton" | Out-Null
     Start-Sleep -Seconds 4
     Press (Find -Id "EndButton")
-    Start-Sleep -Seconds 5
+    Find -Match "E2 . Episode 2$" | Out-Null
+    Start-Sleep -Seconds 4
     Shot "12-next-episode"
 }
 

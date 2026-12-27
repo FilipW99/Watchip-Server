@@ -53,10 +53,12 @@ public sealed partial class MainWindow : Window
             Close();
         };
 
-        // Back: Alt+Left, the mouse's back button, Backspace outside text boxes.
+        // Back: Alt+Left and the mouse's back button. Without Hidden, WinUI
+        // shows "Alt+Left" as a tooltip wherever the pointer rests.
         var altLeft = new KeyboardAccelerator { Key = VirtualKey.Left, Modifiers = VirtualKeyModifiers.Menu };
         altLeft.Invoked += (_, e) => e.Handled = Back();
         Root.KeyboardAccelerators.Add(altLeft);
+        Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         Root.PointerPressed += (_, e) =>
         {
             if (e.GetCurrentPoint(Root).Properties.IsXButton1Pressed) e.Handled = Back();
