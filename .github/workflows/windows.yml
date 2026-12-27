@@ -85,15 +85,6 @@ jobs:
           gh release download --repo ${{ github.repository }} --pattern 'watchip-*-x86_64-pc-windows-msvc.zip' --dir server-zip
           Expand-Archive (Get-ChildItem server-zip/*.zip | Select-Object -First 1).FullName -DestinationPath server
           (Get-ChildItem -Recurse server -Filter watchip.exe | Select-Object -First 1).FullName | Out-File -Encoding ascii server-path.txt
-      - name: Start a test server
-        if: matrix.arch == 'x64'
-        shell: powershell
-        run: apps/windows/scripts/make-test-server.ps1 -Server (Get-Content server-path.txt) -Work "$env:RUNNER_TEMP\watchip-test"
-      - name: Live tests of the shared logic
-        if: matrix.arch == 'x64'
-        env:
-          WATCHIP_TEST_SERVER: 127.0.0.1:8460
-        run: dotnet test apps/windows/tests/Watchip.Core.Tests
       # Windows Server leaves out Media Foundation, which plays the video.
       - name: Prepare the desktop
         if: matrix.arch == 'x64'
@@ -103,10 +94,24 @@ jobs:
           try { Set-DisplayResolution -Width 1600 -Height 900 -Force } catch { Write-Host "Resolution unchanged: $_" }
           Add-Type -AssemblyName System.Windows.Forms
           [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-      - name: Run the app
+      # One step, because a server started in a step stops when the step ends.
+      - name: Test against a real server
         if: matrix.arch == 'x64'
         shell: powershell
-        run: apps/windows/scripts/smoke-test.ps1 -App out/x64/Watchip.exe -Shots screenshots
+        run: |
+          apps/windows/scripts/make-test-server.ps1 -Server (Get-Content server-path.txt) -Work "$env:RUNNER_TEMP\watchip-test"
+          Write-Host "::group::Live tests of the shared logic"
+          $env:WATCHIP_TEST_SERVER = "127.0.0.1:8460"
+          dotnet test apps/windows/tests/Watchip.Core.Tests
+          $tests = $LASTEXITCODE
+          Write-Host "::endgroup::"
+          Write-Host "::group::Running the app"
+          apps/windows/scripts/smoke-test.ps1 -App out/x64/Watchip.exe -Shots screenshots
+          $app = $LASTEXITCODE
+          Write-Host "::endgroup::"
+          if ($tests -ne 0) { Write-Host "::error::The live tests failed" }
+          if ($app -ne 0) { Write-Host "::error::Running the app failed" }
+          if ($tests -ne 0 -or $app -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v7
         if: always() && matrix.arch == 'x64'
         with:
