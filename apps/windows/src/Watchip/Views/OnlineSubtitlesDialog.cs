@@ -50,7 +50,7 @@ public sealed partial class OnlineSubtitlesDialog : ContentDialog
     {
         fillingLanguages = true;
         languages.Items.Clear();
-        var first = found.Languages.Concat([found.Language]).Where(c => c.Length > 0).Distinct().ToList();
+        var first = found.Languages.Append(found.Language).Where(c => c.Length > 0).Distinct().ToList();
         foreach (var code in first) languages.Items.Add(new ComboBoxItem { Content = SubtitleLabels.LanguageName(code), Tag = code });
         var rest = SubtitleLabels.Languages.Where(c => !first.Contains(c)).OrderBy(SubtitleLabels.LanguageName).ToList();
         if (rest.Count > 0 && first.Count > 0) languages.Items.Add(new ComboBoxItem { Content = "──────────", IsEnabled = false });

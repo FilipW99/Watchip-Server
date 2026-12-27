@@ -14,7 +14,7 @@ public static class DeviceCapabilities
 {
     static Capabilities? cached;
 
-    public static Capabilities Current => cached ?? CapabilityRules.Build(["h264"], ["aac", "mp3"]);
+    public static Capabilities Current => cached ?? CapabilityRules.Build(new[] { "h264" }, new[] { "aac", "mp3" });
 
     /// <summary>Asks Windows which decoders it has.</summary>
     public static async Task Detect()
