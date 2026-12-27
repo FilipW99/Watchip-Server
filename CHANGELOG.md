@@ -6,6 +6,18 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Episodes named without an `E` (`Show S02 01.mkv`) or with nothing
+  between the show's name and the number (`groupshows05e01.mkv`) were
+  skipped without a word. They're now found when they sit in the folder
+  of the same season (`Season 2`), so a show's title that happens to
+  contain something like `s13e2` isn't mistaken for an episode number.
+- Files a scan skips are no longer only in the debug log. Settings shows
+  how many each library skipped, and *Skipped files* lists them with the
+  reason, such as "No season and episode number in the name". Newly
+  skipped files are also logged at the info level.
+
 ## [1.0.2] - 2026-12-27
 
 Watchip 1.0.2 lists a show's episodes on each episode's page.
