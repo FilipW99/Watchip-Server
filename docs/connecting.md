@@ -77,7 +77,7 @@ Servers 0.3.0 and older answer with only `name`, `version` and
   in again.
 - `device_name` (shown to the user in Settings later): "LG TV",
   "Samsung TV", "Android phone", "Android tablet", "Google TV", "iPhone",
-  "iPad", "Apple TV".
+  "iPad", "Apple TV", "Windows PC".
 - Warn (don't block) when the address is `http://` and the host isn't
   local: local means private IPv4 (10/8, 172.16/12, 192.168/16), CGNAT
   100.64/10 (Tailscale), link-local, IPv6 fc00::/7 and fe80::/10,
@@ -96,6 +96,10 @@ a) DNS-SD (Bonjour): service type `_watchip._tcp`, domain `local.`.
      Info.plist `NSBonjourServices = ["_watchip._tcp"]` and
      `NSLocalNetworkUsageDescription`.
    - Android: `NsdManager.discoverServices("_watchip._tcp", PROTOCOL_DNS_SD, ...)`.
+   - Windows: `DeviceInformation.CreateWatcher` with the DNS-SD protocol id
+     `{4526e8c1-8aac-4153-9b16-55e86ada0e54}` and
+     `System.Devices.Dnssd.ServiceName:="_watchip._tcp"`, kind
+     `AssociationEndpointService`.
    - Not heard from servers in Docker with default (bridge) networking:
      multicast doesn't leave the container. That is the README's standard
      install, hence (b).

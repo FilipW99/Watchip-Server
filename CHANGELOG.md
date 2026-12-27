@@ -27,6 +27,22 @@ Release downloads copy it to `backups/` before updating; with Docker or a build 
   Macs. It isn't signed with an Apple Developer ID yet, so the first time
   macOS refuses to open it: choose *Open Anyway* under *System Settings →
   Privacy & Security*.
+- A Windows app for Windows 10 (version 2004 and newer) and Windows 11
+  PCs, x64 and Arm64: a native WinUI 3 app with the other apps' screens
+  (finding servers, signing in with a password or a code, Home, libraries,
+  show, season and episode pages, search, settings). It plays with
+  Windows' own player and the PC's hardware decoders, telling the server
+  what the PC plays, so many files play without being converted: HEVC, AV1
+  and VP9 too once the Microsoft Store's *HEVC Video Extensions*, *AV1
+  Video Extension* or *VP9 Video Extensions* are installed. The player has
+  *Back to the beginning*, *Skip to the end*, audio and subtitle menus with
+  *Timing…* and *Search online…*, *Skip intro* and *Up next*, full screen,
+  a mini player that stays on top, keyboard shortcuts and the media keys.
+  Releases include it as `watchip-app-windows-<version>-x64.zip`, for most
+  PCs, and `-arm64.zip`, for Arm PCs such as Snapdragon laptops: unpack it
+  anywhere and run `Watchip.exe`, with nothing to install. It isn't signed
+  yet, so the first time Windows SmartScreen stops it: choose *More info*,
+  then *Run anyway*.
 
 ### Changed
 

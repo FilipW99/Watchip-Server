@@ -53,13 +53,18 @@ contribution you agree that it is licensed under the same terms.
 ## Releasing
 
 1. Update the version in `Cargo.toml` (workspace) and `web/package.json`,
-   and run `cargo check` so `Cargo.lock` follows.
+   and run `cargo check` so `Cargo.lock` follows. The apps carry it too:
+   `apps/webos/appinfo.json`, `apps/tizen/config.xml`, `versionName` in
+   `apps/android/app/build.gradle.kts`, `MARKETING_VERSION` in the Apple
+   project, `Version` in `apps/windows/Directory.Build.props`, and the
+   example in `docs/connecting.md`.
 2. Move the *Unreleased* notes in `CHANGELOG.md` under the new version.
 3. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 
 The release workflow builds Linux (x86_64, arm64), macOS (Apple Silicon,
-Intel) and Windows archives, publishes them on the GitHub release with
-checksums, and pushes the Docker image to
+Intel) and Windows archives, the Mac app (`watchip-app-macos-*.zip`) and
+the Windows app for x64 and Arm64 (`watchip-app-windows-*.zip`), publishes
+them on the GitHub release with checksums, and pushes the Docker image to
 `ghcr.io/filipw99/watchip-server`. The release notes are the version's
 section of `CHANGELOG.md`. Tags with a hyphen, such as `v0.2.0-beta.1`, are
 published as pre-releases and don't move `latest`.
@@ -73,9 +78,10 @@ The release workflow signs `SHA256SUMS.txt` (see *Signing releases*
 below). Servers install an update by themselves only from a signed release.
 
 GitHub is often short of Mac machines, so the release and the Docker image
-don't wait for the Mac build; its archives are added to the release when it
-finishes. If GitHub cancelled it (the job waited 15 minutes without
-starting), open the workflow run and choose *Re-run failed jobs*.
+don't wait for the Mac builds; the Mac archives and the Mac app are added
+to the release when they finish. If GitHub cancelled one (the job waited
+15 minutes without starting), open the workflow run and choose *Re-run
+failed jobs*.
 
 Release binaries include Watchip's subtitle API keys from repository
 secrets: OpenSubtitles.com from `OPENSUBTITLES_API_KEY` (or

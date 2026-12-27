@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The Windows app: WinUI 3 (Windows App SDK) on .NET, playing video with
+    Windows' own media player (Media Foundation). Unpackaged and
+    self-contained, so it runs from a folder without installing anything.
+    Builds on Windows only (the XAML compiler is a Windows program).
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RootNamespace>Watchip</RootNamespace>
+    <AssemblyName>Watchip</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\Watchip.ico</ApplicationIcon>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <!-- Lets `dotnet build` on Linux restore and compile the C# (see README). -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Only the parts used (WinUI pulls in Foundation and windowing), not the AI and ML runtimes. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.2" GeneratePathProperty="true" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Foundation" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Watchip.Core\Watchip.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <!--
+    Watchip's licence and the licences of what ships in the app's folder
+    (see THIRD-PARTY-NOTICES.md): the Windows App SDK's terms, and the .NET
+    runtime's own notices for the code it bundles.
+  -->
+  <ItemGroup>
+    <None Include="..\..\..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\..\..\..\THIRD-PARTY-NOTICES.md" Link="THIRD-PARTY-NOTICES.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="$(PkgMicrosoft_WindowsAppSDK_WinUI)\license.txt" Link="licenses\WindowsAppSDK-license.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(PkgMicrosoft_WindowsAppSDK_WinUI)' != ''" />
+    <None Include="$(PkgMicrosoft_WindowsAppSDK_WinUI)\NOTICE.txt" Link="licenses\WindowsAppSDK-notice.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(PkgMicrosoft_WindowsAppSDK_WinUI)' != ''" />
+  </ItemGroup>
+  <!-- The .NET runtime's notices, from the runtime pack this build bundles. -->
+  <Target Name="AddDotNetLicences" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveFrameworkReferences" Condition="'$(RuntimeIdentifier)' != ''">
+    <ItemGroup>
+      <_WatchipRuntimePack Include="@(ResolvedRuntimePack)" Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'" />
+      <None Include="@(_WatchipRuntimePack->'%(PackageDirectory)\LICENSE.TXT')" Link="licenses\dotnet-license.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <None Include="@(_WatchipRuntimePack->'%(PackageDirectory)\THIRD-PARTY-NOTICES.TXT')" Link="licenses\dotnet-third-party-notices.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+</Project>

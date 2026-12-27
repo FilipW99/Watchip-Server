@@ -1,0 +1,358 @@
+<Page
+    x:Class="Watchip.Views.PlayerPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Black">
+
+    <Page.Resources>
+        <!-- Text over the video: white, on a shade. -->
+        <Style x:Key="OverlayText" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+        <Style x:Key="Panel" TargetType="Border">
+            <Setter Property="Background" Value="#F2171A21" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="20" />
+            <Setter Property="BorderBrush" Value="#33FFFFFF" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+    </Page.Resources>
+
+    <Grid
+        x:Name="Root"
+        Background="Black"
+        PointerMoved="OnPointerMoved"
+        PointerExited="OnPointerExited"
+        PreviewKeyDown="OnPreviewKeyDown"
+        SizeChanged="OnSizeChanged">
+
+        <MediaPlayerElement
+            x:Name="Video"
+            AreTransportControlsEnabled="False"
+            Stretch="Uniform"
+            IsTabStop="False" />
+
+        <!-- Clicks on the video: one shows or hides the controls, two toggle full screen. -->
+        <Grid
+            x:Name="Surface"
+            Background="Transparent"
+            Tapped="OnSurfaceTapped"
+            DoubleTapped="OnSurfaceDoubleTapped" />
+
+        <!-- Text subtitles, drawn by the app, and short notices above them. -->
+        <StackPanel
+            x:Name="SubtitleArea"
+            VerticalAlignment="Bottom"
+            HorizontalAlignment="Center"
+            IsHitTestVisible="False">
+            <Border
+                x:Name="NoticeBox"
+                Background="#B3000000"
+                CornerRadius="6"
+                Padding="12,6,12,6"
+                Margin="0,0,0,8"
+                HorizontalAlignment="Center"
+                Visibility="Collapsed">
+                <TextBlock x:Name="NoticeText" Style="{StaticResource OverlayText}" TextWrapping="Wrap" MaxWidth="640" TextAlignment="Center" />
+            </Border>
+            <StackPanel x:Name="CueLines" />
+        </StackPanel>
+
+        <ProgressRing
+            x:Name="Spinner"
+            Width="56"
+            Height="56"
+            IsActive="True"
+            IsHitTestVisible="False" />
+
+        <!-- The controls: fade out while the video plays and the mouse rests. -->
+        <Grid x:Name="Controls">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.OpacityTransition>
+                <ScalarTransition Duration="0:0:0.2" />
+            </Grid.OpacityTransition>
+
+            <Grid x:Name="TopBar" Padding="8,6,8,24">
+                <Grid.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#B3000000" Offset="0" />
+                        <GradientStop Color="#00000000" Offset="1" />
+                    </LinearGradientBrush>
+                </Grid.Background>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Button
+                    x:Name="BackButton"
+                    Style="{StaticResource PlayerButton}"
+                    VerticalAlignment="Top"
+                    AutomationProperties.Name="Back"
+                    AutomationProperties.AutomationId="PlayerBack"
+                    ToolTipService.ToolTip="Back (Alt+Left)"
+                    Click="OnBack">
+                    <FontIcon Glyph="&#xE72B;" FontSize="18" />
+                </Button>
+                <!-- Drags the window, like a title bar; room on the right for Windows' buttons. -->
+                <Grid x:Name="DragArea" Grid.Column="1" Background="Transparent" Padding="8,4,150,0">
+                    <StackPanel VerticalAlignment="Top" IsHitTestVisible="False">
+                        <TextBlock x:Name="TitleText" Style="{StaticResource OverlayText}" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="SubtitleText" Foreground="#CCFFFFFF" FontSize="13" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+            </Grid>
+
+            <Grid x:Name="BottomBar" Grid.Row="2" Padding="24,40,24,16">
+                <Grid.Background>
+                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                        <GradientStop Color="#00000000" Offset="0" />
+                        <GradientStop Color="#CC000000" Offset="1" />
+                    </LinearGradientBrush>
+                </Grid.Background>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock x:Name="PositionText" Style="{StaticResource OverlayText}" VerticalAlignment="Center" FontSize="13" Text="0:00" />
+                    <Slider
+                        x:Name="SeekBar"
+                        Grid.Column="1"
+                        Minimum="0"
+                        Maximum="1"
+                        SmallChange="10"
+                        LargeChange="60"
+                        StepFrequency="1"
+                        IsThumbToolTipEnabled="True"
+                        VerticalAlignment="Center"
+                        AutomationProperties.Name="Position"
+                        AutomationProperties.AutomationId="SeekBar"
+                        ValueChanged="OnSeekChanged" />
+                    <TextBlock x:Name="DurationText" Grid.Column="2" Style="{StaticResource OverlayText}" VerticalAlignment="Center" FontSize="13" Text="0:00" />
+                </Grid>
+
+                <Grid Grid.Row="1" Margin="0,4,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel x:Name="VolumeGroup" Orientation="Horizontal" HorizontalAlignment="Left">
+                        <Button
+                            x:Name="VolumeButton"
+                            Style="{StaticResource PlayerButton}"
+                            AutomationProperties.Name="Volume"
+                            ToolTipService.ToolTip="Volume (Up and Down, M to mute)">
+                            <FontIcon x:Name="VolumeIcon" Glyph="&#xE767;" FontSize="18" />
+                            <Button.Flyout>
+                                <Flyout x:Name="VolumeFlyout" Placement="Top">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button x:Name="MuteButton" Click="OnMute" AutomationProperties.Name="Mute">
+                                            <FontIcon x:Name="MuteIcon" Glyph="&#xE767;" FontSize="16" />
+                                        </Button>
+                                        <Slider
+                                            x:Name="VolumeSlider"
+                                            Width="160"
+                                            Minimum="0"
+                                            Maximum="100"
+                                            StepFrequency="1"
+                                            VerticalAlignment="Center"
+                                            AutomationProperties.Name="Volume"
+                                            ValueChanged="OnVolumeChanged" />
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel x:Name="TransportGroup" Grid.Column="1" Orientation="Horizontal">
+                        <Button
+                            x:Name="StartButton"
+                            Style="{StaticResource PlayerButton}"
+                            AutomationProperties.Name="Back to the beginning"
+                            ToolTipService.ToolTip="Back to the beginning (Home)"
+                            Click="OnStart">
+                            <FontIcon Glyph="&#xE892;" FontSize="18" />
+                        </Button>
+                        <Button
+                            x:Name="RewindButton"
+                            Style="{StaticResource PlayerButton}"
+                            AutomationProperties.Name="Back 10 seconds"
+                            ToolTipService.ToolTip="Back 10 seconds (Left)"
+                            Click="OnRewind">
+                            <Grid>
+                                <FontIcon Glyph="&#xE7A7;" FontSize="24" />
+                                <TextBlock Text="10" FontSize="8" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,2,0,0" />
+                            </Grid>
+                        </Button>
+                        <Button
+                            x:Name="PlayButton"
+                            Style="{StaticResource PlayerButton}"
+                            Width="60"
+                            Height="60"
+                            CornerRadius="30"
+                            AutomationProperties.Name="Play"
+                            AutomationProperties.AutomationId="PlayPause"
+                            ToolTipService.ToolTip="Play or pause (Space)"
+                            Click="OnPlayPause">
+                            <FontIcon x:Name="PlayIcon" Glyph="&#xE768;" FontSize="26" />
+                        </Button>
+                        <Button
+                            x:Name="ForwardButton"
+                            Style="{StaticResource PlayerButton}"
+                            AutomationProperties.Name="Forward 10 seconds"
+                            ToolTipService.ToolTip="Forward 10 seconds (Right)"
+                            Click="OnForward">
+                            <Grid>
+                                <FontIcon Glyph="&#xE7A6;" FontSize="24" />
+                                <TextBlock Text="10" FontSize="8" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,2,0,0" />
+                            </Grid>
+                        </Button>
+                        <Button
+                            x:Name="EndButton"
+                            Style="{StaticResource PlayerButton}"
+                            AutomationProperties.Name="Skip to the end"
+                            AutomationProperties.AutomationId="EndButton"
+                            ToolTipService.ToolTip="Skip to the end"
+                            Click="OnEnd">
+                            <FontIcon Glyph="&#xE893;" FontSize="18" />
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel x:Name="OptionsGroup" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                        <Button
+                            x:Name="AudioButton"
+                            Style="{StaticResource PlayerButton}"
+                            AutomationProperties.Name="Audio"
+                            AutomationProperties.AutomationId="AudioButton"
+                            ToolTipService.ToolTip="Audio">
+                            <FontIcon Glyph="&#xE8D6;" FontSize="18" />
+                            <Button.Flyout>
+                                <MenuFlyout x:Name="AudioMenu" Placement="TopEdgeAlignedRight" Opening="OnAudioMenuOpening" />
+                            </Button.Flyout>
+                        </Button>
+                        <Button
+                            x:Name="SubtitlesButton"
+                            Style="{StaticResource PlayerButton}"
+                            AutomationProperties.Name="Subtitles"
+                            AutomationProperties.AutomationId="SubtitlesButton"
+                            ToolTipService.ToolTip="Subtitles (C)">
+                            <FontIcon Glyph="&#xE7F0;" FontSize="18" />
+                            <Button.Flyout>
+                                <MenuFlyout x:Name="SubtitlesMenu" Placement="TopEdgeAlignedRight" Opening="OnSubtitlesMenuOpening" />
+                            </Button.Flyout>
+                        </Button>
+                        <Button
+                            x:Name="MiniButton"
+                            Style="{StaticResource PlayerButton}"
+                            AutomationProperties.Name="Mini player"
+                            ToolTipService.ToolTip="Mini player, on top of other windows"
+                            Click="OnMiniPlayer">
+                            <FontIcon x:Name="MiniIcon" Glyph="&#xE93A;" FontSize="18" />
+                        </Button>
+                        <Button
+                            x:Name="FullScreenButton"
+                            Style="{StaticResource PlayerButton}"
+                            AutomationProperties.Name="Full screen"
+                            AutomationProperties.AutomationId="FullScreenButton"
+                            ToolTipService.ToolTip="Full screen (F)"
+                            Click="OnFullScreen">
+                            <FontIcon x:Name="FullScreenIcon" Glyph="&#xE740;" FontSize="18" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Grid>
+        </Grid>
+
+        <!-- Skip intro or credits. -->
+        <Button
+            x:Name="SkipButton"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="0,0,32,32"
+            Padding="18,10,18,10"
+            Background="#E6171A21"
+            Visibility="Collapsed"
+            AutomationProperties.AutomationId="SkipButton"
+            Click="OnSkip">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock x:Name="SkipText" Text="Skip intro" />
+                <FontIcon Glyph="&#xE72A;" FontSize="14" />
+            </StackPanel>
+        </Button>
+
+        <!-- Up next, and "Are you still watching?". -->
+        <Border
+            x:Name="UpNextCard"
+            Style="{StaticResource Panel}"
+            Width="322"
+            HorizontalAlignment="Right"
+            VerticalAlignment="Bottom"
+            Margin="0,0,32,32"
+            Padding="16"
+            Visibility="Collapsed">
+            <StackPanel Spacing="10">
+                <TextBlock x:Name="UpNextLabel" Foreground="{StaticResource WatchipAccentBrush}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
+                <ContentPresenter x:Name="UpNextItem" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="UpNextPlay" Style="{StaticResource AccentButtonStyle}" AutomationProperties.AutomationId="UpNextPlay" Click="OnUpNextPlay" />
+                    <Button x:Name="UpNextCancel" AutomationProperties.AutomationId="UpNextCancel" Click="OnUpNextCancel" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Moving the subtitles earlier or later while the video plays underneath. -->
+        <Border
+            x:Name="TimingPanel"
+            Style="{StaticResource Panel}"
+            MaxWidth="600"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Top"
+            Margin="24,72,24,0"
+            Visibility="Collapsed">
+            <StackPanel Spacing="10" HorizontalAlignment="Center">
+                <TextBlock Text="Subtitle timing" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+                <TextBlock x:Name="TimingText" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                    <Button Content="−1 s" Tag="-1" Click="OnShift" />
+                    <Button x:Name="ShiftSmallEarlier" Content="−0.1 s" Tag="-0.1" Click="OnShift" />
+                    <Button x:Name="ShiftSmallLater" Content="+0.1 s" Tag="0.1" Click="OnShift" />
+                    <Button Content="+1 s" Tag="1" Click="OnShift" />
+                </StackPanel>
+                <TextBlock Text="− shows them earlier, + later." Style="{StaticResource Muted}" HorizontalAlignment="Center" />
+                <TextBlock x:Name="SyncText" TextAlignment="Center" TextWrapping="Wrap" Visibility="Collapsed" />
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                    <Button x:Name="SyncButton" Content="Sync with the speech" Click="OnSync" />
+                    <Button x:Name="ResetTimingButton" Content="As in the file" Click="OnResetTiming" />
+                    <Button Content="Done" Style="{StaticResource AccentButtonStyle}" Click="OnTimingDone" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- When the video can't play. -->
+        <StackPanel
+            x:Name="ErrorPanel"
+            MaxWidth="560"
+            HorizontalAlignment="Center"
+            VerticalAlignment="Center"
+            Spacing="16"
+            Visibility="Collapsed">
+            <TextBlock x:Name="ErrorText" Style="{StaticResource SubtitleTextBlockStyle}" Foreground="White" TextAlignment="Center" TextWrapping="Wrap" />
+            <StackPanel Orientation="Horizontal" Spacing="12" HorizontalAlignment="Center">
+                <Button x:Name="RetryButton" Content="Try again" Style="{StaticResource AccentButtonStyle}" Click="OnRetry" />
+                <Button Content="Back" Click="OnBack" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Page>

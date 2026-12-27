@@ -1,0 +1,128 @@
+name: Windows app
+
+# The Windows app in apps/windows: the shared logic's tests on Linux, a
+# build for x64 and Arm64, and a run of the x64 build against a real server
+# with screenshots (kept as an artifact, and printed into the log as base64
+# JPEG between "SCREENSHOT <name>" lines).
+
+on:
+  push:
+    branches: [main]
+    paths: ['apps/windows/**', '.github/workflows/windows.yml']
+  pull_request:
+    paths: ['apps/windows/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Shared logic tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: apps/windows/global.json
+      - run: dotnet test apps/windows/tests/Watchip.Core.Tests
+      # The check for working on the app without Windows (see the app's
+      # README). The Windows build below is the real test, so this only warns.
+      - name: Linux compile and XAML check
+        continue-on-error: true
+        run: apps/windows/tools/linux-check/check.sh
+
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: apps/windows/global.json
+      - name: Build
+        shell: pwsh
+        run: |
+          $platform = if ('${{ matrix.arch }}' -eq 'arm64') { 'ARM64' } else { 'x64' }
+          dotnet publish apps/windows/src/Watchip/Watchip.csproj -c Release -p:Platform=$platform -r win-${{ matrix.arch }} -o out/${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "{0:N0} MB" -f ((Get-ChildItem -Recurse out/${{ matrix.arch }} | Measure-Object Length -Sum).Sum / 1MB)
+          # The licence texts the app's About section points to.
+          foreach ($file in 'LICENSE.txt', 'THIRD-PARTY-NOTICES.md', 'licenses/WindowsAppSDK-license.txt', 'licenses/WindowsAppSDK-notice.txt', 'licenses/dotnet-license.txt', 'licenses/dotnet-third-party-notices.txt') {
+            if (-not (Test-Path "out/${{ matrix.arch }}/$file")) { Write-Error "Missing from the build: $file"; exit 1 }
+          }
+          Get-ChildItem out/${{ matrix.arch }} -Filter *.dll | Where-Object Name -match 'WebView2|WinRT|Microsoft\.(UI|Windows)' | Select-Object Name, Length
+      - uses: actions/upload-artifact@v7
+        with:
+          name: watchip-windows-${{ matrix.arch }}
+          path: out/${{ matrix.arch }}
+          if-no-files-found: error
+
+      # The rest runs the x64 build on this machine.
+      - name: Install ffmpeg
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath $env:RUNNER_TEMP
+          $bin = (Get-ChildItem -Directory "$env:RUNNER_TEMP/ffmpeg-*" | Select-Object -First 1).FullName + "\bin"
+          Add-Content $env:GITHUB_PATH $bin
+      # The latest released server; the app talks to it like to any other.
+      - name: Get the server
+        if: matrix.arch == 'x64'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo ${{ github.repository }} --pattern 'watchip-*-x86_64-pc-windows-msvc.zip' --dir server-zip
+          Expand-Archive (Get-ChildItem server-zip/*.zip | Select-Object -First 1).FullName -DestinationPath server
+          (Get-ChildItem -Recurse server -Filter watchip.exe | Select-Object -First 1).FullName | Out-File -Encoding ascii server-path.txt
+      # Windows Server leaves out Media Foundation, which plays the video.
+      - name: Prepare the desktop
+        if: matrix.arch == 'x64'
+        shell: powershell
+        run: |
+          Install-WindowsFeature Server-Media-Foundation | Format-List
+          try { Set-DisplayResolution -Width 1600 -Height 900 -Force } catch { Write-Host "Resolution unchanged: $_" }
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+      # One step, because a server started in a step stops when the step ends.
+      - name: Test against a real server
+        if: matrix.arch == 'x64'
+        shell: powershell
+        run: |
+          apps/windows/scripts/make-test-server.ps1 -Server (Get-Content server-path.txt) -Work "$env:RUNNER_TEMP\watchip-test"
+          Write-Host "::group::Live tests of the shared logic"
+          $env:WATCHIP_TEST_SERVER = "127.0.0.1:8460"
+          dotnet test apps/windows/tests/Watchip.Core.Tests
+          $tests = $LASTEXITCODE
+          Write-Host "::endgroup::"
+          Write-Host "::group::Running the app"
+          apps/windows/scripts/smoke-test.ps1 -App out/x64/Watchip.exe -Shots screenshots
+          $app = $LASTEXITCODE
+          Write-Host "::endgroup::"
+          if ($tests -ne 0) { Write-Host "::error::The live tests failed" }
+          if ($app -ne 0) { Write-Host "::error::Running the app failed" }
+          if ($tests -ne 0 -or $app -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.arch == 'x64'
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
+      - name: Crash reports
+        if: failure() && matrix.arch == 'x64'
+        shell: powershell
+        run: |
+          Get-WinEvent -LogName Application -MaxEvents 30 -ErrorAction SilentlyContinue |
+            Where-Object { $_.ProviderName -in 'Application Error', '.NET Runtime', 'Windows Error Reporting' } |
+            Format-List TimeCreated, ProviderName, Message
+          Get-Content "$env:RUNNER_TEMP\watchip-test\server.log" -Tail 50 -ErrorAction SilentlyContinue
