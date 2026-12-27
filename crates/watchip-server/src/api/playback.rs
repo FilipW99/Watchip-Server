@@ -25,7 +25,7 @@ use crate::media::probe::{self, StreamInfo, default_audio_stream};
 use crate::playback::decision::{self, ClientCapabilities, PlayMethod};
 use crate::playback::hls::{
     self, BurnIn, CopiedVideo, CudaFilters, SegmentFormat, Segments, SubtitleRendition,
-    TranscodePlan, Transcoder,
+    TranscodePlan, Transcoder, VideoLabels,
 };
 use crate::playback::keyframes;
 use crate::playback::{NewSession, PlaySession, Renditions};
@@ -410,9 +410,12 @@ async fn copied_video(
 ) -> Option<CopiedVideo> {
     let codec = hls::video_codec_name(video)?;
     let started = std::time::Instant::now();
-    let segments = keyframes::find(state, file, video)
-        .await
-        .and_then(|keyframes| Segments::at_keyframes(&keyframes, duration, segment_secs));
+    let segments = async {
+        keyframes::find(state, file, video)
+            .await
+            .and_then(|keyframes| Segments::at_keyframes(&keyframes, duration, segment_secs))
+    };
+    let (segments, frame_rate) = tokio::join!(segments, frame_rate(state, file, video));
     match segments {
         Ok(segments) => {
             tracing::debug!(
@@ -428,6 +431,7 @@ async fn copied_video(
                 bitrate: file.bitrate.and_then(|b| u64::try_from(b).ok()),
                 format: SegmentFormat::for_codec(video.codec.as_deref().unwrap_or_default()),
                 generate_pts: keyframes::generate_pts(container),
+                labels: Some(VideoLabels::new(video, frame_rate)),
             })
         }
         Err(reason) => {
@@ -436,6 +440,34 @@ async fn copied_video(
                 file.path
             );
             None
+        }
+    }
+}
+
+/// The frame rate of the video, for the master playlist. Files probed
+/// before it was recorded are asked now; if that fails, the usual rate is
+/// close enough for Apple's players.
+async fn frame_rate(state: &AppState, file: &MediaFile, video: &StreamInfo) -> f64 {
+    if let Some(rate) = video.frame_rate {
+        return rate;
+    }
+    let probed = match &state.ffmpeg {
+        Some(ffmpeg) => {
+            probe::video_frame_rate(
+                &ffmpeg.ffprobe,
+                std::path::Path::new(&file.path),
+                video.index,
+            )
+            .await
+        }
+        None => Ok(None),
+    };
+    match probed {
+        Ok(Some(rate)) => rate,
+        Ok(None) => VideoLabels::USUAL_FRAME_RATE,
+        Err(err) => {
+            tracing::debug!("finding the frame rate of {}: {err:#}", file.path);
+            VideoLabels::USUAL_FRAME_RATE
         }
     }
 }

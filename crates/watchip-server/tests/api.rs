@@ -147,6 +147,11 @@ async fn full_flow() {
         &shows.join("Severance (2022)/Season 01/Severance - S01E02.mkv"),
         100,
     );
+    // No episode number: skipped, and listed for admins.
+    write_file(
+        &shows.join("Severance (2022)/Season 01/Severance - Making Of.mkv"),
+        100,
+    );
 
     let mut config = Config::default();
     config.server.data_dir = Some(data.path().to_path_buf());
@@ -297,6 +302,23 @@ async fn full_flow() {
     assert_eq!(show["title"], "Severance");
     assert_eq!(show["episodes"]["total"], 2);
     let show_id = show["id"].as_i64().unwrap();
+    let library = client.get(&format!("/api/libraries/{show_lib_id}")).await;
+    assert_eq!(library["skipped_files"], 1, "{library}");
+    let skipped = client
+        .get(&format!("/api/libraries/{show_lib_id}/skipped"))
+        .await;
+    assert_eq!(skipped.as_array().map(Vec::len), Some(1), "{skipped}");
+    assert!(
+        skipped[0]["path"]
+            .as_str()
+            .unwrap()
+            .ends_with("Severance - Making Of.mkv"),
+        "{skipped}"
+    );
+    assert_eq!(
+        skipped[0]["reason"],
+        "No season and episode number in the name, such as S01E02"
+    );
 
     let detail = client.get(&format!("/api/items/{show_id}")).await;
     let season = &detail["children"][0];
@@ -435,6 +457,14 @@ async fn full_flow() {
         )
         .await;
     assert_eq!(status, 403);
+    let (status, _) = guest
+        .call(
+            reqwest::Method::GET,
+            &format!("/api/libraries/{show_lib_id}/skipped"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 403, "only admins see file paths");
     let detail = guest.get(&format!("/api/items/{movie_id}")).await;
     assert_eq!(
         detail["files"][0]["path"], "",
@@ -443,7 +473,10 @@ async fn full_flow() {
     assert_eq!(detail["files"][0]["file_name"], "Heat (1995).mp4");
 
     // Removing a file removes its item on the next scan.
+    // So does a skipped file from the list.
     std::fs::remove_file(shows.join("Severance (2022)/Season 01/Severance - S01E02.mkv")).unwrap();
+    std::fs::remove_file(shows.join("Severance (2022)/Season 01/Severance - Making Of.mkv"))
+        .unwrap();
     client
         .post(&format!("/api/libraries/{show_lib_id}/scan"), json!({}))
         .await;
@@ -452,6 +485,8 @@ async fn full_flow() {
         .get(&format!("/api/libraries/{show_lib_id}/items"))
         .await;
     assert_eq!(page["items"][0]["episodes"]["total"], 1);
+    let library = client.get(&format!("/api/libraries/{show_lib_id}")).await;
+    assert_eq!(library["skipped_files"], 0, "{library}");
 
     // Logging out invalidates the token.
     client.post("/api/auth/logout", json!({})).await;

@@ -56,6 +56,7 @@ pub fn router(state: AppState) -> Router {
                 .delete(libraries::delete),
         )
         .route("/libraries/{id}/scan", post(libraries::scan))
+        .route("/libraries/{id}/skipped", get(libraries::skipped))
         .route("/libraries/{id}/items", get(libraries::items))
         .route("/home", get(items::home))
         .route("/search", get(items::search))

@@ -396,3 +396,107 @@ async fn finds_intros_and_credits() {
         .unwrap();
     assert!(started.elapsed() < Duration::from_secs(2));
 }
+
+/// A sitcom's theme of 11 seconds, and a channel's logo music of 5.
+const SHORT_THEME: Tune = (13, 2, 9, 5);
+const LOGO: Tune = (2, 13, 5, 9);
+
+#[tokio::test]
+async fn finds_short_intros_but_not_logos() {
+    if !have_ffmpeg() {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    }
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    // The theme after cold opens of different lengths; the logo music at
+    // the start of every episode of another show.
+    let sitcom = media.path().join("Sitcom").join("Season 03");
+    let logos = media.path().join("Logos").join("Season 01");
+    for dir in [&sitcom, &logos] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    for (episode, cold_open) in [(1u32, 30.0), (2, 52.0), (3, 18.0)] {
+        let own = |n: u32| (episode + 20, n, episode + 3, n + 1);
+        make_episode(
+            &sitcom.join(format!("Sitcom - S03E0{episode}.mkv")),
+            &[
+                (own(1), cold_open),
+                (SHORT_THEME, 11.0),
+                (own(2), LENGTH - cold_open - 11.0),
+            ],
+            0.0,
+            0.0,
+        );
+        let own = |n: u32| (episode + 40, n + 5, episode + 7, n + 2);
+        make_episode(
+            &logos.join(format!("Logos - S01E0{episode}.mkv")),
+            &[(LOGO, 5.0), (own(1), LENGTH - 5.0)],
+            0.0,
+            0.0,
+        );
+    }
+
+    let mut config = Config::default();
+    config.server.data_dir = Some(data.path().to_path_buf());
+    config.scanner.interval_minutes = 0;
+    let state = watchip_server::build_state(config).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn({
+        let state = state.clone();
+        async move {
+            axum::serve(listener, watchip_server::app(state))
+                .await
+                .unwrap()
+        }
+    });
+    let http = reqwest::Client::new();
+    let base = format!("http://{addr}");
+    let login: Value = http
+        .post(format!("{base}/api/setup"))
+        .json(&json!({"username": "admin", "password": "secret123"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let server = Server {
+        http,
+        base,
+        token: login["token"].as_str().unwrap().to_string(),
+    };
+    let library = server
+        .send(
+            reqwest::Method::POST,
+            "/api/libraries",
+            Some(json!({"name": "Shows", "kind": "shows", "paths": [media.path().to_string_lossy()]})),
+        )
+        .await;
+    let library_id = library["id"].as_i64().unwrap();
+    for _ in 0..200 {
+        let lib = server.get(&format!("/api/libraries/{library_id}")).await;
+        if lib["task"].is_null() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let shows = server.episodes(library_id).await;
+    assert_eq!(shows.len(), 2, "{shows:?}");
+    let (logos, sitcom) = (&shows[0].1, &shows[1].1);
+    watchip_server::markers::look_at_new(&state, || false)
+        .await
+        .unwrap();
+
+    for (id, cold_open) in sitcom.iter().zip([30.0, 52.0, 18.0]) {
+        let markers = server.markers(*id).await;
+        let intro = marker(&markers, "intro").unwrap_or_else(|| panic!("{markers:?}"));
+        assert_near(intro, "start_secs", cold_open, 1.0);
+        assert_near(intro, "end_secs", cold_open + 11.0, 1.0);
+    }
+    for id in logos {
+        let markers = server.markers(*id).await;
+        assert!(marker(&markers, "intro").is_none(), "{markers:?}");
+    }
+}

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::items::{ItemView, views};
 use crate::auth::{AdminUser, AuthUser};
 use crate::db::items::{self, SortOrder};
-use crate::db::libraries::{self, Library, LibraryKind};
+use crate::db::libraries::{self, Library, LibraryKind, SkippedFile};
 use crate::error::{ApiError, ApiResult};
 use crate::library::watch::FolderWatch;
 use crate::library::{self, ScanOptions, TaskStatus};
@@ -23,16 +23,26 @@ pub struct LibraryView {
     task: Option<TaskStatus>,
     /// How each folder is watched for changes.
     watch: Vec<FolderWatch>,
+    /// Video files the scans found but couldn't place; the list is at
+    /// `/api/libraries/{id}/skipped`.
+    skipped_files: i64,
 }
 
-fn view(state: &AppState, library: Library) -> LibraryView {
+fn view(state: &AppState, library: Library, skipped_files: i64) -> LibraryView {
     let task = state.tasks.status(library.id);
     let watch = state.watch.status(&library.paths);
     LibraryView {
         library,
         task,
         watch,
+        skipped_files,
     }
+}
+
+async fn view_one(state: &AppState, library: Library) -> ApiResult<LibraryView> {
+    let skipped = libraries::skipped_counts(&state.db).await?;
+    let count = skipped.get(&library.id).copied().unwrap_or(0);
+    Ok(view(state, library, count))
 }
 
 pub async fn list(
@@ -40,7 +50,15 @@ pub async fn list(
     _auth: AuthUser,
 ) -> ApiResult<Json<Vec<LibraryView>>> {
     let list = libraries::list(&state.db).await?;
-    Ok(Json(list.into_iter().map(|l| view(&state, l)).collect()))
+    let skipped = libraries::skipped_counts(&state.db).await?;
+    Ok(Json(
+        list.into_iter()
+            .map(|l| {
+                let count = skipped.get(&l.id).copied().unwrap_or(0);
+                view(&state, l, count)
+            })
+            .collect(),
+    ))
 }
 
 pub async fn get(
@@ -49,7 +67,17 @@ pub async fn get(
     Path(id): Path<i64>,
 ) -> ApiResult<Json<LibraryView>> {
     let library = libraries::get(&state.db, id).await?;
-    Ok(Json(view(&state, library)))
+    Ok(Json(view_one(&state, library).await?))
+}
+
+/// The video files the scans found but couldn't place, and why.
+pub async fn skipped(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<SkippedFile>>> {
+    libraries::get(&state.db, id).await?;
+    Ok(Json(libraries::skipped_files(&state.db, id).await?))
 }
 
 #[derive(Deserialize)]
@@ -112,7 +140,7 @@ pub async fn create(
     let library = libraries::create(&state.db, &name, body.kind, &paths).await?;
     library::start_scan(&state, library.id, ScanOptions::default());
     state.watch.libraries_changed();
-    Ok(Json(view(&state, library)))
+    Ok(Json(view(&state, library, 0)))
 }
 
 #[derive(Deserialize)]
@@ -135,7 +163,7 @@ pub async fn update(
         library::start_scan(&state, id, ScanOptions::default());
         state.watch.libraries_changed();
     }
-    Ok(Json(view(&state, library)))
+    Ok(Json(view_one(&state, library).await?))
 }
 
 pub async fn delete(
@@ -175,7 +203,7 @@ pub async fn scan(
     if !started {
         return Err(ApiError::Conflict("a scan is already running".into()));
     }
-    Ok(Json(view(&state, library)))
+    Ok(Json(view_one(&state, library).await?))
 }
 
 #[derive(Deserialize)]
