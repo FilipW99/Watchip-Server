@@ -17,6 +17,12 @@ follow [Semantic Versioning](https://semver.org/).
   how many each library skipped, and *Skipped files* lists them with the
   reason, such as "No season and episode number in the name". Newly
   skipped files are also logged at the info level.
+- HDR10 and Dolby Vision films copied into HLS didn't play in Safari or
+  the Apple app, which fell back to a slower 1080p stream. The playlist
+  now tells Apple's players the video's range (`VIDEO-RANGE`: SDR, PQ or
+  HLG) and frame rate (`FRAME-RATE`), always both, since HLG stops playing
+  when given only the range. The frame rate is now read when files are
+  scanned, and asked for at playback for files scanned before.
 - When SubDL or TMDB couldn't be reached, the warning in the log included
   the request's address, and with it the API key. The address is now left
   out of these errors.

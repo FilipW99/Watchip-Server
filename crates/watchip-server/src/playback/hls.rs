@@ -189,6 +189,36 @@ pub struct CopiedVideo {
     /// Have ffmpeg make up the video's presentation timestamps, which AVI
     /// files don't store. The keyframe times were found the same way.
     pub generate_pts: bool,
+    /// What the master playlist says about the video's range and frame
+    /// rate. `None` leaves both out.
+    pub labels: Option<VideoLabels>,
+}
+
+/// `VIDEO-RANGE` and `FRAME-RATE` of copied video, which always go together:
+/// Apple's players refuse HDR10 (PQ) video unless they're told both, and
+/// refuse HLG, which plays without either, when told only the range.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VideoLabels {
+    /// "SDR", "PQ" or "HLG".
+    pub range: &'static str,
+    /// Frames per second. It needn't be exact: Apple's player took a
+    /// 23.976 fps clip labelled 24, 25 or 60.
+    pub frame_rate: f64,
+}
+
+impl VideoLabels {
+    /// Taken for files whose frame rate can't be found out; the most
+    /// common one for films and series.
+    pub const USUAL_FRAME_RATE: f64 = 24_000.0 / 1001.0;
+
+    pub fn new(stream: &StreamInfo, frame_rate: f64) -> Self {
+        let range = match stream.color_transfer.as_deref() {
+            Some("smpte2084") => "PQ",
+            Some("arib-std-b67") => "HLG",
+            _ => "SDR",
+        };
+        Self { range, frame_rate }
+    }
 }
 
 /// How a stream's segments are packaged.
@@ -1263,6 +1293,13 @@ pub fn master_playlist(plan: &TranscodePlan, subtitles: &[SubtitleRendition]) ->
     };
     if let Some((w, h)) = size {
         let _ = write!(info, ",RESOLUTION={w}x{h}");
+    }
+    if let Some(labels) = plan.copy_video.as_ref().and_then(|copy| copy.labels) {
+        let _ = write!(
+            info,
+            ",FRAME-RATE={:.3},VIDEO-RANGE={}",
+            labels.frame_rate, labels.range
+        );
     }
     let codecs = match plan.audio_stream {
         Some(_) => format!("{video},{audio}"),
@@ -2746,6 +2783,7 @@ mod tests {
                 bitrate: Some(12_000_000),
                 format: SegmentFormat::Ts,
                 generate_pts: false,
+                labels: None,
             }),
             copy_audio: copy_audio.then(|| "ac-3".into()),
             ..plan()
@@ -2911,6 +2949,7 @@ mod tests {
                 generate_pts: false,
                 codec: "avc1.640029".into(),
                 bitrate: None,
+                labels: None,
             }),
             ..plan()
         };
@@ -2984,6 +3023,59 @@ mod tests {
     }
 
     #[test]
+    fn labels_the_range_and_frame_rate_of_copied_video() {
+        let video = |transfer: Option<&str>| StreamInfo {
+            index: 0,
+            kind: "video".into(),
+            codec: Some("hevc".into()),
+            profile: Some("Main 10".into()),
+            language: None,
+            title: None,
+            default: true,
+            forced: false,
+            hearing_impaired: false,
+            channels: None,
+            width: Some(3840),
+            height: Some(2160),
+            pix_fmt: Some("yuv420p10le".into()),
+            level: Some(153),
+            color_transfer: transfer.map(String::from),
+            frame_rate: Some(23.976),
+        };
+        let master = |labels: Option<VideoLabels>| {
+            let mut plan = hevc_plan(indexed(&KEYFRAMES));
+            plan.copy_video.as_mut().unwrap().labels = labels;
+            master_playlist(&plan, &[])
+        };
+        for (transfer, range) in [
+            (Some("smpte2084"), "PQ"),
+            (Some("arib-std-b67"), "HLG"),
+            (Some("bt709"), "SDR"),
+            (None, "SDR"),
+        ] {
+            let labels = VideoLabels::new(&video(transfer), 24_000.0 / 1001.0);
+            assert_eq!(labels.range, range);
+            let playlist = master(Some(labels));
+            assert!(
+                playlist.contains(&format!(
+                    "RESOLUTION=3840x2160,FRAME-RATE=23.976,VIDEO-RANGE={range},CODECS="
+                )),
+                "{playlist}"
+            );
+        }
+        // Neither without the other.
+        let playlist = master(None);
+        assert!(
+            !playlist.contains("FRAME-RATE") && !playlist.contains("VIDEO-RANGE"),
+            "{playlist}"
+        );
+        // Encoded video is H.264 in SDR, as players expect without labels.
+        let playlist = master_playlist(&plan(), &[]);
+        assert!(!playlist.contains("VIDEO-RANGE"), "{playlist}");
+        assert!(playlist.starts_with("#EXTM3U\n#EXT-X-VERSION:3\n"));
+    }
+
+    #[test]
     fn describes_copied_streams() {
         let master = master_playlist(&copy_plan(true), &[]);
         // Without sizes from the index: twice the file's 12 Mb/s, the
@@ -3018,6 +3110,7 @@ mod tests {
                 pix_fmt: None,
                 level,
                 color_transfer: None,
+                frame_rate: None,
             };
         let video = |codec, profile, level, height| {
             video_codec_name(&stream(codec, profile, level, height))
@@ -3187,6 +3280,7 @@ mod tests {
                 bitrate: None,
                 format: SegmentFormat::Fmp4,
                 generate_pts: false,
+                labels: None,
             }),
             ..plan()
         }
