@@ -20,6 +20,9 @@ struct ItemDetailView: View {
                     children(detail)
                 }
             }
+            // Full width even when nothing inside is (a movie's page), so
+            // the page lines up at the leading edge.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.bottom, 40)
         }
         .background(alignment: .top) { backdrop }
@@ -56,6 +59,12 @@ struct ItemDetailView: View {
                     startPoint: .top, endPoint: .bottom
                 )
             }
+            #if os(macOS)
+            // A Mac window's background isn't black: fade out into it.
+            .mask {
+                LinearGradient(colors: [.black, .black, .clear], startPoint: .top, endPoint: .bottom)
+            }
+            #endif
             .ignoresSafeArea()
     }
 

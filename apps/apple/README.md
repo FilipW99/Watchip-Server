@@ -64,8 +64,10 @@ workflow: a zip with `Watchip.app` for Apple silicon and Intel Macs. It
 isn't signed with an Apple Developer ID or notarized, so the first time
 macOS refuses to open it: open it once, then choose *Open Anyway* under
 *System Settings → Privacy & Security* (or run
-`xattr -dr com.apple.quarantine Watchip.app`). Signing and notarizing it
-needs the Apple Developer Program.
+`xattr -dr com.apple.quarantine Watchip.app`). Without a Developer ID
+each build is also a new app to the keychain, so a newer build may ask
+once to use the sign-in an older one saved (or sign in again). Signing
+and notarizing it needs the Apple Developer Program.
 
 ## Signing in
 
@@ -89,7 +91,8 @@ wouldn't fit:
 - **Playing.** The video fills the window, with AVKit's floating controls
   at the bottom (play, the timeline, volume, picture in picture) and a bar
   across the top with Back, *Back to the beginning*, *Skip to the end*,
-  *Subtitles*, *Audio* and full screen, which comes and goes with them.
+  *Subtitles*, *Audio* and full screen, which comes and goes with them
+  (and so do the window's close, minimise and zoom buttons).
   The *Up next* card and *Skip intro* sit at the bottom right.
 - **Keyboard.** Space plays and pauses, ← and → jump 10 seconds (30 with
   ⇧), F switches full screen, Esc leaves full screen and then the player,

@@ -138,7 +138,7 @@ struct PlayerTopBar: View {
     var body: some View {
         HStack(spacing: 6) {
             Button(action: state.close) {
-                Image(systemName: "chevron.backward")
+                Label("Back", systemImage: "chevron.backward")
             }
             .help("Back (Esc)")
             VStack(alignment: .leading, spacing: 2) {
@@ -156,41 +156,47 @@ struct PlayerTopBar: View {
             Spacer(minLength: 24)
             if state.ready {
                 Button(action: state.toStart) {
-                    Image(systemName: "backward.end.fill")
+                    Label("Back to the beginning", systemImage: "backward.end.fill")
                 }
                 .help("Back to the beginning")
                 Button(action: state.toEnd) {
-                    Image(systemName: "forward.end.fill")
+                    Label(state.toEndTitle, systemImage: "forward.end.fill")
                 }
                 .help(state.toEndTitle)
                 Menu {
                     SubtitleMenuItems(state: state)
                 } label: {
-                    Image(systemName: "captions.bubble")
+                    Label("Subtitles", systemImage: "captions.bubble")
                 }
                 .help("Subtitles")
                 if state.audio.count > 1 {
                     Menu {
                         AudioMenuItems(state: state)
                     } label: {
-                        Image(systemName: "speaker.wave.2")
+                        Label("Audio", systemImage: "speaker.wave.2")
                     }
                     .help("Audio")
                 }
             }
             Button(action: state.toggleFullScreen) {
-                Image(systemName: state.fullScreen
-                    ? "arrow.down.right.and.arrow.up.left"
-                    : "arrow.up.left.and.arrow.down.right")
+                Label(
+                    state.fullScreen ? "Exit full screen" : "Full screen",
+                    systemImage: state.fullScreen
+                        ? "arrow.down.right.and.arrow.up.left"
+                        : "arrow.up.left.and.arrow.down.right"
+                )
             }
             .help(state.fullScreen ? "Exit full screen (F)" : "Full screen (F)")
         }
+        // Icons on screen, names for VoiceOver.
+        .labelStyle(.iconOnly)
         .buttonStyle(PlayerIconButtonStyle())
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .foregroundStyle(.white)
         .padding(.horizontal, 16)
-        .padding(.top, 12)
+        // In a window, clear of the title bar's buttons.
+        .padding(.top, state.fullScreen ? 12 : 30)
         .padding(.bottom, 40)
         .background {
             LinearGradient(colors: [.black.opacity(0.75), .black.opacity(0)], startPoint: .top, endPoint: .bottom)

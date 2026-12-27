@@ -32,7 +32,7 @@ struct WatchipCommands: Commands {
     let app: AppModel
 
     var body: some Commands {
-        CommandGroup(after: .appSettings) {
+        CommandGroup(before: .systemServices) {
             SwitchServerButton(app: app)
         }
         CommandMenu("Playback") {

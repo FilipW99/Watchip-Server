@@ -20,6 +20,7 @@ extension View {
     func macFormStyle(maxWidth: CGFloat = 620) -> some View {
         #if os(macOS)
         formStyle(.grouped)
+            .scrollContentBackground(.hidden)
             .frame(maxWidth: maxWidth)
             .frame(maxWidth: .infinity)
         #else

@@ -11,6 +11,14 @@ struct ServerPickerView: View {
     /// A server with no accounts yet: set it up in a browser first.
     @State private var needsSetup: FoundServer?
 
+    /// A Mac form shows the field's label beside it; elsewhere the prompt
+    /// is all there is.
+    #if os(macOS)
+    private static let addressPrompt = "e.g. 192.168.1.20"
+    #else
+    private static let addressPrompt = "Address, e.g. 192.168.1.20"
+    #endif
+
     var body: some View {
         NavigationStack {
             ListOrForm {
@@ -70,7 +78,7 @@ struct ServerPickerView: View {
                 }
 
                 Section {
-                    TextField("Address", text: $address, prompt: Text("Address, e.g. 192.168.1.20"))
+                    TextField("Address", text: $address, prompt: Text(Self.addressPrompt))
                         #if !os(macOS)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)

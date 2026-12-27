@@ -4,6 +4,9 @@ import WatchipKit
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
     let session: Session
+    #if os(macOS)
+    @State private var approvingCode = false
+    #endif
 
     private static let sourceURL = URL(string: "https://github.com/FilipW99/Watchip-Server")!
 
@@ -22,7 +25,10 @@ struct SettingsView: View {
 
             Section("Account") {
                 LabeledContent("Signed in as", value: session.user.username)
-                #if !os(tvOS)
+                #if os(macOS)
+                // A sheet, as Mac settings windows do it.
+                Button("Sign in a TV…") { approvingCode = true }
+                #elseif !os(tvOS)
                 NavigationLink("Sign in a TV") { ApproveCodeView(client: session.client) }
                 #endif
                 Button("Sign out", role: .destructive) {
@@ -45,6 +51,20 @@ struct SettingsView: View {
         }
         .macFormStyle()
         .navigationTitle("Settings")
+        #if os(macOS)
+        .sheet(isPresented: $approvingCode) {
+            ApproveCodeView(client: session.client)
+                .safeAreaInset(edge: .top) {
+                    Text("Sign in a TV").font(.headline).padding(.top, 16)
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { approvingCode = false }
+                    }
+                }
+                .frame(width: 440, height: 280)
+        }
+        #endif
     }
 
     private static var appVersion: String {

@@ -45,7 +45,7 @@ struct MainView: View {
                     }
             }
         }
-        .searchable(text: $query, placement: .sidebar, prompt: "Movies, shows and episodes")
+        .searchable(text: $query, placement: .sidebar, prompt: "Search")
         .onChange(of: query) {
             // Typing shows the results, from wherever the user was.
             path = NavigationPath()

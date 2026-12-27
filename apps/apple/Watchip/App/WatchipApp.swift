@@ -60,6 +60,10 @@ extension Color {
 struct RootView: View {
     @Environment(AppModel.self) private var app
 
+    #if os(macOS)
+    private var playerShown: Bool { app.playback != nil && !app.playerHidden }
+    #endif
+
     var body: some View {
         Group {
             switch app.screen {
@@ -83,16 +87,19 @@ struct RootView: View {
             }
         }
         #if os(macOS)
-        // The player covers the window while it's open, and steps aside
+        // The player covers the whole window while it's open (the pages
+        // under it are out of reach, VoiceOver included), and steps aside
         // for picture in picture.
+        .accessibilityHidden(playerShown)
         .overlay {
             if let playback = app.playback {
                 PlayerScreen(playback: playback)
+                    .ignoresSafeArea()
                     .opacity(app.playerHidden ? 0 : 1)
                     .allowsHitTesting(!app.playerHidden)
             }
         }
-        .toolbar(app.playback != nil && !app.playerHidden ? .hidden : .automatic, for: .windowToolbar)
+        .toolbar(playerShown ? .hidden : .automatic, for: .windowToolbar)
         #endif
         .task { await app.start() }
         // watchip://item/12 and watchip://play/12, from the Top Shelf.
