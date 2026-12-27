@@ -47,6 +47,10 @@ pub struct StreamInfo {
     /// "smpte2084" (HDR10/PQ) or "arib-std-b67" (HLG) for HDR video.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_transfer: Option<String>,
+    /// Frames per second of a video stream, e.g. 23.976. Missing for files
+    /// probed before it was recorded (`video_frame_rate` finds it then).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frame_rate: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -75,6 +79,8 @@ struct ProbeStream {
     channels: Option<i64>,
     level: Option<i64>,
     color_transfer: Option<String>,
+    avg_frame_rate: Option<String>,
+    r_frame_rate: Option<String>,
     #[serde(default)]
     disposition: Disposition,
     #[serde(default)]
@@ -215,6 +221,63 @@ pub async fn start_secs(ffprobe: &Path, file: &Path) -> anyhow::Result<f64> {
         .unwrap_or(0.0))
 }
 
+/// ffprobe's frame rates are fractions such as "24000/1001", and "0/0" when
+/// unknown. The average rate is the one to go by; the "real" base rate is
+/// twice it for some interlaced video, so it's only the fallback.
+fn frame_rate(average: Option<&str>, base: Option<&str>) -> Option<f64> {
+    let parse = |text: &str| {
+        let (numerator, denominator) = text.split_once('/').unwrap_or((text, "1"));
+        let rate =
+            numerator.trim().parse::<f64>().ok()? / denominator.trim().parse::<f64>().ok()?;
+        (rate.is_finite() && rate > 1.0 && rate < 1000.0).then_some(rate)
+    };
+    average.and_then(parse).or_else(|| base.and_then(parse))
+}
+
+#[derive(Debug, Deserialize)]
+struct FrameRateOutput {
+    #[serde(default)]
+    streams: Vec<FrameRates>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FrameRates {
+    avg_frame_rate: Option<String>,
+    r_frame_rate: Option<String>,
+}
+
+/// The frame rate of one video stream, for files probed before
+/// `StreamInfo::frame_rate` was recorded. Reads only the file's header.
+pub async fn video_frame_rate(
+    ffprobe: &Path,
+    file: &Path,
+    stream_index: i64,
+) -> anyhow::Result<Option<f64>> {
+    let mut command = background_command(ffprobe);
+    command
+        .args(["-v", "error", "-select_streams"])
+        .arg(stream_index.to_string())
+        .args(["-show_entries", "stream=avg_frame_rate,r_frame_rate"])
+        .args(["-of", "json", "-i"])
+        .arg(ffmpeg_file_arg(file))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = tokio::time::timeout(FIRST_PACKET_TIMEOUT, command.output())
+        .await
+        .context("ffprobe timed out")?
+        .context("running ffprobe")?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("ffprobe failed: {}", stderr.trim());
+    }
+    let parsed: FrameRateOutput =
+        serde_json::from_slice(&output.stdout).context("parsing ffprobe output")?;
+    Ok(parsed
+        .streams
+        .first()
+        .and_then(|s| frame_rate(s.avg_frame_rate.as_deref(), s.r_frame_rate.as_deref())))
+}
+
 /// How long reading the packets of one HLS segment may take.
 const SEGMENT_PACKETS_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -324,6 +387,9 @@ fn to_file_info(probe: ProbeOutput, file: &Path) -> FileInfo {
                 .level
                 .filter(|level| *level > 0 && s.codec_type.as_deref() == Some("video")),
             color_transfer: s.color_transfer.clone(),
+            frame_rate: (s.codec_type.as_deref() == Some("video"))
+                .then(|| frame_rate(s.avg_frame_rate.as_deref(), s.r_frame_rate.as_deref()))
+                .flatten(),
         })
         .collect();
 
@@ -403,8 +469,10 @@ mod tests {
         "streams": [
             {"index": 0, "codec_type": "video", "codec_name": "hevc", "profile": "Main 10",
              "level": 153, "pix_fmt": "yuv420p10le", "width": 3840, "height": 2160, "color_transfer": "smpte2084",
+             "avg_frame_rate": "24000/1001", "r_frame_rate": "24000/1001",
              "disposition": {"default": 1, "forced": 0, "attached_pic": 0}},
             {"index": 1, "codec_type": "audio", "codec_name": "eac3", "channels": 6, "level": -99,
+             "avg_frame_rate": "0/0", "r_frame_rate": "0/0",
              "disposition": {"default": 0}, "tags": {"language": "eng", "title": "Surround"}},
             {"index": 2, "codec_type": "audio", "codec_name": "aac", "channels": 2,
              "disposition": {"default": 1}, "tags": {"language": "swe"}},
@@ -435,10 +503,25 @@ mod tests {
         assert_eq!(streams.len(), 5, "cover art is dropped");
         assert_eq!(streams[0].level, Some(153));
         assert_eq!(streams[1].level, None, "audio levels are dropped");
+        assert!((streams[0].frame_rate.unwrap() - 23.976).abs() < 0.001);
+        assert_eq!(streams[1].frame_rate, None);
         assert_eq!(streams[3].language, None, "'und' language is dropped");
         assert!(streams[3].forced);
         assert_eq!(streams[4].language.as_deref(), Some("ger"), "normalised");
         assert!(streams[4].hearing_impaired);
+    }
+
+    #[test]
+    fn reads_frame_rates() {
+        assert_eq!(frame_rate(Some("25/1"), Some("50/1")), Some(25.0));
+        assert_eq!(
+            frame_rate(Some("0/0"), Some("30000/1001")),
+            Some(30000.0 / 1001.0)
+        );
+        assert_eq!(frame_rate(Some("24"), None), Some(24.0));
+        assert_eq!(frame_rate(Some("0/0"), Some("90000/1")), None);
+        assert_eq!(frame_rate(Some("1/0"), None), None);
+        assert_eq!(frame_rate(None, None), None);
     }
 
     #[test]

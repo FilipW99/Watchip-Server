@@ -50,6 +50,8 @@ TARGETS = [
     ("apple/top-shelf-3840x1440.png", "tvos-top-shelf.svg", 3840, 1440, True),
     ("apple/top-shelf-wide-2320x720.png", "tvos-top-shelf-wide.svg", 2320, 720, True),
     ("apple/top-shelf-wide-4640x1440.png", "tvos-top-shelf-wide.svg", 4640, 1440, True),
+    # macOS app icon (transparent around the rounded square, as macOS draws it as it is)
+    *[(f"apple/macos-icon-{size}.png", "macos-icon.svg", size, size, False) for size in (16, 32, 64, 128, 256, 512, 1024)],
     # Android: Play Store icon
     ("android/play-store-512.png", "icon.svg", 512, 512, False),
 ]

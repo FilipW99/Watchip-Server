@@ -243,6 +243,7 @@ mod tests {
             pix_fmt: None,
             level: None,
             color_transfer: None,
+            frame_rate: None,
         }
     }
 

@@ -1,5 +1,7 @@
 //! Libraries and the folders they cover.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
@@ -131,4 +133,65 @@ pub async fn mark_scanned(pool: &SqlitePool, id: i64) -> sqlx::Result<()> {
         .execute(pool)
         .await?;
     Ok(())
+}
+
+/// A video file a scan found but couldn't place.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct SkippedFile {
+    pub path: String,
+    pub reason: String,
+    pub found_at: i64,
+}
+
+pub async fn skipped_files(pool: &SqlitePool, library_id: i64) -> sqlx::Result<Vec<SkippedFile>> {
+    sqlx::query_as(
+        "SELECT path, reason, found_at FROM skipped_files WHERE library_id = ? ORDER BY path",
+    )
+    .bind(library_id)
+    .fetch_all(pool)
+    .await
+}
+
+/// How many files each library's scans skipped, by library id.
+pub async fn skipped_counts(pool: &SqlitePool) -> sqlx::Result<HashMap<i64, i64>> {
+    let rows: Vec<(i64, i64)> =
+        sqlx::query_as("SELECT library_id, COUNT(*) FROM skipped_files GROUP BY library_id")
+            .fetch_all(pool)
+            .await?;
+    Ok(rows.into_iter().collect())
+}
+
+/// Forgets the skipped files in `remove` and records those in `add`
+/// (path, reason), keeping when a file was first skipped.
+pub async fn update_skipped(
+    pool: &SqlitePool,
+    library_id: i64,
+    remove: &[String],
+    add: &[(String, String)],
+) -> sqlx::Result<()> {
+    if remove.is_empty() && add.is_empty() {
+        return Ok(());
+    }
+    let mut tx = pool.begin().await?;
+    for path in remove {
+        sqlx::query("DELETE FROM skipped_files WHERE library_id = ? AND path = ?")
+            .bind(library_id)
+            .bind(path)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let found_at = now();
+    for (path, reason) in add {
+        sqlx::query(
+            "INSERT INTO skipped_files (library_id, path, reason, found_at) VALUES (?, ?, ?, ?) \
+             ON CONFLICT (library_id, path) DO UPDATE SET reason = excluded.reason",
+        )
+        .bind(library_id)
+        .bind(path)
+        .bind(reason)
+        .bind(found_at)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await
 }

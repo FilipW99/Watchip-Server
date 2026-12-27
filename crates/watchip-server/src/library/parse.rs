@@ -135,6 +135,15 @@ static NXNN: LazyLock<Regex> =
 static EPISODE_ONLY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?:^|[\s._-])(?:e|ep|episode)[\s._-]?(\d{1,4})(?:$|[^0-9])").unwrap()
 });
+/// `showS05E01`: no separator before the season. Only trusted when a season
+/// folder agrees, since words like "videos01e02" would match too.
+static SXXEYY_JOINED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)s(\d{1,2})e(\d{1,3})(?:$|[^0-9a-z])").unwrap());
+/// `Show S02 01`: no `E` before the episode. Only trusted when a season
+/// folder agrees; "Show S02 1080p" and "Show S01 2019" don't match.
+static SXX_NN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(?:^|[^a-z0-9])s(\d{1,2})[\s._-]+(\d{1,3})(?:$|[^0-9a-z])").unwrap()
+});
 static SEASON_DIR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^(?:season|series|saison|staffel|temporada|s)[\s._-]*(\d{1,3})$").unwrap()
 });
@@ -370,8 +379,7 @@ pub fn guess_episode(path: &Path, root: &Path) -> Option<EpisodeGuess> {
             &stem[whole.end()..],
             &stem[..whole.start()],
         )
-    } else {
-        let c = EPISODE_ONLY.captures(stem)?;
+    } else if let Some(c) = EPISODE_ONLY.captures(stem) {
         let whole = c.get(0)?;
         let episode: i64 = c.get(1)?.as_str().parse().ok()?;
         (
@@ -380,6 +388,18 @@ pub fn guess_episode(path: &Path, root: &Path) -> Option<EpisodeGuess> {
             None,
             &stem[whole.end()..],
             &stem[..whole.start()],
+        )
+    } else {
+        let loose = loose_episode(stem)?;
+        if season_from_dir != Some(loose.season) {
+            return None;
+        }
+        (
+            loose.season,
+            loose.episode,
+            None,
+            &stem[loose.end..],
+            &stem[..loose.start],
         )
     };
 
@@ -411,6 +431,67 @@ pub fn guess_episode(path: &Path, root: &Path) -> Option<EpisodeGuess> {
         episode_end,
         title,
     })
+}
+
+/// A season and episode found by the patterns that need a season folder to
+/// agree, and where in the name they were.
+struct LooseEpisode {
+    season: i64,
+    episode: i64,
+    start: usize,
+    end: usize,
+}
+
+/// Tried only when the usual patterns find nothing, so no name that worked
+/// before is read differently.
+fn loose_episode(stem: &str) -> Option<LooseEpisode> {
+    let c = SXXEYY_JOINED
+        .captures(stem)
+        .or_else(|| SXX_NN.captures(stem))?;
+    let whole = c.get(0)?;
+    Some(LooseEpisode {
+        season: c.get(1)?.as_str().parse().ok()?,
+        episode: c.get(2)?.as_str().parse().ok()?,
+        start: whole.start(),
+        end: whole.end(),
+    })
+}
+
+/// Why `guess_episode` found no episode in a file, in words for the admin.
+pub fn episode_skip_reason(path: &Path, root: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let dirs = relative_dirs(path, root);
+    let season_from_dir = dirs
+        .iter()
+        .rev()
+        .find_map(|dir| season_number_from_dir(dir));
+    let numbered = SXXEYY.is_match(stem) || NXNN.is_match(stem) || EPISODE_ONLY.is_match(stem);
+    let loose = loose_episode(stem);
+    if !numbered
+        && let Some(loose) = &loose
+        && season_from_dir != Some(loose.season)
+    {
+        let looks_like = format!(
+            "The name looks like season {} episode {}",
+            loose.season, loose.episode
+        );
+        return match season_from_dir {
+            Some(season) => {
+                format!("{looks_like}, but the file is in the folder for season {season}")
+            }
+            None => format!(
+                "{looks_like}; move it into a \"Season {}\" folder or rename it to S{:02}E{:02}",
+                loose.season, loose.season, loose.episode
+            ),
+        };
+    }
+    if numbered || loose.is_some() {
+        return "No show name: put the file in a folder named after the show".into();
+    }
+    "No season and episode number in the name, such as S01E02".into()
 }
 
 fn season_number_from_dir(name: &str) -> Option<i64> {
@@ -599,6 +680,103 @@ mod tests {
         )
         .unwrap();
         assert_eq!(guess.season, 0);
+    }
+
+    #[test]
+    fn parses_names_without_a_separator_or_an_e() {
+        let root = Path::new("/tv");
+        let guess = guess_episode(
+            Path::new("/tv/Some Show/Season 5/grp-someshows05e01.mkv"),
+            root,
+        )
+        .unwrap();
+        assert_eq!(guess.show_title, "Some Show");
+        assert_eq!((guess.season, guess.episode), (5, 1));
+        assert_eq!(guess.title, None);
+
+        let guess = guess_episode(
+            Path::new("/tv/Some Show/Season 2/Some Show S02 01.mkv"),
+            root,
+        )
+        .unwrap();
+        assert_eq!((guess.season, guess.episode), (2, 1));
+        assert_eq!(guess.show_key, "show:dir:some show");
+
+        let guess = guess_episode(
+            Path::new("/tv/Some Show/Season 02/Some.Show.S02.13.Final.Part.mkv"),
+            root,
+        )
+        .unwrap();
+        assert_eq!((guess.season, guess.episode), (2, 13));
+        assert_eq!(guess.title.as_deref(), Some("Final Part"));
+    }
+
+    #[test]
+    fn loose_names_need_a_matching_season_folder() {
+        let root = Path::new("/tv");
+        for path in [
+            // No season folder.
+            "/tv/Some Show/grp-someshows05e01.mkv",
+            "/tv/Some Show/Some Show S02 01.mkv",
+            // A different season's folder.
+            "/tv/Some Show/Season 4/grp-someshows05e01.mkv",
+            "/tv/Some Show/Season 1/Some Show S02 01.mkv",
+        ] {
+            assert_eq!(guess_episode(Path::new(path), root), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn loose_patterns_leave_other_names_alone() {
+        let root = Path::new("/tv");
+        for path in [
+            "/tv/Some Show/Season 2/Some Show S02 1080p.mkv",
+            "/tv/Some Show/Season 2/Some.Show.S02.720p.WEB.mkv",
+            "/tv/Some Show/Season 1/Some Show S01 2019 Special.mkv",
+            // An extra with an X: not episode 1, which exists already.
+            "/tv/Some Show/Season 4/Some Show S04X01 Extra.mkv",
+        ] {
+            assert_eq!(guess_episode(Path::new(path), root), None, "{path}");
+        }
+        // Names the usual patterns read stay as they were.
+        let guess = guess_episode(
+            Path::new("/tv/Some Show/Season 2/Some Show S02E03 1080p.mkv"),
+            root,
+        )
+        .unwrap();
+        assert_eq!((guess.season, guess.episode), (2, 3));
+        let guess = guess_episode(
+            Path::new("/tv/Some Show/Season 3/Some Show S02 Episode 4.mkv"),
+            root,
+        )
+        .unwrap();
+        assert_eq!((guess.season, guess.episode), (3, 4));
+    }
+
+    #[test]
+    fn explains_skipped_episodes() {
+        let root = Path::new("/tv");
+        let reason = |path: &str| episode_skip_reason(Path::new(path), root);
+        assert_eq!(
+            reason("/tv/Some Show/Season 4/grp-someshows05e01.mkv"),
+            "The name looks like season 5 episode 1, but the file is in the folder for season 4"
+        );
+        assert_eq!(
+            reason("/tv/Some Show/Some Show S02 01.mkv"),
+            "The name looks like season 2 episode 1; move it into a \"Season 2\" folder or \
+             rename it to S02E01"
+        );
+        assert_eq!(
+            reason("/tv/Some Show/Season 4/Some Show S04X01 Extra.mkv"),
+            "No season and episode number in the name, such as S01E02"
+        );
+        for path in ["/tv/Season 1/S01E01.mkv", "/tv/Season 5/s05e01.mkv"] {
+            assert_eq!(
+                reason(path),
+                "No show name: put the file in a folder named after the show",
+                "{path}"
+            );
+        }
     }
 
     #[test]

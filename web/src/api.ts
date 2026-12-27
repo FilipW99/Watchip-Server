@@ -36,6 +36,16 @@ export interface Library {
   task: { phase: 'scanning' | 'metadata'; started_at: number } | null;
   /** How each folder is watched for changes; empty when it isn't. */
   watch: FolderWatch[];
+  /** Video files the scans found but couldn't place (servers since 1.0.3). */
+  skipped_files?: number;
+}
+
+/** A video file a library scan found but couldn't place. */
+export interface SkippedFile {
+  path: string;
+  /** Why, in words. */
+  reason: string;
+  found_at: number;
 }
 
 export interface FolderWatch {
@@ -594,6 +604,7 @@ export const api = {
   deleteLibrary: (id: number) => request<unknown>('DELETE', `/api/libraries/${id}`),
   scanLibrary: (id: number, refreshMetadata: boolean) =>
     request<Library>('POST', `/api/libraries/${id}/scan`, { refresh_metadata: refreshMetadata }),
+  skippedFiles: (id: number) => request<SkippedFile[]>('GET', `/api/libraries/${id}/skipped`),
 
   item: (id: number) => request<ItemDetail>('GET', `/api/items/${id}`),
   children: (id: number) => request<Item[]>('GET', `/api/items/${id}/children`),

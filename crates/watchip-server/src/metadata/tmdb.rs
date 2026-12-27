@@ -216,12 +216,18 @@ impl TmdbClient {
             } else {
                 request.query(&[("api_key", self.api_key.as_str())])
             };
-            let response = request.send().await.context("requesting TMDB")?;
+            // v3 keys are in the address, which mustn't reach the log.
+            let response = request
+                .send()
+                .await
+                .map_err(reqwest::Error::without_url)
+                .context("requesting TMDB")?;
             match response.status() {
                 StatusCode::OK => {
                     let body = response
                         .json::<T>()
                         .await
+                        .map_err(reqwest::Error::without_url)
                         .context("parsing TMDB response")?;
                     return Ok(Some(body));
                 }
@@ -264,4 +270,27 @@ pub fn ensure_valid_key(key: &str) -> anyhow::Result<()> {
         bail!("the TMDB API key is empty");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::util::test_http;
+
+    async fn search_error(base_url: &str) -> String {
+        let client = TmdbClient::new(reqwest::Client::new(), base_url, "0123abcdkey", "en-US");
+        let err = client.search_movie("Made Up Film", None).await.unwrap_err();
+        format!("{err:#}")
+    }
+
+    #[tokio::test]
+    async fn keeps_the_api_key_out_of_errors() {
+        let unreachable = search_error(&test_http::unreachable().await).await;
+        assert!(unreachable.contains("requesting TMDB"), "{unreachable}");
+        let garbled = search_error(&test_http::garbled().await).await;
+        assert!(garbled.contains("parsing TMDB response"), "{garbled}");
+        for message in [unreachable, garbled] {
+            assert!(!message.contains("0123abcdkey"), "{message}");
+        }
+    }
 }

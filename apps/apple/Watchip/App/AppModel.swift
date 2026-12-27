@@ -1,6 +1,8 @@
 import Observation
 import SwiftUI
+#if !os(macOS)
 import UIKit
+#endif
 import WatchipKit
 
 /// A server the user is signed in to.
@@ -32,6 +34,9 @@ final class AppModel {
     private(set) var contentVersion = 0
     /// The player, while one is open.
     private(set) var playback: PlaybackCoordinator?
+    /// On a Mac: the player steps aside for the browsing screens while the
+    /// video plays in picture in picture.
+    private(set) var playerHidden = false
     /// A link that came while starting up or switching servers; the
     /// signed-in screen follows it once it's open.
     var pendingLink: AppLink?
@@ -179,6 +184,7 @@ final class AppModel {
         let coordinator = PlaybackCoordinator(app: self, client: session.client, item: item, position: position)
         let previous = playback
         playback = coordinator
+        playerHidden = false
         if let previous {
             // A video still playing (in picture in picture, or when the Top
             // Shelf starts another) gives way first.
@@ -191,6 +197,7 @@ final class AppModel {
     func playbackEnded(_ coordinator: PlaybackCoordinator) {
         if playback === coordinator {
             playback = nil
+            playerHidden = false
         }
         contentVersion += 1
         refreshTopShelf()
@@ -199,6 +206,10 @@ final class AppModel {
     func contentChanged() {
         contentVersion += 1
     }
+
+    func setPlayerHidden(_ hidden: Bool) {
+        playerHidden = hidden
+    }
 }
 
 enum DeviceInfo {
@@ -206,6 +217,8 @@ enum DeviceInfo {
     static var name: String {
         #if os(tvOS)
         "Apple TV"
+        #elseif os(macOS)
+        "Mac"
         #else
         UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
         #endif

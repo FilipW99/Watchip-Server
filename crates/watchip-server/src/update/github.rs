@@ -78,7 +78,7 @@ pub async fn newest_release(
         .timeout(Duration::from_secs(30))
         .send()
         .await
-        .map_err(|err| format!("couldn't reach GitHub: {}", without_url(&err)))?;
+        .map_err(|err| format!("couldn't reach GitHub: {}", err.without_url()))?;
     let status = response.status();
     if status.as_u16() == 429
         || (status.as_u16() == 403
@@ -177,15 +177,6 @@ fn parse_timestamp(text: &str) -> Option<i64> {
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     let days = era * 146_097 + day_of_era - 719_468;
     Some(days * 86_400 + hour * 3_600 + minute * 60 + second)
-}
-
-/// reqwest errors name the URL, which only repeats what the user can't act on.
-fn without_url(err: &reqwest::Error) -> String {
-    let mut message = err.to_string();
-    if let Some(url) = err.url() {
-        message = message.replace(&format!(" for url ({url})"), "");
-    }
-    message
 }
 
 #[cfg(test)]

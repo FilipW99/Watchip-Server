@@ -10,6 +10,7 @@ import {
   type ManualCastDevice,
   type LibraryKind,
   type ReleaseInfo,
+  type SkippedFile,
   type UpdateSettings,
   type UpdateStatus,
   type User,
@@ -66,6 +67,7 @@ export function SettingsPage({ user, onSignOut, onChangeServer, onLibrariesChang
 function LibrariesSection({ onChanged }: { onChanged: () => void }) {
   const { data, error, reload } = useAsync(() => api.libraries(), []);
   const [editing, setEditing] = useState<Library | 'new' | null>(null);
+  const [showSkipped, setShowSkipped] = useState<Library | null>(null);
   const scanning = !!data && data.some((l) => l.task);
   useInterval(reload, scanning ? 2000 : null);
 
@@ -87,6 +89,12 @@ function LibrariesSection({ onChanged }: { onChanged: () => void }) {
               {library.kind === 'movies' ? 'Movies' : 'Shows'} · {library.paths.join(', ')}
             </span>
             {watchNote(library) && <span class="muted">{watchNote(library)}</span>}
+            {!!library.skipped_files && (
+              <span class="muted">
+                {library.skipped_files === 1 ? '1 file was' : `${library.skipped_files} files were`} skipped: Watchip
+                couldn't tell what {library.skipped_files === 1 ? 'it is' : 'they are'}.
+              </span>
+            )}
             {library.task && (
               <span class="status-pill">{library.task.phase === 'scanning' ? 'Scanning files…' : 'Fetching metadata…'}</span>
             )}
@@ -99,12 +107,14 @@ function LibrariesSection({ onChanged }: { onChanged: () => void }) {
               Refresh metadata
             </Button>
             <Button onClick={() => setEditing(library)}>Edit</Button>
+            {!!library.skipped_files && <Button onClick={() => setShowSkipped(library)}>Skipped files</Button>}
           </div>
         </div>
       ))}
       <Button primary onClick={() => setEditing('new')} focusKey="add-library">
         Add library
       </Button>
+      {showSkipped && <SkippedFilesDialog library={showSkipped} onClose={() => setShowSkipped(null)} />}
       {editing && (
         <LibraryDialog
           library={editing === 'new' ? null : editing}
@@ -149,6 +159,47 @@ function watchNote(library: Library): string | null {
   const notes = folders.map((f) => folderNote(f));
   if (folders.length === 1) return notes[0].charAt(0).toUpperCase() + notes[0].slice(1);
   return folders.map((f, i) => `${f.path}: ${notes[i]}`).join(' · ');
+}
+
+/** A path shown from inside the library folder that holds it. */
+function relativePath(path: string, roots: string[]): string {
+  for (const root of roots) {
+    const prefix = /[\\/]$/.test(root) ? root : root + (root.indexOf('\\') >= 0 ? '\\' : '/');
+    if (path.indexOf(prefix) === 0) return path.slice(prefix.length);
+  }
+  return path;
+}
+
+function SkippedFilesDialog({ library, onClose }: { library: Library; onClose: () => void }) {
+  const { data, error, loading } = useAsync<SkippedFile[]>(() => api.skippedFiles(library.id), [library.id]);
+  return (
+    <Dialog title={`Skipped in “${library.name}”`} onClose={onClose}>
+      <p class="muted">
+        Scans found these videos but couldn't tell what they are. Rename or move them, then scan the library again.
+      </p>
+      {error && <p class="form-error">{error}</p>}
+      <div class="skipped-list vscroll">
+        {loading && !data && <Spinner />}
+        {data?.map((file, index) => (
+          <div
+            key={file.path}
+            class="skipped-file focusable"
+            tabIndex={0}
+            data-autofocus={index === 0 ? '' : undefined}
+          >
+            <span class="skipped-path">{relativePath(file.path, library.paths)}</span>
+            <span class="muted">{file.reason}</span>
+          </div>
+        ))}
+        {data && data.length === 0 && <p class="muted">Nothing was skipped in the last scan.</p>}
+      </div>
+      <div class="dialog-actions">
+        <Button primary onClick={onClose}>
+          Close
+        </Button>
+      </div>
+    </Dialog>
+  );
 }
 
 function LibraryDialog({ library, onClose, onSaved }: { library: Library | null; onClose: () => void; onSaved: () => void }) {

@@ -54,6 +54,7 @@ Licence 1.1, which allows logos made with it.
 | `svg/webos-icon.svg` | LG webOS icon; `export.py` puts it on the tile colour, because LG's review rejects transparent icons |
 | `svg/tvos-icon-layer-*.svg` | Apple TV icon in three layers (background, back stroke, front stroke) |
 | `svg/tvos-top-shelf.svg`, `tvos-top-shelf-wide.svg` | Apple TV Top Shelf images |
+| `svg/macos-icon.svg` | Mac app icon: the icon on Apple's 824 px rounded square, with its shadow and a transparent margin |
 
 ## Where each platform's files go
 
@@ -102,6 +103,11 @@ Store icon.
 `svg/icon-layer-back.svg` and `svg/icon-layer-front.svg` as two layers on a
 `#0e1014` background. Without Icon Composer, `app-icon-1024.png` works as a
 single-size app icon (the system makes the dark and tinted versions).
+
+**Mac** (`png/apple/`). macOS shows app icons as they are drawn, so the Mac
+sizes of the app icon set are `macos-icon-16.png` to `macos-icon-1024.png`
+(16 to 512 pt at @1x and @2x), with the rounded corners and shadow already
+in them.
 
 **Apple TV** (`png/apple/`). The app icon is an image stack of three layers,
 back to front `tvos-icon-*-back.png`, `-middle.png` and `-front.png`: 400 ×

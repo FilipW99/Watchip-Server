@@ -1,5 +1,9 @@
 import AVKit
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import WatchipKit
 
 /// "Up next": near the end of an episode the player offers the next one,
@@ -27,6 +31,16 @@ extension PlaybackCoordinator {
         NSLayoutConstraint.activate([
             upNextCard.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -90),
             upNextCard.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -200),
+        ])
+        #elseif os(macOS)
+        upNextCard.onPlay = { [weak self] in self?.playNextNow() }
+        upNextCard.onOther = { [weak self] in self?.upNextOtherPressed() }
+        container.addSubview(upNextCard)
+        NSLayoutConstraint.activate([
+            upNextCard.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -24),
+            // Above the player's floating controls.
+            upNextCard.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -100),
+            upNextCard.widthAnchor.constraint(lessThanOrEqualTo: container.widthAnchor, constant: -48),
         ])
         #else
         upNextCard.onPlay = { [weak self] in self?.playNextNow() }
@@ -96,9 +110,7 @@ extension PlaybackCoordinator {
         upNextCard.update(label: label, title: title, playTitle: playTitle, otherTitle: otherTitle)
         loadUpNextImage(for: next)
         if upNextCard.isHidden {
-            upNextCard.alpha = 0
-            upNextCard.isHidden = false
-            UIView.animate(withDuration: 0.25) { self.upNextCard.alpha = 1 }
+            upNextCard.fadeIn()
         }
         #if os(tvOS)
         // tvOS focuses the button in the corner, the last one: make that
@@ -129,7 +141,7 @@ extension PlaybackCoordinator {
         upNextCard.setImage(nil)
         guard let url = client.imageURL(next.stillPath ?? next.backdropPath, size: "w300") else { return }
         Task { [weak self] in
-            guard let loaded = try? await URLSession.shared.data(from: url), let image = UIImage(data: loaded.0) else { return }
+            guard let loaded = try? await URLSession.shared.data(from: url), let image = PlatformImage(data: loaded.0) else { return }
             guard self?.upNextImageFor == next.id else { return }
             self?.upNextCard.setImage(image)
         }

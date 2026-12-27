@@ -1127,3 +1127,109 @@ async fn lists_subtitles_for_airplay() {
         .unwrap();
     assert_eq!(missing.status().as_u16(), 404);
 }
+
+/// A 12-second 10-bit HEVC video at `rate` frames per second, marked with
+/// the transfer function `transfer` (as ffprobe names it), with AAC sound.
+fn make_marked_hevc(path: &Path, transfer: &str, rate: &str) {
+    let (primaries, matrix) = match transfer {
+        "bt709" => ("bt709", "bt709"),
+        _ => ("bt2020", "bt2020nc"),
+    };
+    let source = format!(
+        "testsrc2=size=640x360:rate={rate}:duration=12,format=yuv420p10le,\
+         setparams=color_primaries={primaries}:color_trc={transfer}:colorspace={matrix}"
+    );
+    let args = [
+        "-f",
+        "lavfi",
+        "-i",
+        &source,
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:sample_rate=48000:duration=12",
+        "-c:v",
+        "libx265",
+        "-preset",
+        "ultrafast",
+        "-x265-params",
+        "keyint=48:min-keyint=48:scenecut=0:log-level=error",
+        "-c:a",
+        "aac",
+    ];
+    ffmpeg(&args, path);
+}
+
+/// Apple's players refuse copied HDR10 video unless the master playlist
+/// gives its range and frame rate, and HLG when it gives only the range.
+#[tokio::test]
+async fn labels_the_range_of_copied_video() {
+    if !have_ffmpeg() || !have_encoder("libx265") {
+        eprintln!("ffmpeg or libx265 not installed; skipping");
+        return;
+    }
+    let data = tempfile::tempdir().unwrap();
+    let media = tempfile::tempdir().unwrap();
+    let marked = [
+        ("Pq", "smpte2084", "25", "25.000", "PQ"),
+        ("Hlg", "arib-std-b67", "24000/1001", "23.976", "HLG"),
+        ("Sdr", "bt709", "24000/1001", "23.976", "SDR"),
+    ];
+    for (title, transfer, rate, _, _) in marked {
+        let dir = media.path().join(format!("{title} (2020)"));
+        std::fs::create_dir_all(&dir).unwrap();
+        make_marked_hevc(&dir.join(format!("{title} (2020).mkv")), transfer, rate);
+    }
+    let server = Server::start(data.path(), media.path()).await;
+    let apple = json!({
+        "containers": ["mp4"],
+        "video_codecs": ["h264", "hevc"],
+        "audio_codecs": ["aac"],
+        "hls_video_codecs": ["h264", "hevc"],
+        "hls_audio_codecs": ["aac"],
+    });
+    let master = |id: i64| {
+        let server = &server;
+        let apple = &apple;
+        async move {
+            let started = server.play(id, apple, json!({})).await;
+            assert_eq!(started["copy_video"], true, "{started}");
+            let url = format!("{}{}", server.base, started["url"].as_str().unwrap());
+            server.get(&url).await.text().await.unwrap()
+        }
+    };
+    for (title, _, _, label, range) in marked {
+        let playlist = master(server.item(title)).await;
+        assert!(
+            playlist.contains(&format!(
+                "RESOLUTION=640x360,FRAME-RATE={label},VIDEO-RANGE={range},"
+            )),
+            "{title}: {playlist}"
+        );
+    }
+
+    // Files probed before frame rates were recorded are asked at playback
+    // (the 23.976 taken when that fails would show here).
+    let db = watchip_server::db::connect(&data.path().join("watchip.db"))
+        .await
+        .unwrap();
+    let changed = sqlx::query(
+        "UPDATE media_files SET streams = json_remove(streams, '$[0].frame_rate') \
+         WHERE streams LIKE '%frame_rate%'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(changed.rows_affected(), 3);
+    let left: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM media_files WHERE streams LIKE '%frame_rate%'")
+            .fetch_one(&db)
+            .await
+            .unwrap();
+    assert_eq!(left, 0);
+    let playlist = master(server.item("Pq")).await;
+    assert!(
+        playlist.contains("FRAME-RATE=25.000,VIDEO-RANGE=PQ,"),
+        "{playlist}"
+    );
+}

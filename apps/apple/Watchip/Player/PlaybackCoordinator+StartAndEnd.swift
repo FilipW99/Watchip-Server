@@ -1,5 +1,9 @@
 import AVKit
+#if os(macOS)
+import AppKit
+#else
 import UIKit
+#endif
 import WatchipKit
 
 /// "Back to the beginning" and "Skip to the end". Skip to the end counts

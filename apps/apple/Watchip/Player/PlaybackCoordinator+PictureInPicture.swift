@@ -1,3 +1,4 @@
+#if !os(macOS)
 import AVKit
 import UIKit
 
@@ -64,3 +65,4 @@ extension PlaybackCoordinator: AVPlayerViewControllerDelegate {
         }
     }
 }
+#endif

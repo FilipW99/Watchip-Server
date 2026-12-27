@@ -122,6 +122,8 @@ impl Client<'_> {
             .query(&params)
             .send()
             .await
+            // The address holds the API key, which mustn't reach the log.
+            .map_err(reqwest::Error::without_url)
             .context("searching SubDL")?;
         match response.status() {
             StatusCode::TOO_MANY_REQUESTS => return Err(OnlineError::Busy),
@@ -130,7 +132,11 @@ impl Client<'_> {
             }
             _ => {}
         }
-        let body: SearchResponse = response.json().await.context("reading SubDL results")?;
+        let body: SearchResponse = response
+            .json()
+            .await
+            .map_err(reqwest::Error::without_url)
+            .context("reading SubDL results")?;
         if !body.status {
             let message = body.error.unwrap_or_default();
             // "Not found" comes back as an error, too.
@@ -302,6 +308,35 @@ impl Client<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::test_http;
+
+    async fn search_error(api_url: &str) -> String {
+        let http = reqwest::Client::new();
+        let client = Client {
+            http: &http,
+            api_url,
+            download_url: api_url,
+            api_key: "subdl-secret-key",
+        };
+        let query = Query {
+            title: "Made Up Film".into(),
+            language: "eng".into(),
+            ..Default::default()
+        };
+        let err = client.search(&query).await.unwrap_err();
+        format!("{err:#}")
+    }
+
+    #[tokio::test]
+    async fn keeps_the_api_key_out_of_errors() {
+        let unreachable = search_error(&test_http::unreachable().await).await;
+        assert!(unreachable.contains("searching SubDL"), "{unreachable}");
+        let garbled = search_error(&test_http::garbled().await).await;
+        assert!(garbled.contains("reading SubDL results"), "{garbled}");
+        for message in [unreachable, garbled] {
+            assert!(!message.contains("subdl-secret-key"), "{message}");
+        }
+    }
 
     #[test]
     fn keeps_the_api_key_out_of_ids() {

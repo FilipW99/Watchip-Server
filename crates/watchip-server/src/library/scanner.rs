@@ -106,6 +106,7 @@ pub async fn scan_library(
     // Work out which item each file belongs to, creating items as needed.
     let mut work = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    let mut skipped = Vec::new();
     for file in found {
         let path_str = file.path.to_string_lossy().into_owned();
         if !seen.insert(path_str.clone()) {
@@ -115,6 +116,8 @@ pub async fn scan_library(
             Some(id) => id,
             None => {
                 report.files_skipped += 1;
+                let reason = parse::episode_skip_reason(&file.path, &file.root);
+                skipped.push((path_str, reason));
                 continue;
             }
         };
@@ -172,6 +175,8 @@ pub async fn scan_library(
         }
     }
 
+    record_skipped(state, &library, &listed, paths.is_some(), &skipped).await?;
+
     report.items_removed = items::prune_empty(&state.db, library_id).await?;
     libraries::mark_scanned(&state.db, library_id).await?;
     match &paths {
@@ -189,6 +194,48 @@ pub async fn scan_library(
         ),
     }
     Ok(report)
+}
+
+/// Keeps the library's list of skipped files up to date for the admin, the
+/// way files are kept: entries in folders that were listed are replaced by
+/// what this scan skipped there. Newly skipped files are logged.
+async fn record_skipped(
+    state: &AppState,
+    library: &Library,
+    listed: &[PathBuf],
+    partial: bool,
+    skipped: &[(String, String)],
+) -> anyhow::Result<()> {
+    let before = libraries::skipped_files(&state.db, library.id).await?;
+    let still_skipped: HashSet<&str> = skipped.iter().map(|(path, _)| path.as_str()).collect();
+    let remove: Vec<String> = before
+        .iter()
+        .filter(|old| !still_skipped.contains(old.path.as_str()))
+        .filter(|old| {
+            let path = Path::new(&old.path);
+            listed.iter().any(|dir| path.starts_with(dir))
+                || (!partial && !library.paths.iter().any(|root| path.starts_with(root)))
+        })
+        .map(|old| old.path.clone())
+        .collect();
+    let known: HashSet<&str> = before.iter().map(|old| old.path.as_str()).collect();
+    let new: Vec<&(String, String)> = skipped
+        .iter()
+        .filter(|(path, _)| !known.contains(path.as_str()))
+        .collect();
+    const LOGGED: usize = 20;
+    for (path, reason) in new.iter().take(LOGGED) {
+        tracing::info!("skipped {path}: {reason}");
+    }
+    if new.len() > LOGGED {
+        tracing::info!(
+            "skipped {} more files in library {:?}; Settings lists them all",
+            new.len() - LOGGED,
+            library.name
+        );
+    }
+    libraries::update_skipped(&state.db, library.id, &remove, skipped).await?;
+    Ok(())
 }
 
 /// The paths that aren't inside another one of them.
@@ -369,7 +416,6 @@ async fn assign_item(
         }
         LibraryKind::Shows => {
             let Some(guess) = guess_episode(&file.path, &file.root) else {
-                tracing::debug!("couldn't find an episode number in {}", file.path.display());
                 return Ok(None);
             };
             let show_id = items::upsert_item(

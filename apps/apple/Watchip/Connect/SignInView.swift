@@ -56,6 +56,7 @@ struct SignInView: View {
                     Button("Choose another server") { app.showServers() }
                 }
             }
+            .macFormStyle()
             .navigationTitle("Sign in")
         }
     }
@@ -64,7 +65,9 @@ struct SignInView: View {
         Section {
             TextField("Username", text: $username)
                 .textContentType(.username)
+                #if !os(macOS)
                 .textInputAutocapitalization(.never)
+                #endif
                 .autocorrectionDisabled()
                 .focused($focus, equals: .username)
                 .submitLabel(.next)
@@ -74,16 +77,8 @@ struct SignInView: View {
                 .focused($focus, equals: .password)
                 .submitLabel(.go)
                 .onSubmit { Task { await signIn() } }
-            Button {
+            FormActionButton(title: "Sign in", working: working) {
                 Task { await signIn() }
-            } label: {
-                HStack {
-                    Text("Sign in")
-                    if working {
-                        Spacer()
-                        ProgressView()
-                    }
-                }
             }
             .disabled(username.isEmpty || password.isEmpty || working)
         } footer: {
