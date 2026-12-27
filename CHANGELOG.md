@@ -6,6 +6,21 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A Windows app for Windows 10 and 11 PCs, x64 and Arm64: a native WinUI 3
+  app with the other apps' screens (finding servers, signing in with a
+  password or a code, Home, libraries, show, season and episode pages,
+  search, settings). It plays with Windows' own player and the PC's
+  hardware decoders, telling the server what the PC plays (HEVC, AV1 and
+  VP9 with their Microsoft Store extensions), so many files play without
+  being converted. The player has *Back to the beginning*, *Skip to the
+  end*, audio and subtitle menus with *Timing…* and *Search online…*,
+  *Skip intro* and *Up next*, full screen, a mini player that stays on
+  top, keyboard shortcuts and the media keys. Releases include it as
+  `watchip-app-windows-<version>-x64.zip` and `-arm64.zip`, to unpack and
+  run; it has no installer and isn't signed yet.
+
 ## [1.0.2] - 2026-12-27
 
 Watchip 1.0.2 lists a show's episodes on each episode's page.

@@ -1,0 +1,97 @@
+<Page
+    x:Class="Watchip.Views.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Page.Resources>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{StaticResource WatchipRaisedBrush}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="20,16,20,16" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+        </Style>
+    </Page.Resources>
+
+    <ScrollViewer>
+        <StackPanel Padding="36,20,36,36" MaxWidth="760" HorizontalAlignment="Left">
+            <TextBlock Text="Settings" Style="{StaticResource PageTitle}" />
+
+            <TextBlock Text="Server" Style="{StaticResource SectionTitle}" />
+            <Border Style="{StaticResource Card}">
+                <StackPanel Spacing="4">
+                    <TextBlock x:Name="ServerName" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock x:Name="ServerDetail" Style="{StaticResource Muted}" IsTextSelectionEnabled="True" />
+                    <TextBlock x:Name="SignedInAs" Style="{StaticResource Muted}" />
+                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,12,0,0">
+                        <Button Content="Switch server" Click="OnSwitchServer" AutomationProperties.AutomationId="SwitchServer" />
+                        <Button Content="Sign out" Click="OnSignOut" AutomationProperties.AutomationId="SignOut" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="Playback" Style="{StaticResource SectionTitle}" />
+            <Border Style="{StaticResource Card}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel>
+                        <TextBlock Text="Play the next episode automatically" />
+                        <TextBlock
+                            Text="Saved for your account on this server, so it applies everywhere you watch."
+                            Style="{StaticResource Small}"
+                            TextWrapping="Wrap" />
+                    </StackPanel>
+                    <ToggleSwitch
+                        x:Name="AutoplaySwitch"
+                        Grid.Column="1"
+                        OnContent=""
+                        OffContent=""
+                        MinWidth="0"
+                        IsEnabled="False"
+                        AutomationProperties.Name="Play the next episode automatically"
+                        Toggled="OnAutoplayToggled" />
+                </Grid>
+            </Border>
+
+            <TextBlock Text="Sign in a TV" Style="{StaticResource SectionTitle}" />
+            <Border Style="{StaticResource Card}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Enter the code a TV shows to sign it in as you." Style="{StaticResource Muted}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <TextBox
+                            x:Name="CodeBox"
+                            PlaceholderText="Code"
+                            Width="180"
+                            CharacterCasing="Upper"
+                            IsSpellCheckEnabled="False"
+                            AutomationProperties.Name="Code"
+                            TextChanged="OnCodeChanged"
+                            KeyDown="OnCodeKeyDown" />
+                        <Button x:Name="ApproveButton" Content="Sign in the TV" IsEnabled="False" Click="OnApprove" />
+                    </StackPanel>
+                    <TextBlock x:Name="CodeMessage" TextWrapping="Wrap" Visibility="Collapsed" />
+                </StackPanel>
+            </Border>
+
+            <TextBlock Text="About" Style="{StaticResource SectionTitle}" />
+            <Border Style="{StaticResource Card}">
+                <StackPanel Spacing="8">
+                    <TextBlock x:Name="AppVersion" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                    <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap">
+                        Watchip is free software under the GNU Affero General Public License, version 3 or later.
+                    </TextBlock>
+                    <HyperlinkButton Content="Source code on GitHub" NavigateUri="https://github.com/FilipW99/Watchip-Server" Margin="-12,0,0,0" />
+                    <TextBlock Text="Software in this app" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />
+                    <TextBlock x:Name="Licences" Style="{StaticResource Muted}" TextWrapping="Wrap" />
+                    <HyperlinkButton Content="Licence texts" Click="OnOpenLicences" Margin="-12,0,0,0" />
+                    <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,0">
+                        Watchip uses metadata and images from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.
+                    </TextBlock>
+                    <HyperlinkButton Content="Open the log folder" Click="OnOpenLogs" Margin="-12,4,0,0" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

@@ -1,0 +1,49 @@
+<Page
+    x:Class="Watchip.Views.LibraryPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    NavigationCacheMode="Enabled">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Grid Padding="36,20,36,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel>
+                <TextBlock x:Name="TitleText" Style="{StaticResource TitleTextBlockStyle}" />
+                <TextBlock x:Name="CountText" Style="{StaticResource Small}" Margin="0,2,0,0" />
+            </StackPanel>
+            <ComboBox
+                x:Name="SortBox"
+                Grid.Column="1"
+                Header="Sort by"
+                MinWidth="170"
+                VerticalAlignment="Bottom"
+                AutomationProperties.AutomationId="SortBox"
+                SelectionChanged="OnSortChanged">
+                <ComboBoxItem Content="A–Z" Tag="title" />
+                <ComboBoxItem Content="Recently added" Tag="added" />
+                <ComboBoxItem Content="Year" Tag="year" />
+                <ComboBoxItem Content="Rating" Tag="rating" />
+            </ComboBox>
+        </Grid>
+
+        <GridView
+            x:Name="Items"
+            Grid.Row="1"
+            Padding="36,8,20,36"
+            SelectionMode="None"
+            IsItemClickEnabled="True"
+            ItemTemplate="{StaticResource PosterTemplate}"
+            ItemContainerStyle="{StaticResource CardItem}"
+            AutomationProperties.AutomationId="LibraryItems"
+            ItemClick="OnItemClick" />
+        <StackPanel x:Name="Status" Grid.Row="1" Margin="36,0,36,0" VerticalAlignment="Top" />
+    </Grid>
+</Page>

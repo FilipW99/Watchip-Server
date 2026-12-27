@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Everything in the Windows app that isn't Windows-specific: the Watchip
+    API, finding and checking servers, saved servers, subtitles, and the
+    player's rules (Up next, Skip intro). Builds and tests on any OS.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Watchip.Core</RootNamespace>
+    <IsTrimmable>true</IsTrimmable>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Watchip.Core.Tests" />
+  </ItemGroup>
+</Project>

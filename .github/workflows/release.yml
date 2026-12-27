@@ -121,6 +121,35 @@ jobs:
           path: target/${{ matrix.target }}/release/watchip
           if-no-files-found: error
 
+  # The Windows app (apps/windows) for x64 and Arm64 PCs, as zips to unpack
+  # and run. Named watchip-app-windows-*, so a server updating itself never
+  # takes one for the Windows server's archive.
+  windows-app:
+    name: Build the Windows app
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: apps/windows/global.json
+      - name: Build and package
+        shell: pwsh
+        run: |
+          $version = if ($env:IS_RELEASE -eq 'true') { $env:GITHUB_REF_NAME.Substring(1) } else { ([xml](Get-Content apps/windows/Directory.Build.props)).Project.PropertyGroup.Version }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          foreach ($arch in 'x64', 'arm64') {
+            $platform = if ($arch -eq 'arm64') { 'ARM64' } else { 'x64' }
+            dotnet publish apps/windows/src/Watchip/Watchip.csproj -c Release -p:Platform=$platform -r win-$arch "-p:Version=$version" -o "app-$arch/Watchip"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Compress-Archive -Path "app-$arch/Watchip" -DestinationPath "dist/watchip-app-windows-$version-$arch.zip"
+          }
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-windows-app
+          path: dist/*
+          if-no-files-found: error
+
   # Both Mac archives come from one machine, so a release needs only one
   # Mac. It is an Intel Mac, which cross-compiles for Apple silicon: GitHub
   # flags its Apple-silicon Macs as short of capacity.
@@ -248,7 +277,7 @@ jobs:
   # the same notes.
   publish:
     name: Publish GitHub release
-    needs: [build, docker]
+    needs: [build, docker, windows-app]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

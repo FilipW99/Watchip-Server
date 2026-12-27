@@ -1,0 +1,43 @@
+<Window
+    x:Class="Watchip.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Watchip">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid x:Name="Root">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <TitleBar
+            x:Name="AppTitleBar"
+            Title="Watchip"
+            IsBackButtonVisible="False"
+            IsPaneToggleButtonVisible="False"
+            BackRequested="OnBackRequested"
+            PaneToggleRequested="OnPaneToggleRequested">
+            <TitleBar.IconSource>
+                <ImageIconSource ImageSource="ms-appx:///Assets/Logo.png" />
+            </TitleBar.IconSource>
+            <AutoSuggestBox
+                x:Name="SearchBox"
+                MinWidth="280"
+                MaxWidth="480"
+                VerticalAlignment="Center"
+                PlaceholderText="Search"
+                QueryIcon="Find"
+                Visibility="Collapsed"
+                AutomationProperties.Name="Search"
+                AutomationProperties.AutomationId="SearchBox"
+                TextChanged="OnSearchTextChanged"
+                QuerySubmitted="OnSearchSubmitted"
+                SuggestionChosen="OnSuggestionChosen" />
+        </TitleBar>
+
+        <Frame x:Name="RootFrame" Grid.Row="1" Navigated="OnRootNavigated" />
+    </Grid>
+</Window>

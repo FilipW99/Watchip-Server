@@ -1,0 +1,6 @@
+<Project>
+  <!-- Adds the generated stubs (stubs.py) to the app's compile in check.sh. -->
+  <ItemGroup Condition="'$(CheckStubs)' != '' and '$(UseWinUI)' == 'true'">
+    <Compile Include="$(CheckStubs)" />
+  </ItemGroup>
+</Project>

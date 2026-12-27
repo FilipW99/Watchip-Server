@@ -6,6 +6,7 @@ them without any tooling. Run this after changing an SVG:
 
     cargo install resvg        # once; MPL-2.0, used as a tool only
     python3 branding/export.py
+    python3 branding/export.py windows   # only the files under png/windows/
 
 Needs Python 3.8+ (standard library only) and the `resvg` command on PATH
 (or set RESVG=/path/to/resvg). Images marked opaque are written as 24-bit RGB
@@ -24,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SVG = os.path.join(HERE, "svg")
 PNG = os.path.join(HERE, "png")
 WEB_PUBLIC = os.path.join(HERE, "..", "web", "public")
+WINDOWS_ASSETS = os.path.join(HERE, "..", "apps", "windows", "src", "Watchip", "Assets")
 
 INK = (0x0E, 0x10, 0x14)
 
@@ -58,6 +60,11 @@ for w, h in ((400, 240), (800, 480), (1280, 768)):
         (f"apple/tvos-icon-{w}x{h}-middle.png", "tvos-icon-layer-middle.svg", w, h, False),
         (f"apple/tvos-icon-{w}x{h}-front.png", "tvos-icon-layer-front.svg", w, h, False),
     ]
+
+# Windows: the sizes File Explorer, the taskbar and Alt+Tab ask an .ico for.
+WINDOWS_ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 256)
+for size in WINDOWS_ICON_SIZES:
+    TARGETS.append((f"windows/icon-{size}.png", "icon-rounded.svg", size, size, False))
 
 # Android densities: adaptive icon layers are 108 dp, legacy launcher icons 48 dp, TV banners 160 x 90 dp.
 for name, scale in (("mdpi", 1), ("hdpi", 1.5), ("xhdpi", 2), ("xxhdpi", 3), ("xxxhdpi", 4)):
@@ -148,10 +155,46 @@ def flatten(path):
     write_rgb_png(path, width, height, out)
 
 
+def write_ico(path, pngs):
+    """An .ico holding PNG images (Windows Vista and later read these), smallest first."""
+    images = [open(p, "rb").read() for _, p in pngs]
+    header = struct.pack("<HHH", 0, 1, len(images))
+    offset = 6 + 16 * len(images)
+    entries, body = b"", b""
+    for (size, _), data in zip(pngs, images):
+        # Width and height 0 mean 256.
+        entries += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), offset + len(body))
+        body += data
+    with open(path, "wb") as f:
+        f.write(header + entries + body)
+
+
+def windows_icon():
+    pngs = [(size, os.path.join(PNG, f"windows/icon-{size}.png")) for size in WINDOWS_ICON_SIZES]
+    write_ico(os.path.join(PNG, "windows", "watchip.ico"), pngs)
+    print("windows/watchip.ico")
+    # The app takes its icon and logo from its own folder.
+    os.makedirs(WINDOWS_ASSETS, exist_ok=True)
+    shutil.copy(os.path.join(PNG, "windows", "watchip.ico"), os.path.join(WINDOWS_ASSETS, "Watchip.ico"))
+    shutil.copy(os.path.join(PNG, "windows", "icon-256.png"), os.path.join(WINDOWS_ASSETS, "Logo.png"))
+    print("apps/windows/src/Watchip/Assets: Watchip.ico, Logo.png")
+
+
 def main():
     resvg = os.environ.get("RESVG") or shutil.which("resvg")
     if not resvg:
         sys.exit("resvg not found: install it with `cargo install resvg` or set RESVG")
+    only = sys.argv[1:]
+    if only:
+        for rel, src, w, h, opaque in TARGETS:
+            if any(rel.startswith(prefix + "/") for prefix in only):
+                out = os.path.join(PNG, rel)
+                os.makedirs(os.path.dirname(out), exist_ok=True)
+                subprocess.run([resvg, "-w", str(w), "-h", str(h), os.path.join(SVG, src), out], check=True)
+                print(rel)
+        if "windows" in only:
+            windows_icon()
+        return
     for rel, src, w, h, opaque in TARGETS:
         out = os.path.join(PNG, rel)
         os.makedirs(os.path.dirname(out), exist_ok=True)
@@ -169,6 +212,7 @@ def main():
     for name in ("favicon-32.png", "apple-touch-icon.png"):
         shutil.copy(os.path.join(PNG, "web", name), os.path.join(WEB_PUBLIC, name))
     print("web/public: favicon.svg, favicon-32.png, apple-touch-icon.png")
+    windows_icon()
 
 
 if __name__ == "__main__":
