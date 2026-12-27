@@ -80,7 +80,7 @@
                 <StackPanel Spacing="8">
                     <TextBlock x:Name="AppVersion" Style="{StaticResource BodyStrongTextBlockStyle}" />
                     <TextBlock Style="{StaticResource Muted}" TextWrapping="Wrap">
-                        Watchip is free software under the GNU Affero General Public License, version 3 or later.
+                        Watchip is free software under the GNU Affero General Public License, version 3 or later, with an additional permission for combining it with Microsoft's Windows App SDK (see THIRD-PARTY-NOTICES.md under Licence texts).
                     </TextBlock>
                     <HyperlinkButton Content="Source code on GitHub" NavigateUri="https://github.com/FilipW99/Watchip-Server" Margin="-12,0,0,0" />
                     <TextBlock Text="Software in this app" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,8,0,0" />

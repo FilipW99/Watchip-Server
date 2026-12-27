@@ -92,7 +92,10 @@ part of Windows and not shipped with the app. It includes no ffmpeg and
 no GPL or LGPL code.
 
 The app's folder has Watchip's `LICENSE.txt`, this file, and a
-`licenses` folder with the full licence texts named below.
+`licenses` folder with the full licence texts named below. Watchip's
+licence carries an additional permission (AGPL section 7) for conveying
+it combined with the Windows App SDK; see the README's
+[Licence](README.md#licence) section.
 
 - **.NET** (the runtime and libraries, by the .NET Foundation and
   Microsoft): MIT License. `licenses/dotnet-license.txt`, and

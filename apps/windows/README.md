@@ -130,3 +130,12 @@ Microsoft lets apps redistribute under its own licence terms; the full
 list and texts are in [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTICES.md)
 and in the app under Settings, About. No ffmpeg and no GPL code is shipped
 with the app.
+
+Because the Windows App SDK isn't open source, Watchip's licence has an
+exception for it:
+
+> Additional permission under GNU AGPL version 3 section 7: if you modify
+> this program, or any covered work, by combining it with Microsoft's
+> Windows App SDK (or a modified version of it), containing parts covered
+> by the Microsoft Software License Terms, the licensors of this program
+> grant you additional permission to convey the resulting work.
