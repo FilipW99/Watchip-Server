@@ -691,6 +691,16 @@ Watchip is free software under the [GNU Affero General Public License
 v3.0 or later](LICENSE). If you run a modified version for other people,
 including as a hosted service, you must offer them its source code.
 
+The [Windows app](#the-windows-app) ships with Microsoft's Windows App
+SDK runtime, which isn't open source, so Watchip's licence has one
+exception for it:
+
+> Additional permission under GNU AGPL version 3 section 7: if you modify
+> this program, or any covered work, by combining it with Microsoft's
+> Windows App SDK (or a modified version of it), containing parts covered
+> by the Microsoft Software License Terms, the licensors of this program
+> grant you additional permission to convey the resulting work.
+
 ## Roadmap
 
 - Apps for TVs and phones, in this order:

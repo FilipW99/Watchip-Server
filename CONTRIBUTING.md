@@ -47,8 +47,11 @@ of all dependencies (`cargo deny check`).
 
 ## Licence
 
-Watchip is licensed under the AGPL-3.0-or-later. By submitting a
-contribution you agree that it is licensed under the same terms.
+Watchip is licensed under the AGPL-3.0-or-later, with one additional
+permission for combining it with Microsoft's Windows App SDK (see
+[Licence](README.md#licence) in the README). By submitting a contribution
+you agree that it is licensed under the same terms, including that
+permission.
 
 ## Releasing
 
