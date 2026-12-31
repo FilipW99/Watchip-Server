@@ -69,7 +69,7 @@ if (!args.has('--no-ipk')) {
     console.error('ares-package made no .ipk');
     process.exit(1);
   }
-  const named = `watchip-webos-${version}.ipk`;
+  const named = `watchip-app-lg-${version}.ipk`;
   renameSync(join(webos.build, ipk), join(webos.build, named));
   console.log(`LG webOS package: ${join(webos.build, named)}`);
 }

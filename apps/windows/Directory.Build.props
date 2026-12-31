@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- The app's version follows Watchip's releases (see CONTRIBUTING.md). -->
-    <Version>1.1.0</Version>
+    <Version>1.1.1</Version>
     <Authors>Watchip contributors</Authors>
     <Product>Watchip</Product>
     <Copyright>Watchip contributors. AGPL-3.0-or-later.</Copyright>

@@ -23,7 +23,7 @@ npm run tv
 
 This builds the picker into `web/dist-tv`, puts the LG app's files in
 `apps/webos/build/app`, and packages them as
-`apps/webos/build/watchip-webos-<version>.ipk` with LG's `ares-package`
+`apps/webos/build/watchip-app-lg-<version>.ipk` with LG's `ares-package`
 (fetched by `npx`). The version is the web client's. Releases attach the
 `.ipk` too.
 
@@ -52,7 +52,7 @@ Apps outside LG's store are installed in Developer Mode:
 4. Install and start the app:
 
    ```bash
-   npx --package @webos-tools/cli ares-install --device tv watchip-webos-<version>.ipk
+   npx --package @webos-tools/cli ares-install --device tv watchip-app-lg-<version>.ipk
    npx --package @webos-tools/cli ares-launch --device tv io.github.filipw99.watchip
    ```
 

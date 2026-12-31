@@ -63,6 +63,9 @@ permission.
    example in `docs/connecting.md`.
 2. Move the *Unreleased* notes in `CHANGELOG.md` under the new version.
 3. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+   When the version change is a pull request, merge it before publishing
+   the tag. The release workflow first checks that the tag matches the
+   version in `Cargo.toml` and in the apps, and stops if it doesn't.
 
 The release workflow builds Linux (x86_64, arm64), macOS (Apple Silicon,
 Intel) and Windows archives, the Mac app (`watchip-app-macos-*.zip`) and

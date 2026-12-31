@@ -36,8 +36,25 @@ env:
   IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
+  # Every file carrying the version must agree with Cargo.toml, and a tag
+  # with it: a tag published before its release pull request is merged
+  # stops here instead of shipping the previous version's number.
+  version:
+    name: Check the version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the version
+        run: |
+          if [ "$IS_RELEASE" = true ]; then
+            bash .github/scripts/check-version.sh "${GITHUB_REF_NAME#v}"
+          else
+            bash .github/scripts/check-version.sh
+          fi
+
   web:
     name: Build web client
+    needs: version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -126,6 +143,7 @@ jobs:
   # takes one for the Windows server's archive.
   windows-app:
     name: Build the Windows app
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -192,6 +210,7 @@ jobs:
   # by publish-macos.
   macos-app:
     name: Build the Mac app
+    needs: version
     runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v7
@@ -353,6 +372,7 @@ jobs:
           if [ -s notes.md ]; then echo "generate=false" >> "$GITHUB_OUTPUT"; else echo "generate=true" >> "$GITHUB_OUTPUT"; fi
           echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
           bash .github/scripts/ffmpeg-notes.sh "$FFMPEG_TAG" >> notes.md
+          bash .github/scripts/downloads-notes.sh "${GITHUB_REF_NAME#v}" "${FFMPEG_TAG#v}" >> notes.md
           cat notes.md
       - uses: softprops/action-gh-release@v3
         with:
