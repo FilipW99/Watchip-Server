@@ -17,7 +17,8 @@
 // episode, or leaves the player when there's none, as at the end.
 //
 // Casting: the cast button plays the video on a Chromecast (through the
-// server, or from Chrome itself on an HTTPS page) or, in Safari, with
+// server, or from Chrome itself on an HTTPS page, or else by the browser
+// sending this video element there, as Edge can) or, in Safari, with
 // AirPlay. While a Chromecast plays it, the player shows that and its
 // controls drive the Chromecast.
 
@@ -43,20 +44,25 @@ import { detectCapabilities, usesNativeHls } from '../capabilities';
 import { AssSubtitles } from '../components/AssSubtitles';
 import {
   type CastTarget,
+  type RemotePlaybackState,
   airPlayCompatible,
   airPlayRequest,
   airPlaySupported,
+  browserName,
   castEnded,
   castTarget,
   caster,
   chromeTarget,
   hasTextSubtitles,
   isAirPlaying,
+  remotePlayback,
   serverOrigin,
+  setBrowserCasting,
   setCastTarget,
   showAirPlayPicker,
+  takeBrowserCasting,
 } from '../cast';
-import { loadChromeCast, pickChromecast, watchChromecasts } from '../chromecast';
+import { loadChromeCast, pickChromecast, watchCastsStartedElsewhere, watchChromecasts } from '../chromecast';
 import { CastDialog, CastScreen } from '../components/Cast';
 import { OnlineSubtitlesDialog } from '../components/OnlineSubtitles';
 import { useSkip } from '../components/Skip';
@@ -172,6 +178,10 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const [airPlayAvailable, setAirPlayAvailable] = useState(false);
   // Chrome sees Chromecasts it can cast to itself (HTTPS pages only).
   const [chromecasts, setChromecasts] = useState(false);
+  // The browser can send this video element to a Chromecast itself (Edge,
+  // say), and whether it does now: it plays there, driven from here.
+  const [browserCastAvailable, setBrowserCastAvailable] = useState(false);
+  const [browserCast, setBrowserCast] = useState<RemotePlaybackState>('disconnected');
   const [airPlaying, setAirPlaying] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const airPlayingRef = useRef(false);
@@ -271,7 +281,11 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     api.castDevices().then(setCastDevices).catch(() => undefined);
     const target = castTarget();
     if (!target) {
-      startSession(start ?? 0);
+      // The browser sent the last video to a Chromecast: wait for the cast
+      // button rather than play here.
+      const wasCasting = takeBrowserCasting();
+      startSession(start ?? 0, {}, wasCasting);
+      if (wasCasting) showNotice('Press Cast to keep watching on your TV', 20000);
       return;
     }
     // While casting, what's played goes to the same device (unless it's
@@ -782,8 +796,70 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
     };
   }, [castEnabled]);
 
+  // The browser's own Cast menu can connect a Chromecast for this page (the
+  // SDK offers it there) instead of Watchip's cast button: play on it.
+  const onCastStartedElsewhere = (name: string) => {
+    const current = latestSource.current;
+    if (!current || castStarting.current) return;
+    const casting = current.remote;
+    if (casting && casting.chrome && casting.name === name) return;
+    const video = videoRef.current;
+    const at = casting ? remoteTime.current : video ? position(video) : current.start;
+    castTo(chromeTarget(name), at, playOptions()).catch(() => undefined);
+  };
+  const startedElsewhereHandler = useRef(onCastStartedElsewhere);
+  startedElsewhereHandler.current = onCastStartedElsewhere;
+  useEffect(() => {
+    if (!castEnabled) return;
+    return watchCastsStartedElsewhere((name) => startedElsewhereHandler.current(name));
+  }, [castEnabled]);
+
+  // The browser may send the video element to a Chromecast itself. While it
+  // does, the element plays there and the controls work as they do here.
+  useEffect(() => {
+    const video = videoRef.current;
+    const remotely = video && castEnabled ? remotePlayback(video) : null;
+    if (!remotely) return;
+    let cancelled = false;
+    let watchId: number | null = null;
+    remotely
+      .watchAvailability((available) => {
+        if (!cancelled) setBrowserCastAvailable(available);
+      })
+      .then((id) => {
+        watchId = id;
+        if (cancelled) remotely.cancelWatchAvailability(id).catch(() => undefined);
+      })
+      // Some devices can't watch for Chromecasts.
+      .catch(() => undefined);
+    const onState = () => {
+      if (!cancelled) setBrowserCast(remotely.state);
+    };
+    remotely.addEventListener('connecting', onState);
+    remotely.addEventListener('connect', onState);
+    remotely.addEventListener('disconnect', onState);
+    onState();
+    return () => {
+      cancelled = true;
+      // As the player closes: the next video waits for the cast button.
+      setBrowserCasting(remotely.state !== 'disconnected');
+      if (watchId !== null) remotely.cancelWatchAvailability(watchId).catch(() => undefined);
+      remotely.removeEventListener('connecting', onState);
+      remotely.removeEventListener('connect', onState);
+      remotely.removeEventListener('disconnect', onState);
+      setBrowserCastAvailable(false);
+    };
+  }, [castEnabled]);
+  // Sent to a Chromecast by the browser (not while the server or Chrome casts).
+  const browserCasting = browserCast !== 'disconnected' && !remote;
+
   const openCast = () => {
     api.castDevices().then(setCastDevices).catch(() => undefined);
+    if (browserCasting) {
+      // The browser's own dialog stops the cast or moves it.
+      castWithBrowser();
+      return;
+    }
     const found = castDevices && castDevices.enabled ? castDevices.devices.length : 0;
     const video = videoRef.current;
     if (!found && !remote && video) {
@@ -796,9 +872,27 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         castWithChrome();
         return;
       }
+      if (browserCastAvailable) {
+        castWithBrowser();
+        return;
+      }
     }
     showOverlay(false);
     setCastDialog(true);
+  };
+
+  // The browser's list of Chromecasts, to send this video element to one.
+  // It has to open from the click itself.
+  const castWithBrowser = () => {
+    setCastDialog(false);
+    const video = videoRef.current;
+    const remotely = video ? remotePlayback(video) : null;
+    if (!remotely) return;
+    remotely.prompt().catch((err: Error) => {
+      // Closed without choosing a device.
+      if (err.name === 'NotAllowedError' || err.name === 'AbortError') return;
+      showNotice(`${browserName()} couldn't cast this video${err.message ? `: ${err.message}` : ''}`);
+    });
   };
 
   // Chrome's list of Chromecasts. It has to open from the click itself.
@@ -1334,6 +1428,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   const title = item ? (item.kind === 'episode' ? item.show_title || item.title : item.title) : '';
   const subtitle = item && item.kind === 'episode' ? `${episodeCode(item)} · ${item.title}` : item?.year ? String(item.year) : '';
   const toEndLabel = item && item.next_episode ? 'Next episode' : 'Skip to the end';
+  const subtitleShown = subtitleId ? tracks.find((t) => t.id === subtitleId) : undefined;
 
   return (
     <div
@@ -1351,7 +1446,7 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       }}
     >
       <video ref={videoRef} class="player-video" playsInline preload="auto" {...{ 'x-webkit-airplay': 'allow' }} />
-      {assScript && videoRef.current && !error && !remote && !airPlaying && (
+      {assScript && videoRef.current && !error && !remote && !airPlaying && !browserCasting && (
         <AssSubtitles
           script={assScript}
           video={videoRef.current}
@@ -1361,12 +1456,25 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       )}
       {remote && <CastScreen name={remote.name} state={castStatus ? castStatus.state : 'loading'} item={item} />}
       {airPlaying && !remote && <CastScreen name="AirPlay" state={paused ? 'paused' : null} item={item} />}
+      {browserCasting && (
+        <CastScreen
+          name="your TV"
+          state={browserCast === 'connecting' ? 'loading' : paused ? 'paused' : null}
+          item={item}
+          note={
+            // Image subtitles are burned into the video; text ones are drawn here.
+            subtitleShown && subtitleShown.format === 'text'
+              ? `${browserName()} can't send the subtitles along. To see them on the TV, cast from Chrome.`
+              : undefined
+          }
+        />
+      )}
       {notice && (
         <div class="player-notice" role="status">
           <span>{notice}</span>
         </div>
       )}
-      {(activeCues.length > 0 || subtitleNotice || timingNotice) && !error && !remote && !airPlaying && (
+      {(activeCues.length > 0 || subtitleNotice || timingNotice) && !error && !remote && !airPlaying && !browserCasting && (
         <div class="player-subs" aria-hidden="true">
           {(subtitleNotice || timingNotice) && <div class="player-subs-notice">{subtitleNotice || timingNotice}</div>}
           {activeCues.map((cue, i) => (
@@ -1496,10 +1604,14 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
                   ((castDevices && castDevices.enabled && castDevices.devices.length > 0) ||
                     airPlayAvailable ||
                     chromecasts ||
+                    browserCastAvailable ||
+                    browserCasting ||
                     remote) && (
                   <button
-                    class={`icon-btn focusable${remote || airPlaying ? ' icon-btn-on' : ''}`}
-                    aria-label={remote ? `Playing on ${remote.name}` : 'Play on another screen'}
+                    class={`icon-btn focusable${remote || airPlaying || browserCasting ? ' icon-btn-on' : ''}`}
+                    aria-label={
+                      remote ? `Playing on ${remote.name}` : browserCasting ? 'Playing on your TV' : 'Play on another screen'
+                    }
                     title="Cast"
                     onClick={openCast}
                   >
@@ -1577,11 +1689,12 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
           devices={castDevices}
           casting={remote}
           airPlay={airPlayAvailable}
-          chrome={chromecasts}
+          // The browser only sends a video playing here.
+          chrome={chromecasts || (browserCastAvailable && !remote)}
           onLocal={playHere}
           onDevice={castToDevice}
           onAirPlay={airPlay}
-          onChrome={castWithChrome}
+          onChrome={chromecasts ? castWithChrome : castWithBrowser}
           onClose={() => setCastDialog(false)}
         />
       )}

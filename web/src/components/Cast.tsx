@@ -109,7 +109,18 @@ const STATE_TEXT: Partial<Record<CastState, string>> = {
 };
 
 /** Fills the player while the video plays on another screen. */
-export function CastScreen({ name, state, item }: { name: string; state: CastState | null; item: Item | null }) {
+export function CastScreen({
+  name,
+  state,
+  item,
+  note,
+}: {
+  name: string;
+  state: CastState | null;
+  item: Item | null;
+  /** Something the other screen doesn't get, say. */
+  note?: string;
+}) {
   const art = item ? imageUrl(item.backdrop_path || item.still_path, 'w1280') : null;
   return (
     <div class="cast-screen" aria-live="polite">
@@ -118,6 +129,7 @@ export function CastScreen({ name, state, item }: { name: string; state: CastSta
         <div class="cast-screen-label">Playing on</div>
         <div class="cast-screen-name">{name}</div>
         {state && STATE_TEXT[state] && <div class="cast-screen-state">{STATE_TEXT[state]}</div>}
+        {note && <div class="cast-screen-note">{note}</div>}
       </div>
     </div>
   );

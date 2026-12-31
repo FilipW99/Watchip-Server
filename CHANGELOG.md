@@ -87,6 +87,19 @@ Release downloads copy it to `backups/` before updating; with Docker or a build 
 - When SubDL or TMDB couldn't be reached, the warning in the log included
   the request's address, and with it the API key. The address is now left
   out of these errors.
+- Casting from Edge: when the server can't see the Chromecasts itself (in
+  Docker, or on a server out on the internet), the web player only offered
+  Chrome's kind of casting, so Edge showed no cast button. Edge's own Cast
+  menu mirrors the whole tab, so the video played on both screens and the
+  TV couldn't be controlled. Where Chrome's casting isn't available, the
+  cast button now has the browser send the player's video to the
+  Chromecast (the Remote Playback API, which Edge has): the video stops on
+  the computer and the player's controls drive the TV. Text subtitles stay
+  on the computer this way, and the player says so. This also works in
+  Chrome on a plain-http page.
+- In Chrome on HTTPS, casting from Chrome's own Cast menu connected the
+  Chromecast but played nothing on it. The player now plays on it, as
+  with its cast button.
 
 ## [1.0.2] - 2026-12-27
 

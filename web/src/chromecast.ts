@@ -165,6 +165,9 @@ let sdk: Sdk | null = null;
 let loading: Promise<boolean> | null = null;
 let devicesAround = false;
 const watchers: Array<(around: boolean) => void> = [];
+/** Whether Chrome's list of Chromecasts is open from pickChromecast(). */
+let picking = false;
+const startedElsewhere: Array<(name: string) => void> = [];
 
 /** The address the Chromecast loads streams from: the one this page uses. */
 function origin(): string {
@@ -218,6 +221,20 @@ export function loadChromeCast(): Promise<boolean> {
 }
 
 /**
+ * Follows casts started from the browser's own Cast menu rather than from
+ * Watchip's cast button: the SDK offers the page there, and Chrome then
+ * connects a Chromecast that has nothing to play yet. The listener gets
+ * the device's name. Returns a function that stops following.
+ */
+export function watchCastsStartedElsewhere(listener: (name: string) => void): () => void {
+  startedElsewhere.push(listener);
+  return () => {
+    const i = startedElsewhere.indexOf(listener);
+    if (i >= 0) startedElsewhere.splice(i, 1);
+  };
+}
+
+/**
  * Follows whether Chrome sees any Chromecast (or casts to one). Returns a
  * function that stops following.
  */
@@ -253,6 +270,15 @@ function setUp(s: Sdk) {
     const states = s.framework.SessionState;
     if (event.sessionState === states.SESSION_RESUMED && event.session) {
       resume(event.session);
+    } else if (event.sessionState === states.SESSION_STARTED && event.session && !picking) {
+      const session = event.session;
+      // After whatever else this event sets off (pickChromecast resolving).
+      window.setTimeout(() => {
+        if (picking || context(s).getCurrentSession() !== session) return;
+        if (active && !active.ended && active.session === session) return;
+        const name = session.getCastDevice().friendlyName;
+        startedElsewhere.slice().forEach((listener) => listener(name));
+      }, 0);
     } else if (event.sessionState === states.SESSION_ENDED && active && !active.ended) {
       finish(active, 'interrupted', `Casting to ${active.name} ended`);
     }
@@ -274,12 +300,17 @@ function setUp(s: Sdk) {
 export function pickChromecast(): Promise<string | null> {
   if (!sdk) return Promise.resolve(null);
   const ctx = context(sdk);
+  picking = true;
   return ctx.requestSession().then(
     (error) => {
+      picking = false;
       const session = ctx.getCurrentSession();
       return !error && session ? session.getCastDevice().friendlyName : null;
     },
-    () => null,
+    () => {
+      picking = false;
+      return null;
+    },
   );
 }
 

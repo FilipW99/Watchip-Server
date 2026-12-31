@@ -1,8 +1,10 @@
 // Casting from the player: to Chromecasts, which the server finds and
 // controls (so it works in any browser, over plain http), or which Chrome
 // finds and casts to itself when the page is opened over HTTPS (for a
-// server that isn't on the viewer's network; see chromecast.ts), and to
-// Apple TVs with AirPlay, which only Safari offers.
+// server that isn't on the viewer's network; see chromecast.ts), or which
+// the browser plays the video element on itself where Chrome's way isn't
+// available (Edge; see "Remote playback" below), and to Apple TVs with
+// AirPlay, which only Safari offers.
 
 import {
   type CastAction,
@@ -15,6 +17,7 @@ import {
   getServerUrl,
 } from './api';
 import { CHROME_TARGET_ID, chromeCaster } from './chromecast';
+import { isTv } from './platform';
 
 export interface CastTarget {
   id: string;
@@ -195,4 +198,72 @@ export function airPlayRequest(withSubtitles: boolean): {
     capabilities: withSubtitles ? { ...AIRPLAY_CAPABILITIES, containers: [] } : AIRPLAY_CAPABILITIES,
     hls_subtitles: true,
   };
+}
+
+// ----- Remote playback (the browser casts the video element itself) -----
+//
+// Chrome-based browsers can send a single <video> to a Chromecast on their
+// own (the Remote Playback API). The page keeps playing the element, which
+// the browser forwards to the device: the player's own controls drive it,
+// and the video stops showing here. Watchip uses it where Chrome's kind of
+// cast isn't available: in Edge, which shows pages no Chromecasts for
+// Google's Cast SDK (sites' own cast buttons are missing there), and in
+// Chrome on a plain-http page. The device only gets the picture and sound,
+// not the subtitles the player draws.
+
+export type RemotePlaybackState = 'connecting' | 'connected' | 'disconnected';
+
+export interface RemotePlaybackLike extends EventTarget {
+  readonly state: RemotePlaybackState;
+  watchAvailability(callback: (available: boolean) => void): Promise<number>;
+  cancelWatchAvailability(id?: number): Promise<void>;
+  prompt(): Promise<void>;
+}
+
+/**
+ * The browser's remote playback of a video, where it offers that: not on
+ * TVs, and not in Safari, where it means AirPlay (handled above).
+ */
+export function remotePlayback(video: HTMLVideoElement): RemotePlaybackLike | null {
+  if (isTv() || airPlaySupported()) return null;
+  const remote = (video as HTMLVideoElement & { remote?: RemotePlaybackLike }).remote;
+  return remote && typeof remote.prompt === 'function' && typeof remote.watchAvailability === 'function'
+    ? remote
+    : null;
+}
+
+const BROWSER_CAST_KEY = 'watchip.browserCast';
+
+/**
+ * Remembers that the browser was casting when the player closed (for the
+ * next episode, say). The browser can't carry on with a new video by
+ * itself: casting again takes a click.
+ */
+export function setBrowserCasting(casting: boolean) {
+  try {
+    if (casting) window.sessionStorage.setItem(BROWSER_CAST_KEY, '1');
+    else window.sessionStorage.removeItem(BROWSER_CAST_KEY);
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
+/** Whether the browser was casting when the last player closed; forgets it. */
+export function takeBrowserCasting(): boolean {
+  try {
+    const was = window.sessionStorage.getItem(BROWSER_CAST_KEY) === '1';
+    window.sessionStorage.removeItem(BROWSER_CAST_KEY);
+    return was;
+  } catch {
+    return false;
+  }
+}
+
+/** The browser's name, for messages about what it can't do. */
+export function browserName(): string {
+  const ua = navigator.userAgent;
+  if (/\bEdg(e|A|iOS)?\//.test(ua)) return 'Edge';
+  if (/\bOPR\//.test(ua)) return 'Opera';
+  if (/\bChrome\//.test(ua)) return 'Chrome';
+  return 'This browser';
 }
