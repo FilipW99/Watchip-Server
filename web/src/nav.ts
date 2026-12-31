@@ -48,6 +48,7 @@ export const KEY = {
   /** Samsung remotes' subtitle key (Caption). */
   TIZEN_CAPTION: 10221,
   C: 67,
+  F: 70,
 };
 
 const SELECTOR = '.focusable';

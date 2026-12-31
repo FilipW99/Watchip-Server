@@ -6,6 +6,14 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A full screen button in the web player, at the end of its row of buttons.
+  F and double-clicking the video do the same, and Esc leaves full screen.
+  The next episode stays full screen; leaving the player leaves it. TVs
+  have no button (the TV apps fill the screen already), and neither does
+  an iPhone, where Safari only lets its own player go full screen.
+
 ## [1.1.0] - 2026-12-27
 
 Watchip 1.1.0 adds apps for the Mac and for Windows PCs, both downloads on this release.
