@@ -607,7 +607,7 @@ Back should close it or *Change server* was chosen (see
 - The bundles target Chromium 68 (webOS 5 and Tizen 5.5, 2020 TVs and
   newer), and the CSS avoids features older TV browsers lack.
 
-Each release has the LG package (`watchip-webos-<version>.ipk`). Samsung
+Each release has the LG package (`watchip-app-lg-<version>.ipk`). Samsung
 TVs only install apps signed for them, so the Samsung package is built
 with Tizen Studio. The READMEs in [`apps/webos`](apps/webos/README.md) and
 [`apps/tizen`](apps/tizen/README.md) have the steps for installing on your

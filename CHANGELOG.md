@@ -6,6 +6,16 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-31
+
+Watchip 1.1.1 replaces 1.1.0, which was published before its version number was raised.
+Its server called itself 1.0.2, so servers couldn't update to it, and the Mac app was missing.
+1.1.1 also adds a full screen button to the web player, and casting from Edge.
+What's new since 1.0.2 is in [1.1.0's notes](https://github.com/FilipW99/Watchip-Server/blob/main/CHANGELOG.md#110---2026-12-31): apps for the Mac and for Windows PCs, *Skip intro* for short intros, and a list of the files a scan skipped.
+The apps aren't signed yet, so macOS and Windows ask once before opening them.
+Coming from 1.0.2 or older, the database gets a new table, and older versions can't open it afterwards.
+Release downloads copy it to `backups/` before updating; with Docker or a build from source, copy `watchip.db` (and `watchip.db-wal`) from the data folder first.
+
 ### Added
 
 - A full screen button in the web player, at the end of its row of buttons.
@@ -14,7 +24,38 @@ follow [Semantic Versioning](https://semver.org/).
   have no button (the TV apps fill the screen already), and neither does
   an iPhone, where Safari only lets its own player go full screen.
 
-## [1.1.0] - 2026-12-27
+### Changed
+
+- Watchip's licence has one additional permission under section 7 of the
+  AGPL, for combining it with Microsoft's Windows App SDK, which the
+  Windows app ships with (see *Licence* in the README).
+- The LG app's file is now `watchip-app-lg-<version>.ipk`, next to the
+  other apps, and each release's notes end with a list of which download
+  is for what.
+
+### Fixed
+
+- 1.1.0's server, Docker image and LG app said they were 1.0.2, because
+  1.1.0 was published before its version number was raised. Release
+  downloads couldn't update to it (each try stopped with "the new version
+  doesn't run properly on this computer") and kept offering it, and the
+  release had no Mac app. A release now stops before building anything
+  when its tag doesn't match the version in the code.
+- Casting from Edge: when the server can't see the Chromecasts itself (in
+  Docker, or on a server out on the internet), the web player only offered
+  Chrome's kind of casting, so Edge showed no cast button. Edge's own Cast
+  menu mirrors the whole tab, so the video played on both screens and the
+  TV couldn't be controlled. Where Chrome's casting isn't available, the
+  cast button now has the browser send the player's video to the
+  Chromecast (the Remote Playback API, which Edge has): the video stops on
+  the computer and the player's controls drive the TV. Text subtitles stay
+  on the computer this way, and the player says so. This also works in
+  Chrome on a plain-http page.
+- In Chrome on HTTPS, casting from Chrome's own Cast menu connected the
+  Chromecast but played nothing on it. The player now plays on it, as
+  with its cast button.
+
+## [1.1.0] - 2026-12-31
 
 Watchip 1.1.0 adds apps for the Mac and for Windows PCs, both downloads on this release.
 *Skip intro* now finds the short intros many sitcoms have, and Settings lists the files a scan skipped.
@@ -87,19 +128,6 @@ Release downloads copy it to `backups/` before updating; with Docker or a build 
 - When SubDL or TMDB couldn't be reached, the warning in the log included
   the request's address, and with it the API key. The address is now left
   out of these errors.
-- Casting from Edge: when the server can't see the Chromecasts itself (in
-  Docker, or on a server out on the internet), the web player only offered
-  Chrome's kind of casting, so Edge showed no cast button. Edge's own Cast
-  menu mirrors the whole tab, so the video played on both screens and the
-  TV couldn't be controlled. Where Chrome's casting isn't available, the
-  cast button now has the browser send the player's video to the
-  Chromecast (the Remote Playback API, which Edge has): the video stops on
-  the computer and the player's controls drive the TV. Text subtitles stay
-  on the computer this way, and the player says so. This also works in
-  Chrome on a plain-http page.
-- In Chrome on HTTPS, casting from Chrome's own Cast menu connected the
-  Chromecast but played nothing on it. The player now plays on it, as
-  with its cast button.
 
 ## [1.0.2] - 2026-12-27
 
@@ -483,7 +511,8 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.1.1
 [1.1.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.1.0
 [1.0.2]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.2
 [1.0.1]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.1
