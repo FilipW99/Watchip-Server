@@ -10,6 +10,8 @@
 //   Media keys       play, pause, stop, rewind, fast-forward; previous and
 //                    next track go back to the beginning and skip to the end
 //   Subtitle key, C  choose subtitles
+//   F                full screen (in a browser; double-clicking the video
+//                    does the same)
 //
 // Skip to the end counts the video as watched and goes on to the next
 // episode, or leaves the player when there's none, as at the end.
@@ -61,6 +63,7 @@ import { useSkip } from '../components/Skip';
 import { useUpNext } from '../components/UpNext';
 import { Button, Dialog, Icon, Spinner } from '../components/ui';
 import { episodeCode, formatDuration, languageName } from '../format';
+import { exitFullscreen, fullscreenSupported, isFullscreen, onFullscreenChange, toggleFullscreen } from '../fullscreen';
 import { useInterval } from '../hooks';
 import { KEY, directionOf, focusElement, isBackKey, pushBackHandler } from '../nav';
 import { goBack } from '../router';
@@ -185,6 +188,17 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
   latestSource.current = source;
   // Whether the Chromecast plays, for timers; null when not casting.
   const castPlaying = useRef<boolean | null>(null);
+  // Full screen, in a browser (TV apps fill the screen already).
+  const canFullscreen = useMemo(fullscreenSupported, []);
+  const [fullscreen, setFullscreen] = useState(isFullscreen);
+  useEffect(() => {
+    const stopListening = onFullscreenChange(() => setFullscreen(isFullscreen()));
+    return () => {
+      stopListening();
+      // The next episode stays full screen; leaving the player leaves it.
+      if (window.location.hash.indexOf('#/play/') !== 0) exitFullscreen();
+    };
+  }, []);
 
   // ----- starting playback -----
 
@@ -1072,6 +1086,13 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
         event.preventDefault();
         event.stopPropagation();
       };
+      // Esc leaves full screen first (most browsers keep that key to
+      // themselves while full screen anyway).
+      if (code === KEY.ESCAPE && isFullscreen()) {
+        consume();
+        exitFullscreen();
+        return;
+      }
       if (isBackKey(event)) {
         if (overlay && !paused) {
           consume();
@@ -1124,6 +1145,11 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
             showOverlay(false);
             setSubtitleDialog(true);
           }
+          return;
+        case KEY.F:
+          if (!canFullscreen || event.ctrlKey || event.metaKey || event.altKey) break;
+          consume();
+          toggleFullscreen();
           return;
       }
       const dir = directionOf(event);
@@ -1319,6 +1345,10 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
       onClick={(e) => {
         if ((e.target as HTMLElement).tagName === 'VIDEO') togglePlay();
       }}
+      // As in most players. Its two clicks paused and played again.
+      onDblClick={(e) => {
+        if (canFullscreen && (e.target as HTMLElement).tagName === 'VIDEO') toggleFullscreen();
+      }}
     >
       <video ref={videoRef} class="player-video" playsInline preload="auto" {...{ 'x-webkit-airplay': 'allow' }} />
       {assScript && videoRef.current && !error && !remote && !airPlaying && (
@@ -1474,6 +1504,16 @@ export function PlayerPage({ id, start }: { id: number; start: number | null }) 
                     onClick={openCast}
                   >
                     {Icon.cast}
+                  </button>
+                )}
+                {canFullscreen && (
+                  <button
+                    class="icon-btn focusable"
+                    aria-label={fullscreen ? 'Exit full screen' : 'Full screen'}
+                    title={fullscreen ? 'Exit full screen' : 'Full screen'}
+                    onClick={toggleFullscreen}
+                  >
+                    {fullscreen ? Icon.fullscreenExit : Icon.fullscreen}
                   </button>
                 )}
               </div>

@@ -117,6 +117,9 @@ they're installed by hand for now (see [Roadmap](#roadmap)).
   Skipping to the end counts the video as watched and starts the next
   episode, or closes the player for a movie or a show's last episode. The
   previous and next track keys of keyboards and remotes do the same.
+- **Full screen**: in a browser, the player's full screen button, F, or a
+  double-click on the video fill the screen; the next episode stays full
+  screen.
 - **Casting**: the player's cast button plays the video on a Chromecast or
   Google TV, which Watchip finds on its network and controls itself, so it
   works from any browser and the TV app. In Safari it also offers AirPlay

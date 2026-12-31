@@ -28,6 +28,11 @@ follow [Semantic Versioning](https://semver.org/).
   top, keyboard shortcuts and the media keys. Releases include it as
   `watchip-app-windows-<version>-x64.zip` and `-arm64.zip`, to unpack and
   run; it has no installer and isn't signed yet.
+- A full screen button in the web player, at the end of its row of buttons.
+  F and double-clicking the video do the same, and Esc leaves full screen.
+  The next episode stays full screen; leaving the player leaves it. TVs
+  have no button (the TV apps fill the screen already), and neither does
+  an iPhone, where Safari only lets its own player go full screen.
 
 ### Changed
 
