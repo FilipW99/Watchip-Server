@@ -212,4 +212,15 @@ export const Icon = {
       />
     </svg>
   ),
+  // Four corners pointing out, and in to leave.
+  fullscreen: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 4h6v2H6v4H4zM14 4h6v6h-2V6h-4zM4 14h2v4h4v2H4zM18 14h2v6h-6v-2h4z" fill="currentColor" />
+    </svg>
+  ),
+  fullscreenExit: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M8 4h2v6H4V8h4zM14 4h2v4h4v2h-6zM4 14h6v6H8v-4H4zM14 14h6v2h-4v4h-2z" fill="currentColor" />
+    </svg>
+  ),
 };

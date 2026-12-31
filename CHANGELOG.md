@@ -8,12 +8,21 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [1.1.1] - 2026-12-31
 
-Watchip 1.1.1 is what 1.1.0 should have been: 1.1.0 was published before its version number was raised.
+Watchip 1.1.1 replaces 1.1.0, which was published before its version number was raised.
 Its server called itself 1.0.2, so servers couldn't update to it, and the Mac app was missing.
+1.1.1 also adds a full screen button to the web player.
 What's new since 1.0.2 is in [1.1.0's notes](https://github.com/FilipW99/Watchip-Server/blob/main/CHANGELOG.md#110---2026-12-31): apps for the Mac and for Windows PCs, *Skip intro* for short intros, and a list of the files a scan skipped.
 The apps aren't signed yet, so macOS and Windows ask once before opening them.
 Coming from 1.0.2 or older, the database gets a new table, and older versions can't open it afterwards.
 Release downloads copy it to `backups/` before updating; with Docker or a build from source, copy `watchip.db` (and `watchip.db-wal`) from the data folder first.
+
+### Added
+
+- A full screen button in the web player, at the end of its row of buttons.
+  F and double-clicking the video do the same, and Esc leaves full screen.
+  The next episode stays full screen; leaving the player leaves it. TVs
+  have no button (the TV apps fill the screen already), and neither does
+  an iPhone, where Safari only lets its own player go full screen.
 
 ### Changed
 
