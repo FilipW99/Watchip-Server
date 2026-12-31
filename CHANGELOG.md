@@ -10,7 +10,7 @@ follow [Semantic Versioning](https://semver.org/).
 
 Watchip 1.1.1 replaces 1.1.0, which was published before its version number was raised.
 Its server called itself 1.0.2, so servers couldn't update to it, and the Mac app was missing.
-1.1.1 also adds a full screen button to the web player.
+1.1.1 also adds a full screen button to the web player, and casting from Edge.
 What's new since 1.0.2 is in [1.1.0's notes](https://github.com/FilipW99/Watchip-Server/blob/main/CHANGELOG.md#110---2026-12-31): apps for the Mac and for Windows PCs, *Skip intro* for short intros, and a list of the files a scan skipped.
 The apps aren't signed yet, so macOS and Windows ask once before opening them.
 Coming from 1.0.2 or older, the database gets a new table, and older versions can't open it afterwards.
@@ -41,6 +41,19 @@ Release downloads copy it to `backups/` before updating; with Docker or a build 
   doesn't run properly on this computer") and kept offering it, and the
   release had no Mac app. A release now stops before building anything
   when its tag doesn't match the version in the code.
+- Casting from Edge: when the server can't see the Chromecasts itself (in
+  Docker, or on a server out on the internet), the web player only offered
+  Chrome's kind of casting, so Edge showed no cast button. Edge's own Cast
+  menu mirrors the whole tab, so the video played on both screens and the
+  TV couldn't be controlled. Where Chrome's casting isn't available, the
+  cast button now has the browser send the player's video to the
+  Chromecast (the Remote Playback API, which Edge has): the video stops on
+  the computer and the player's controls drive the TV. Text subtitles stay
+  on the computer this way, and the player says so. This also works in
+  Chrome on a plain-http page.
+- In Chrome on HTTPS, casting from Chrome's own Cast menu connected the
+  Chromecast but played nothing on it. The player now plays on it, as
+  with its cast button.
 
 ## [1.1.0] - 2026-12-31
 
@@ -115,19 +128,6 @@ Release downloads copy it to `backups/` before updating; with Docker or a build 
 - When SubDL or TMDB couldn't be reached, the warning in the log included
   the request's address, and with it the API key. The address is now left
   out of these errors.
-- Casting from Edge: when the server can't see the Chromecasts itself (in
-  Docker, or on a server out on the internet), the web player only offered
-  Chrome's kind of casting, so Edge showed no cast button. Edge's own Cast
-  menu mirrors the whole tab, so the video played on both screens and the
-  TV couldn't be controlled. Where Chrome's casting isn't available, the
-  cast button now has the browser send the player's video to the
-  Chromecast (the Remote Playback API, which Edge has): the video stops on
-  the computer and the player's controls drive the TV. Text subtitles stay
-  on the computer this way, and the player says so. This also works in
-  Chrome on a plain-http page.
-- In Chrome on HTTPS, casting from Chrome's own Cast menu connected the
-  Chromecast but played nothing on it. The player now plays on it, as
-  with its cast button.
 
 ## [1.0.2] - 2026-12-27
 
