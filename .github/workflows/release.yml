@@ -8,9 +8,9 @@ name: Release
 #
 # GitHub is often short of Mac machines: a Mac job can wait 15 minutes and
 # be cancelled without running. So the Docker image and the release don't
-# wait for the Mac build. The Mac archives are added to the release when
-# that build finishes; if it was cancelled, "Re-run failed jobs" adds them
-# later.
+# wait for the Mac builds. The Mac archives and the Mac app are added to the
+# release when those builds finish; if one was cancelled, "Re-run failed
+# jobs" adds them later.
 
 on:
   push:
@@ -184,6 +184,52 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  # The Mac app (the macOS build of apps/apple), one Watchip.app for Apple
+  # silicon and Intel Macs in a zip. It is signed only "to run locally"
+  # (there is no Apple Developer ID yet), so macOS asks once before opening
+  # it. Named watchip-app-macos-*, so a server updating itself never takes it
+  # for a server archive. Like the Mac archives, it is added to the release
+  # by publish-macos.
+  macos-app:
+    name: Build the Mac app
+    runs-on: macos-26-intel
+    steps:
+      - uses: actions/checkout@v7
+      - name: Xcode
+        run: xcodebuild -version
+      - name: Build and package
+        run: |
+          set -o pipefail
+          if [ "$IS_RELEASE" = true ]; then
+            version=${GITHUB_REF_NAME#v}
+          else
+            version=$(sed -n 's/^[[:space:]]*MARKETING_VERSION = \(.*\);$/\1/p' apps/apple/Watchip.xcodeproj/project.pbxproj | head -n 1)
+          fi
+          # The app's version is numbers only: a pre-release such as
+          # 1.2.0-beta.1 is 1.2.0 inside the app.
+          xcodebuild build \
+            -project apps/apple/Watchip.xcodeproj \
+            -scheme Watchip \
+            -destination 'generic/platform=macOS' \
+            -configuration Release \
+            -derivedDataPath build \
+            ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="${version%%-*}" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= > build.log 2>&1 \
+            || { grep -E '(error|fatal error): ' build.log | sort -u | head -40; tail -n 40 build.log; exit 1; }
+          app=build/Build/Products/Release/Watchip.app
+          codesign --verify --deep --strict --verbose=2 "$app"
+          lipo -info "$app/Contents/MacOS/Watchip"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          mkdir dist
+          ditto -c -k --keepParent "$app" "dist/watchip-app-macos-$version.zip"
+          ls -l dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: archive-macos-app
+          path: dist/*
+          if-no-files-found: error
+
   docker:
     name: Docker image
     needs: build
@@ -316,12 +362,12 @@ jobs:
           files: dist/*
           prerelease: ${{ contains(github.ref_name, '-') }}
 
-  # Adds the Mac archives to the published release, with checksums for
-  # every archive. Runs again with "Re-run failed jobs" after a cancelled
-  # Mac build.
+  # Adds the Mac archives and the Mac app to the published release, with
+  # checksums for every archive. Runs again with "Re-run failed jobs" after
+  # a cancelled Mac build.
   publish-macos:
     name: Add macOS archives to the release
-    needs: [macos, publish]
+    needs: [macos, macos-app, publish]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -349,6 +395,7 @@ jobs:
         with:
           files: |
             dist/*-apple-darwin.tar.gz
+            dist/watchip-app-macos-*.zip
             dist/SHA256SUMS.txt
             dist/SHA256SUMS.txt.minisig
           fail_on_unmatched_files: false

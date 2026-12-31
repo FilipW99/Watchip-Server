@@ -60,9 +60,11 @@ swift test --package-path apps/apple/WatchipKit   # also runs on Linux
 CI builds all three platforms and runs the package tests on every pull
 request that touches `apps/apple` ([`.github/workflows/apple.yml`](../../.github/workflows/apple.yml)).
 The Mac build is kept as the `watchip-macos` artifact of the *Apple app*
-workflow: a zip with `Watchip.app` for Apple silicon and Intel Macs. It
-isn't signed with an Apple Developer ID or notarized, so the first time
-macOS refuses to open it: open it once, then choose *Open Anyway* under
+workflow: a zip with `Watchip.app` for Apple silicon and Intel Macs. Each
+release has the same build as `watchip-app-macos-<version>.zip` (made by
+the release workflow's *Build the Mac app* job). It isn't signed with an
+Apple Developer ID or notarized, so the first time macOS refuses to open
+it: open it once, then choose *Open Anyway* under
 *System Settings → Privacy & Security* (or run
 `xattr -dr com.apple.quarantine Watchip.app`). Without a Developer ID
 each build is also a new app to the keychain, so a newer build may ask
