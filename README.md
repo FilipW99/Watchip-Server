@@ -361,7 +361,17 @@ The cast button in the player appears when there is somewhere to cast to:
   pages (it isn't part of Watchip). The player is a remote here too, and
   saves the watch progress while the page stays open. The Chromecast
   fetches the video from Watchip's HTTPS address, so that address needs a
-  certificate the Chromecast trusts (Let's Encrypt is fine).
+  certificate the Chromecast trusts (Let's Encrypt is fine). Chrome's own
+  Cast menu works too: Watchip plays on the Chromecast it connects.
+- **Chromecasts, from Edge** (and Chrome on a plain-http page), when
+  neither of the above can: the browser sends the player's video to the
+  Chromecast itself (the Remote Playback API). The video stops showing on
+  the computer and the player's controls drive the TV, but the browser
+  only passes on picture and sound: text subtitles stay behind (image
+  subtitles, burned in, still show), and the next episode waits for the
+  cast button, since casting again takes a click. Edge's own *Cast media
+  to device* menu mirrors the whole tab instead, so use the player's cast
+  button.
 - **Apple TV, from Safari** on a Mac, iPhone or iPad, with AirPlay. Safari
   hands the stream's address to the Apple TV, so Watchip switches to H.264
   first if needed. Text subtitles reach the Apple TV inside the HLS stream
@@ -383,7 +393,7 @@ proxy on the same machine, set `WATCHIP_BIND=127.0.0.1:8460` too. Otherwise,
 or for a Chromecast on another subnet, add it by its IP address under
 **Settings → Casting**. On a server out on the internet, leave Docker's
 networking alone and cast from Chrome. `enabled = false` under `[cast]`
-turns Chromecast support off, Chrome's casting included.
+turns Chromecast support off, Chrome's and Edge's casting included.
 
 ## Development
 
