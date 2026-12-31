@@ -44,7 +44,8 @@ they're installed by hand for now (see [Roadmap](#roadmap)).
 - **Apple app** for iPhone, iPad, Apple TV and Mac (iOS, iPadOS and tvOS
   17 and newer, macOS 14 and newer), with Apple's own player, which plays
   HEVC and Dolby sound as they are, picture in picture, and a Top Shelf on
-  Apple TV. Not on the App Store yet; see [The Apple app](#the-apple-app).
+  Apple TV. Not on the App Store yet; the Mac app is a download on each
+  release. See [The Apple app](#the-apple-app).
 - **Windows app** for Windows 10 and 11 PCs (x64 and Arm64), a native
   WinUI 3 app that plays with Windows' own player and the PC's hardware
   decoders, with full screen, a mini player and the media keys. Unpack
@@ -169,8 +170,9 @@ Download the archive for your system from
 [Releases](https://github.com/FilipW99/Watchip-Server/releases), unpack it,
 install ffmpeg, and run `./watchip` (or `watchip.exe`). The web client is in
 the `web` folder next to the binary and is found automatically. (The
-`watchip-app-windows-*` zips are the [Windows app](#the-windows-app), not
-the server.)
+`watchip-app-macos-*` and `watchip-app-windows-*` zips are the
+[Mac app](#the-apple-app) and the [Windows app](#the-windows-app), not the
+server.)
 
 ### From source
 
@@ -633,6 +635,13 @@ watching* and what was recently added. On a Mac it has a sidebar, a
 *Playback* menu and the usual keyboard shortcuts (space, arrows, F, Esc),
 and plays in its window or full screen.
 
+The Mac app is on each release as `watchip-app-macos-<version>.zip`, one
+app for Apple silicon and Intel Macs: unzip it and move `Watchip.app` to
+*Applications*. It isn't signed with an Apple Developer ID yet, so the
+first time macOS refuses to open it: choose *Open Anyway* under *System
+Settings → Privacy & Security* and enter your password (or run
+`xattr -dr com.apple.quarantine Watchip.app`).
+
 CI builds it for the iOS and tvOS simulators and the Mac, and runs the
 `WatchipKit` package tests, for every pull request that touches the app
 (the *Apple* workflow); the Mac app is kept as its `watchip-macos`
@@ -652,9 +661,12 @@ directly, and draws text subtitles itself from the server's WebVTT. The
 player has the other apps' buttons and menus, full screen, a mini player
 that stays on top, and works with the keyboard and media keys.
 
-It is self-contained: releases have a zip per architecture
-(`watchip-app-windows-<version>-x64.zip` and `-arm64.zip`) to unpack and
-run, with nothing else to install. CI builds both for every pull request
+It is self-contained: releases have a zip per architecture,
+`watchip-app-windows-<version>-x64.zip` for most PCs and `-arm64.zip` for
+Arm PCs such as Snapdragon laptops. Unpack it anywhere and run
+`Watchip.exe`, with nothing else to install. It isn't signed yet, so the
+first time Windows SmartScreen stops it: choose *More info*, then *Run
+anyway*. CI builds both for every pull request
 that touches the app and runs the x64 build against a real server with
 screenshots (the *Windows app* workflow). See
 [`apps/windows/README.md`](apps/windows/README.md).

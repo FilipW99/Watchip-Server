@@ -8,31 +8,49 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A full screen button in the web player, at the end of its row of buttons.
+  F and double-clicking the video do the same, and Esc leaves full screen.
+  The next episode stays full screen; leaving the player leaves it. TVs
+  have no button (the TV apps fill the screen already), and neither does
+  an iPhone, where Safari only lets its own player go full screen.
+
+## [1.1.0] - 2026-12-27
+
+Watchip 1.1.0 adds apps for the Mac and for Windows PCs, both downloads on this release.
+*Skip intro* now finds the short intros many sitcoms have, and Settings lists the files a scan skipped.
+The apps aren't signed yet, so macOS and Windows ask once before opening them.
+This version adds a table to the database, and older versions can't open it afterwards.
+Release downloads copy it to `backups/` before updating; with Docker or a build from source, copy `watchip.db` (and `watchip.db-wal`) from the data folder first.
+
+### Added
+
 - A Mac app: the Apple app now runs on macOS 14 and newer too, with a
   sidebar for Home, the libraries and search, Settings in the app menu,
   and a *Playback* menu. It plays in its window or full screen with
   Apple's player, and has the other Apple apps' *Back to the beginning*,
   *Skip to the end*, subtitle and audio menus, *Up next*, *Skip intro* and
   picture in picture. Space, the arrow keys, F, Esc and the keyboard's
-  media keys control the video. CI builds it for Apple silicon and Intel
-  Macs; it isn't signed with an Apple Developer ID yet.
-- A Windows app for Windows 10 and 11 PCs, x64 and Arm64: a native WinUI 3
-  app with the other apps' screens (finding servers, signing in with a
-  password or a code, Home, libraries, show, season and episode pages,
-  search, settings). It plays with Windows' own player and the PC's
-  hardware decoders, telling the server what the PC plays (HEVC, AV1 and
-  VP9 with their Microsoft Store extensions), so many files play without
-  being converted. The player has *Back to the beginning*, *Skip to the
-  end*, audio and subtitle menus with *Timing…* and *Search online…*,
-  *Skip intro* and *Up next*, full screen, a mini player that stays on
-  top, keyboard shortcuts and the media keys. Releases include it as
-  `watchip-app-windows-<version>-x64.zip` and `-arm64.zip`, to unpack and
-  run; it has no installer and isn't signed yet.
-- A full screen button in the web player, at the end of its row of buttons.
-  F and double-clicking the video do the same, and Esc leaves full screen.
-  The next episode stays full screen; leaving the player leaves it. TVs
-  have no button (the TV apps fill the screen already), and neither does
-  an iPhone, where Safari only lets its own player go full screen.
+  media keys control the video. Releases include it as
+  `watchip-app-macos-<version>.zip`, one app for Apple silicon and Intel
+  Macs. It isn't signed with an Apple Developer ID yet, so the first time
+  macOS refuses to open it: choose *Open Anyway* under *System Settings →
+  Privacy & Security*.
+- A Windows app for Windows 10 (version 2004 and newer) and Windows 11
+  PCs, x64 and Arm64: a native WinUI 3 app with the other apps' screens
+  (finding servers, signing in with a password or a code, Home, libraries,
+  show, season and episode pages, search, settings). It plays with
+  Windows' own player and the PC's hardware decoders, telling the server
+  what the PC plays, so many files play without being converted: HEVC, AV1
+  and VP9 too once the Microsoft Store's *HEVC Video Extensions*, *AV1
+  Video Extension* or *VP9 Video Extensions* are installed. The player has
+  *Back to the beginning*, *Skip to the end*, audio and subtitle menus with
+  *Timing…* and *Search online…*, *Skip intro* and *Up next*, full screen,
+  a mini player that stays on top, keyboard shortcuts and the media keys.
+  Releases include it as `watchip-app-windows-<version>-x64.zip`, for most
+  PCs, and `-arm64.zip`, for Arm PCs such as Snapdragon laptops: unpack it
+  anywhere and run `Watchip.exe`, with nothing to install. It isn't signed
+  yet, so the first time Windows SmartScreen stops it: choose *More info*,
+  then *Run anyway*.
 
 ### Changed
 
@@ -452,7 +470,8 @@ First release.
   and Windows, and a Docker image for x86_64 and arm64 that ships
   Jellyfin's ffmpeg build.
 
-[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/FilipW99/Watchip-Server/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.1.0
 [1.0.2]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.2
 [1.0.1]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.1
 [1.0.0]: https://github.com/FilipW99/Watchip-Server/releases/tag/v1.0.0
